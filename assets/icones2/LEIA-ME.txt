@@ -1,0 +1,69 @@
+FAMÍLIA QUILL — SVG E TRUETYPE
+Revisão de 01/12/2026
+
+355 ícones SVG individuais: 323 nomes preservados e 32 novos.
+Quatro símbolos revisados: undo/redo (par coerente), search (orientação da
+lupa) e inserttable (cabeçalho azul). Novos comandos de arquivo, colaboração,
+comentários, imagem, tabelas e formulários. O inventário das mudanças está
+em revisao-2026-11-30.json. A existência de um ícone não implementa a ação.
+
+ARQUIVOS
+• <nome>.svg: vetores editáveis, viewBox 0 0 24 24, sem fontes nem bitmaps.
+• manifest.json: inventário, rótulos, categorias e origem de cada símbolo.
+• catalogo.html: galeria pesquisável em 16/20/24/32/48 px.
+• catalogo.svg: prancha completa; previa.svg: amostra e ícones revisados/novos.
+• office_word_icons.css: adaptador SVG para as 119 classes atuais dq-icon-*.
+• sprite.svg: símbolos SVG reutilizáveis.
+• font/quill-icons.ttf: fonte TrueType colorida, COLR v0 / CPAL v0.
+• font/quill-icons-mono.ttf: fonte monocromática, recolorível pelo consumidor.
+• font/quill-icons*.css: adaptadores de fonte, classes qi e qi-<nome>.
+• font/codepoints.json: mapa persistente de nomes para a área privada Unicode.
+• font/grid-color.png e font/grid-mono.png: grades renderizadas da fonte em Dart.
+• font/grid-{color,mono}-{light,dark}.png: quatro variantes com tema explícito.
+• font/preview.html: comparação interativa de tema, estilo, tamanho e busca.
+• monochrome/: nove variantes vetoriais de contorno para símbolos dependentes de cor.
+• font/build-report.json e font/visual-validation.json: resultados e limites.
+• quill-svg-icons/assets/library.json: fonte integral dos SVGs com SHA-256.
+
+CONVERSÃO E RASTERIZAÇÃO SEM DEPENDÊNCIAS
+Na raiz do dart_quill:
+  dart tool/icon_font.dart build --input assets/icones2 --out assets/icones2/font
+  dart tool/icon_font.dart render --font assets/icones2/font/quill-icons.ttf --mapping assets/icones2/font/codepoints.json --out /tmp/grade.png --size 48 --samples 32
+
+O código está em lib/src/icon_font; a entrada pública é
+lib/dart_quill_icon_font.dart. A documentação completa, exemplos, precisão
+e limites estão em lib/src/icon_font/README.md. O núcleo usa somente o SDK
+Dart e pode ser usado na VM e no navegador. Não exige Python, FontTools,
+FreeType, Flutter, pacotes de imagem ou aplicativos externos.
+
+A fonte mantém cores por camadas; não depende de uma tabela SVG embutida.
+Curvas são aproximadas por segmentos com tolerância configurável (0,002 na
+grade 24 por padrão), em 8192 unidades/em. O rasterizador lê os glifos do TTF
+real e produz PNG com antialiasing e compressão próprios. Não executa hinting.
+Não é um conversor de todo o padrão SVG: recursos não suportados dão erro.
+
+LICENÇAS E TEMA
+As origens continuam mistas: vetores do CDR fornecido, Fluent MIT e desenhos
+geométricos do projeto. Consulte o manifest e licencas/; a conversão em fonte
+não muda os direitos de cada desenho. A biblioteca foi preparada para fundo
+claro; a fonte agora inclui paletas clara e escura revisadas visualmente.
+Use --theme light|dark na CLI e IconTheme.light/dark no rasterizador Dart.
+Os SVGs coloridos originais continuam sendo a referência clara. As duas
+variantes de fonte têm nomes distintos; o suporte a cor depende do consumidor.
+
+VALIDAÇÃO
+355 SVGs conferidos contra a fonte canônica. Fonte aberta e regravada com
+FontTools; PNGs decodificados independentemente; 1.775 comparações visuais
+numéricas (355 ícones × 5 tamanhos) contra os SVGs no Chrome. Isso mede a
+conversão desta biblioteca, não equivalência aos ícones oficiais do Word.
+Testes Dart cobrem contornos, furos, traços, transparência, fontes reais,
+checksums, Unicode, PNG e casos inválidos. Nenhuma mudança na integração
+visual do editor foi feita automaticamente.
+
+CORREÇÃO MONOCROMÁTICA — 01/12/2026
+O padrão agora é contorno: fill de elementos com stroke recorta o interior
+e oculta objetos atrás, preservando a distinção entre frente e trás.
+Variantes específicas evitam blocos preenchidos em tabelas, seleção,
+prancheta, gráficos, SmartArt e espelhamento. --mono-style silhouette
+permanece somente como opção explícita. Letras e traços vetoriais já
+expandidos mantêm sua geometria; não recebem um segundo contorno.

@@ -1,0 +1,15 @@
+SKILL PARA CRIAR E RECONSTRUIR OS ÍCONES
+
+Entrada: quill-svg-icons/SKILL.md
+Análise comparativa: quill-svg-icons/references/comparison.md
+Fonte completa dos 355 SVGs: quill-svg-icons/assets/library.json
+Scripts de reconstrução, extração e validação: quill-svg-icons/scripts/
+
+Pedido reutilizável ao agente:
+“Leia quill-svg-icons/SKILL.md e siga essa skill para criar, reconstruir ou
+corrigir os ícones solicitados, preservando SVG editável e o estilo atual.
+Use uma pasta de trabalho, renderize os tamanhos reais e informe os testes.”
+
+A skill está nesta pasta, com seus recursos. Ler o arquivo é suficiente
+para um agente com acesso ao terminal usá-la. A presença aqui não implica
+que tenha sido instalada no catálogo global de um aplicativo.

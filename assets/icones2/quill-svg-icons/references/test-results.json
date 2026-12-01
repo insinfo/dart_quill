@@ -1,0 +1,150 @@
+{
+  "date": "2026-11-30",
+  "original_svg_count": 323,
+  "byte_identical_reconstruction": true,
+  "existing_svgs_unchanged": true,
+  "source_add_build_test": 324,
+  "invalid_svg_rejected_without_source_mutation": true,
+  "conflicting_output_preserved": true,
+  "render": {
+    "icons": 323,
+    "sizes": [
+      16,
+      20,
+      24,
+      32,
+      48
+    ],
+    "renders": 1615,
+    "errors": [],
+    "scope": "raster emptiness, alpha at canvas edges, and padded-canvas overflow; not a proof of visual fidelity"
+  },
+  "roundtrips": {
+    "method": "SVG → CLI → SVG, both rendered by CairoSVG at 96px on white; timing includes process startup",
+    "records": [
+      {
+        "tool": "VectorCraft",
+        "icon": "paste",
+        "returncode": 0,
+        "stdout": "{\"bytes\":3855,\"format\":\"svg\",\"path\":\"work/skill-build/roundtrips/paste-VectorCraft.svg\",\"warnings\":[]}",
+        "stderr": "",
+        "seconds": 0.268,
+        "mean_absolute_rgb_error_0_255": 0.0
+      },
+      {
+        "tool": "TraceDraw",
+        "icon": "paste",
+        "returncode": 0,
+        "stdout": "",
+        "stderr": "",
+        "seconds": 0.065,
+        "mean_absolute_rgb_error_0_255": 0.002749
+      },
+      {
+        "tool": "VectorCraft",
+        "icon": "cut",
+        "returncode": 0,
+        "stdout": "{\"bytes\":2336,\"format\":\"svg\",\"path\":\"work/skill-build/roundtrips/cut-VectorCraft.svg\",\"warnings\":[]}",
+        "stderr": "",
+        "seconds": 0.024,
+        "mean_absolute_rgb_error_0_255": 0.0
+      },
+      {
+        "tool": "TraceDraw",
+        "icon": "cut",
+        "returncode": 0,
+        "stdout": "",
+        "stderr": "",
+        "seconds": 0.023,
+        "mean_absolute_rgb_error_0_255": 0.002966
+      },
+      {
+        "tool": "VectorCraft",
+        "icon": "bold",
+        "returncode": 0,
+        "stdout": "{\"bytes\":412,\"format\":\"svg\",\"path\":\"work/skill-build/roundtrips/bold-VectorCraft.svg\",\"warnings\":[]}",
+        "stderr": "",
+        "seconds": 0.024,
+        "mean_absolute_rgb_error_0_255": 0.0
+      },
+      {
+        "tool": "TraceDraw",
+        "icon": "bold",
+        "returncode": 0,
+        "stdout": "",
+        "stderr": "",
+        "seconds": 0.024,
+        "mean_absolute_rgb_error_0_255": 0.0
+      },
+      {
+        "tool": "VectorCraft",
+        "icon": "insertimage",
+        "returncode": 0,
+        "stdout": "{\"bytes\":609,\"format\":\"svg\",\"path\":\"work/skill-build/roundtrips/insertimage-VectorCraft.svg\",\"warnings\":[]}",
+        "stderr": "",
+        "seconds": 0.032,
+        "mean_absolute_rgb_error_0_255": 0.0
+      },
+      {
+        "tool": "TraceDraw",
+        "icon": "insertimage",
+        "returncode": 0,
+        "stdout": "",
+        "stderr": "",
+        "seconds": 0.026,
+        "mean_absolute_rgb_error_0_255": 0.0
+      },
+      {
+        "tool": "VectorCraft",
+        "icon": "comment",
+        "returncode": 0,
+        "stdout": "{\"bytes\":1156,\"format\":\"svg\",\"path\":\"work/skill-build/roundtrips/comment-VectorCraft.svg\",\"warnings\":[]}",
+        "stderr": "",
+        "seconds": 0.026,
+        "mean_absolute_rgb_error_0_255": 0.0
+      },
+      {
+        "tool": "TraceDraw",
+        "icon": "comment",
+        "returncode": 0,
+        "stdout": "",
+        "stderr": "",
+        "seconds": 0.025,
+        "mean_absolute_rgb_error_0_255": 0.000217
+      },
+      {
+        "tool": "VectorCraft",
+        "icon": "border-no",
+        "returncode": 0,
+        "stdout": "{\"bytes\":429,\"format\":\"svg\",\"path\":\"work/skill-build/roundtrips/border-no-VectorCraft.svg\",\"warnings\":[]}",
+        "stderr": "",
+        "seconds": 0.025,
+        "mean_absolute_rgb_error_0_255": 0.0
+      },
+      {
+        "tool": "TraceDraw",
+        "icon": "border-no",
+        "returncode": 0,
+        "stdout": "",
+        "stderr": "",
+        "seconds": 0.024,
+        "mean_absolute_rgb_error_0_255": 0.0
+      }
+    ],
+    "limits": "six icons only; zero raster difference is not a quality score against Word"
+  },
+  "dependencies": {
+    "CairoSVG": "2.9.1",
+    "Pillow": "13.0.0",
+    "fonttools": "4.69.1"
+  },
+  "python": "3.15.2",
+  "mcp_scope": "initialize + tools/list only; no drawing via MCP",
+  "external_skills": "documentation/code reviewed; not installed or executed",
+  "extraction": {
+    "cdr_cut_geometry_matches": true,
+    "fluent_comment_geometry_matches": true
+  },
+  "skill_frontmatter_validation": "passed",
+  "contact_sheets_visually_inspected": 5
+}

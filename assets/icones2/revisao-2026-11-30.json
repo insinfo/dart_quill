@@ -1,0 +1,42 @@
+{
+  "revised": [
+    "undo",
+    "redo",
+    "search",
+    "inserttable"
+  ],
+  "added": [
+    "new-document",
+    "document-duplicate",
+    "document-rename",
+    "document-delete",
+    "folder-new",
+    "folder-save",
+    "favorite",
+    "favorite-remove",
+    "history-restore",
+    "link-copy",
+    "link-open",
+    "comment-reopen",
+    "comment-mention",
+    "comment-reply",
+    "collaborator-add",
+    "collaborator-remove",
+    "document-check",
+    "document-lock",
+    "document-unlock",
+    "signature-draw",
+    "image-rotate",
+    "image-crop-reset",
+    "table-freeze-row",
+    "table-freeze-column",
+    "table-filter",
+    "table-clear-filter",
+    "table-sort",
+    "table-transpose",
+    "text-box",
+    "checkbox-checked",
+    "checkbox-unchecked",
+    "form-text"
+  ]
+}

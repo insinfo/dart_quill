@@ -1,0 +1,25 @@
+{
+  "icons": 355,
+  "glyphs": 812,
+  "bytes": 1377060,
+  "unitsPerEm": 8192,
+  "svgTolerance": 0.002,
+  "samples": 16,
+  "theme": "light",
+  "monochromeStyle": "outline",
+  "monochromeOverrides": [
+    "flip-hor",
+    "flip-vert",
+    "insertchart",
+    "inserttable",
+    "paste",
+    "selection-pane",
+    "smartart",
+    "table-freeze-column",
+    "table-freeze-row"
+  ],
+  "palettes": 2,
+  "checksums": true,
+  "tables": "TrueType + COLR v0 / CPAL v0",
+  "seconds": 22.353
+}

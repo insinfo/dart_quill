@@ -1,0 +1,224 @@
+{
+  "paste": [
+    "22",
+    "Colar",
+    "Área de transferência",
+    20
+  ],
+  "cut": [
+    "164",
+    "Recortar",
+    "Área de transferência",
+    18
+  ],
+  "copy": [
+    "176",
+    "Copiar",
+    "Área de transferência",
+    18
+  ],
+  "copystyle": [
+    "175",
+    "Pincel de formatação",
+    "Área de transferência",
+    18
+  ],
+  "bold": [
+    "136",
+    "Negrito",
+    "Fonte",
+    14
+  ],
+  "italic": [
+    "177",
+    "Itálico",
+    "Fonte",
+    16
+  ],
+  "underline": [
+    "135",
+    "Sublinhado",
+    "Fonte",
+    16
+  ],
+  "strikeout": [
+    "160",
+    "Tachado",
+    "Fonte",
+    18
+  ],
+  "subscript": [
+    "129",
+    "Subscrito",
+    "Fonte",
+    18
+  ],
+  "superscript": [
+    "132",
+    "Sobrescrito",
+    "Fonte",
+    18
+  ],
+  "incfont": [
+    "142",
+    "Aumentar fonte",
+    "Fonte",
+    18
+  ],
+  "decfont": [
+    "149",
+    "Diminuir fonte",
+    "Fonte",
+    18
+  ],
+  "change-case": [
+    "146",
+    "Maiúsculas e minúsculas",
+    "Fonte",
+    18
+  ],
+  "clearstyle": [
+    "154",
+    "Limpar formatação",
+    "Fonte",
+    18
+  ],
+  "textart": [
+    "159",
+    "Efeitos de texto",
+    "Fonte",
+    18
+  ],
+  "fontcolor": [
+    "143",
+    "Cor da fonte",
+    "Fonte",
+    15
+  ],
+  "highlight": [
+    "139",
+    "Realce do texto",
+    "Fonte",
+    17
+  ],
+  "setmarkers": [
+    "117",
+    "Marcadores",
+    "Parágrafo",
+    18
+  ],
+  "numbering": [
+    "110",
+    "Numeração",
+    "Parágrafo",
+    18
+  ],
+  "multilevels": [
+    "125",
+    "Lista de vários níveis",
+    "Parágrafo",
+    18
+  ],
+  "align-left": [
+    "81",
+    "Alinhar à esquerda",
+    "Parágrafo",
+    18
+  ],
+  "align-center": [
+    "103",
+    "Centralizar",
+    "Parágrafo",
+    18
+  ],
+  "align-right": [
+    "86",
+    "Alinhar à direita",
+    "Parágrafo",
+    18
+  ],
+  "align-just": [
+    "98",
+    "Justificar",
+    "Parágrafo",
+    18
+  ],
+  "linespace": [
+    "93",
+    "Espaçamento entre linhas",
+    "Parágrafo",
+    18
+  ],
+  "decoffset": [
+    "34",
+    "Diminuir recuo",
+    "Parágrafo",
+    18
+  ],
+  "incoffset": [
+    "28",
+    "Aumentar recuo",
+    "Parágrafo",
+    18
+  ],
+  "paragraph-marks": [
+    "76",
+    "Mostrar marcas de parágrafo",
+    "Parágrafo",
+    16
+  ],
+  "sort-ascending": [
+    "72",
+    "Classificar crescente",
+    "Parágrafo",
+    18
+  ],
+  "paracolor": [
+    "75",
+    "Sombreamento",
+    "Parágrafo",
+    18
+  ],
+  "search": [
+    "171",
+    "Localizar",
+    "Edição",
+    18
+  ],
+  "replace": [
+    "169",
+    "Substituir",
+    "Edição",
+    18
+  ],
+  "select-tool": [
+    "170",
+    "Selecionar",
+    "Edição",
+    18
+  ],
+  "save": [
+    "126",
+    "Salvar",
+    "Arquivo",
+    18
+  ],
+  "undo": [
+    "16",
+    "Desfazer",
+    "Arquivo",
+    18
+  ],
+  "redo": [
+    "15",
+    "Refazer",
+    "Arquivo",
+    18
+  ],
+  "chevron-down": [
+    "165",
+    "Abrir menu",
+    "Interface",
+    10
+  ]
+}

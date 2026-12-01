@@ -1,0 +1,55 @@
+{
+  "date": "2026-12-01",
+  "icons": 355,
+  "default_monochrome_style": "outline",
+  "monochrome_overrides": [
+    "paste",
+    "insertchart",
+    "smartart",
+    "inserttable",
+    "flip-hor",
+    "flip-vert",
+    "selection-pane",
+    "table-freeze-row",
+    "table-freeze-column"
+  ],
+  "regression_tests": [
+    "transparent interior of arrange objects",
+    "front/back occlusion distinction at 16/20/24/32/48 px",
+    "same monochrome alpha geometry in light/dark",
+    "color layers unaffected by monochrome override",
+    "two CPAL palettes and custom dark colors",
+    "theme background and label colors"
+  ],
+  "dart_tests": 22,
+  "fonttools": "both TTF files decoded, checksums accepted",
+  "browser": {
+    "fonts": [
+      {
+        "family": "Quill Icons",
+        "status": "loaded"
+      },
+      {
+        "family": "Quill Icons Mono",
+        "status": "loaded"
+      }
+    ],
+    "palette": "--qic-dark",
+    "theme": "dark"
+  },
+  "reviewed_sizes": [
+    16,
+    20,
+    24,
+    32,
+    48
+  ],
+  "reviewed_themes": [
+    "light",
+    "dark"
+  ],
+  "font_sha256": {
+    "quill-icons.ttf": "1416de2d2e1dd312b672c38670fb29fb2cb6f3f733ac78b4519b209ff7e4aa0d",
+    "quill-icons-mono.ttf": "138676381f1a3c58a35a4f1227b41b90dfc129c581b01406ea0a920606fbba57"
+  }
+}

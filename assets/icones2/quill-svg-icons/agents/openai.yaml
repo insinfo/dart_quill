@@ -1,0 +1,4 @@
+interface:
+  display_name: "Ícones SVG do Quill"
+  short_description: "Criar, reconstruir e validar a família SVG do Quill"
+  default_prompt: "Use $quill-svg-icons para reconstruir ou ampliar a família de ícones SVG do Quill."

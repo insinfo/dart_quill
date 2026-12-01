@@ -1,0 +1,697 @@
+{
+  "fontLoaded": "loaded",
+  "count": 1775,
+  "mean": {
+    "dart": 1.7196434019627014,
+    "native": 0.9094315890714654,
+    "dartVsNative": 1.281703078540689
+  },
+  "worstDart": [
+    {
+      "name": "history-restore",
+      "size": 16,
+      "dart": {
+        "mae": 7.403645833333333,
+        "max": 79
+      },
+      "native": {
+        "mae": 7.756510416666667,
+        "max": 86
+      },
+      "dartVsNative": {
+        "mae": 1.5872395833333333,
+        "max": 25
+      }
+    },
+    {
+      "name": "decoffset",
+      "size": 16,
+      "dart": {
+        "mae": 7.145833333333333,
+        "max": 33
+      },
+      "native": {
+        "mae": 0.4661458333333333,
+        "max": 45
+      },
+      "dartVsNative": {
+        "mae": 7.036458333333333,
+        "max": 33
+      }
+    },
+    {
+      "name": "incoffset",
+      "size": 16,
+      "dart": {
+        "mae": 7.106770833333333,
+        "max": 33
+      },
+      "native": {
+        "mae": 0.43359375,
+        "max": 34
+      },
+      "dartVsNative": {
+        "mae": 7.01953125,
+        "max": 33
+      }
+    },
+    {
+      "name": "align-just",
+      "size": 16,
+      "dart": {
+        "mae": 6.3671875,
+        "max": 31
+      },
+      "native": {
+        "mae": 0.1953125,
+        "max": 8
+      },
+      "dartVsNative": {
+        "mae": 6.171875,
+        "max": 31
+      }
+    },
+    {
+      "name": "merge-cells",
+      "size": 16,
+      "dart": {
+        "mae": 6.046875,
+        "max": 27
+      },
+      "native": {
+        "mae": 1.2578125,
+        "max": 23
+      },
+      "dartVsNative": {
+        "mae": 4.953125,
+        "max": 26
+      }
+    },
+    {
+      "name": "document-check",
+      "size": 16,
+      "dart": {
+        "mae": 5.708333333333333,
+        "max": 61
+      },
+      "native": {
+        "mae": 7.248697916666667,
+        "max": 80
+      },
+      "dartVsNative": {
+        "mae": 3.26953125,
+        "max": 69
+      }
+    },
+    {
+      "name": "align-just",
+      "size": 20,
+      "dart": {
+        "mae": 5.2125,
+        "max": 31
+      },
+      "native": {
+        "mae": 0.135,
+        "max": 12
+      },
+      "dartVsNative": {
+        "mae": 5.1525,
+        "max": 31
+      }
+    },
+    {
+      "name": "search",
+      "size": 16,
+      "dart": {
+        "mae": 5.1875,
+        "max": 56
+      },
+      "native": {
+        "mae": 5.33984375,
+        "max": 58
+      },
+      "dartVsNative": {
+        "mae": 2.09765625,
+        "max": 49
+      }
+    },
+    {
+      "name": "mail-recipients",
+      "size": 16,
+      "dart": {
+        "mae": 5.07421875,
+        "max": 43
+      },
+      "native": {
+        "mae": 3.80859375,
+        "max": 43
+      },
+      "dartVsNative": {
+        "mae": 1.9765625,
+        "max": 20
+      }
+    },
+    {
+      "name": "align-right",
+      "size": 16,
+      "dart": {
+        "mae": 5.0703125,
+        "max": 28
+      },
+      "native": {
+        "mae": 0.171875,
+        "max": 8
+      },
+      "dartVsNative": {
+        "mae": 4.8984375,
+        "max": 25
+      }
+    },
+    {
+      "name": "table-insert-row",
+      "size": 16,
+      "dart": {
+        "mae": 5.0546875,
+        "max": 22
+      },
+      "native": {
+        "mae": 0.52734375,
+        "max": 17
+      },
+      "dartVsNative": {
+        "mae": 4.80078125,
+        "max": 19
+      }
+    },
+    {
+      "name": "align-left",
+      "size": 16,
+      "dart": {
+        "mae": 5.015625,
+        "max": 25
+      },
+      "native": {
+        "mae": 0.125,
+        "max": 7
+      },
+      "dartVsNative": {
+        "mae": 4.9140625,
+        "max": 25
+      }
+    },
+    {
+      "name": "table-formula",
+      "size": 16,
+      "dart": {
+        "mae": 4.9921875,
+        "max": 23
+      },
+      "native": {
+        "mae": 1.11328125,
+        "max": 21
+      },
+      "dartVsNative": {
+        "mae": 4.45703125,
+        "max": 19
+      }
+    },
+    {
+      "name": "figures-table",
+      "size": 16,
+      "dart": {
+        "mae": 4.96875,
+        "max": 27
+      },
+      "native": {
+        "mae": 1.640625,
+        "max": 26
+      },
+      "dartVsNative": {
+        "mae": 3.625,
+        "max": 17
+      }
+    },
+    {
+      "name": "double-underline",
+      "size": 16,
+      "dart": {
+        "mae": 4.91015625,
+        "max": 20
+      },
+      "native": {
+        "mae": 0.91015625,
+        "max": 19
+      },
+      "dartVsNative": {
+        "mae": 4.3515625,
+        "max": 19
+      }
+    },
+    {
+      "name": "align-center",
+      "size": 16,
+      "dart": {
+        "mae": 4.83984375,
+        "max": 33
+      },
+      "native": {
+        "mae": 0.14453125,
+        "max": 6
+      },
+      "dartVsNative": {
+        "mae": 4.7578125,
+        "max": 33
+      }
+    },
+    {
+      "name": "align-left",
+      "size": 20,
+      "dart": {
+        "mae": 4.81,
+        "max": 32
+      },
+      "native": {
+        "mae": 0.1275,
+        "max": 17
+      },
+      "dartVsNative": {
+        "mae": 4.6975,
+        "max": 32
+      }
+    },
+    {
+      "name": "shape-union",
+      "size": 16,
+      "dart": {
+        "mae": 4.7578125,
+        "max": 25
+      },
+      "native": {
+        "mae": 0.67578125,
+        "max": 13
+      },
+      "dartVsNative": {
+        "mae": 4.32421875,
+        "max": 19
+      }
+    },
+    {
+      "name": "rows-and-columns",
+      "size": 16,
+      "dart": {
+        "mae": 4.74609375,
+        "max": 30
+      },
+      "native": {
+        "mae": 0.60546875,
+        "max": 29
+      },
+      "dartVsNative": {
+        "mae": 4.2109375,
+        "max": 17
+      }
+    },
+    {
+      "name": "image-rotate",
+      "size": 16,
+      "dart": {
+        "mae": 4.72265625,
+        "max": 96
+      },
+      "native": {
+        "mae": 5.626302083333333,
+        "max": 97
+      },
+      "dartVsNative": {
+        "mae": 2.5703125,
+        "max": 24
+      }
+    },
+    {
+      "name": "mail-merge-start",
+      "size": 16,
+      "dart": {
+        "mae": 4.64453125,
+        "max": 23
+      },
+      "native": {
+        "mae": 1.0546875,
+        "max": 21
+      },
+      "dartVsNative": {
+        "mae": 3.91015625,
+        "max": 19
+      }
+    },
+    {
+      "name": "collaborator-add",
+      "size": 16,
+      "dart": {
+        "mae": 4.631510416666667,
+        "max": 43
+      },
+      "native": {
+        "mae": 5.358072916666667,
+        "max": 86
+      },
+      "dartVsNative": {
+        "mae": 2.8880208333333335,
+        "max": 71
+      }
+    },
+    {
+      "name": "table-row-below",
+      "size": 16,
+      "dart": {
+        "mae": 4.62109375,
+        "max": 20
+      },
+      "native": {
+        "mae": 0.4609375,
+        "max": 15
+      },
+      "dartVsNative": {
+        "mae": 4.29296875,
+        "max": 19
+      }
+    },
+    {
+      "name": "table-row-above",
+      "size": 16,
+      "dart": {
+        "mae": 4.57421875,
+        "max": 19
+      },
+      "native": {
+        "mae": 0.3515625,
+        "max": 9
+      },
+      "dartVsNative": {
+        "mae": 4.36328125,
+        "max": 19
+      }
+    },
+    {
+      "name": "document-delete",
+      "size": 16,
+      "dart": {
+        "mae": 4.5703125,
+        "max": 61
+      },
+      "native": {
+        "mae": 5.359375,
+        "max": 74
+      },
+      "dartVsNative": {
+        "mae": 2.65625,
+        "max": 62
+      }
+    },
+    {
+      "name": "template",
+      "size": 16,
+      "dart": {
+        "mae": 4.5625,
+        "max": 49
+      },
+      "native": {
+        "mae": 0.8515625,
+        "max": 19
+      },
+      "dartVsNative": {
+        "mae": 3.953125,
+        "max": 49
+      }
+    },
+    {
+      "name": "distribute-rows",
+      "size": 16,
+      "dart": {
+        "mae": 4.55859375,
+        "max": 27
+      },
+      "native": {
+        "mae": 1.37109375,
+        "max": 23
+      },
+      "dartVsNative": {
+        "mae": 3.359375,
+        "max": 17
+      }
+    },
+    {
+      "name": "grid",
+      "size": 16,
+      "dart": {
+        "mae": 4.51171875,
+        "max": 19
+      },
+      "native": {
+        "mae": 1.2109375,
+        "max": 12
+      },
+      "dartVsNative": {
+        "mae": 4.08203125,
+        "max": 19
+      }
+    },
+    {
+      "name": "table-clear-filter",
+      "size": 16,
+      "dart": {
+        "mae": 4.498697916666667,
+        "max": 55
+      },
+      "native": {
+        "mae": 6.6171875,
+        "max": 53
+      },
+      "dartVsNative": {
+        "mae": 3.8268229166666665,
+        "max": 24
+      }
+    },
+    {
+      "name": "table-repeat-header",
+      "size": 16,
+      "dart": {
+        "mae": 4.47265625,
+        "max": 30
+      },
+      "native": {
+        "mae": 1.28125,
+        "max": 31
+      },
+      "dartVsNative": {
+        "mae": 3.61328125,
+        "max": 19
+      }
+    }
+  ],
+  "worstNative": [
+    {
+      "name": "history-restore",
+      "size": 16,
+      "dart": {
+        "mae": 7.403645833333333,
+        "max": 79
+      },
+      "native": {
+        "mae": 7.756510416666667,
+        "max": 86
+      },
+      "dartVsNative": {
+        "mae": 1.5872395833333333,
+        "max": 25
+      }
+    },
+    {
+      "name": "document-check",
+      "size": 16,
+      "dart": {
+        "mae": 5.708333333333333,
+        "max": 61
+      },
+      "native": {
+        "mae": 7.248697916666667,
+        "max": 80
+      },
+      "dartVsNative": {
+        "mae": 3.26953125,
+        "max": 69
+      }
+    },
+    {
+      "name": "dropcap",
+      "size": 16,
+      "dart": {
+        "mae": 2.44140625,
+        "max": 43
+      },
+      "native": {
+        "mae": 6.7109375,
+        "max": 26
+      },
+      "dartVsNative": {
+        "mae": 5.83984375,
+        "max": 43
+      }
+    },
+    {
+      "name": "table-clear-filter",
+      "size": 16,
+      "dart": {
+        "mae": 4.498697916666667,
+        "max": 55
+      },
+      "native": {
+        "mae": 6.6171875,
+        "max": 53
+      },
+      "dartVsNative": {
+        "mae": 3.8268229166666665,
+        "max": 24
+      }
+    },
+    {
+      "name": "watermark",
+      "size": 16,
+      "dart": {
+        "mae": 4.321614583333333,
+        "max": 44
+      },
+      "native": {
+        "mae": 6.518229166666667,
+        "max": 45
+      },
+      "dartVsNative": {
+        "mae": 2.8763020833333335,
+        "max": 23
+      }
+    },
+    {
+      "name": "border-style",
+      "size": 16,
+      "dart": {
+        "mae": 3.76171875,
+        "max": 23
+      },
+      "native": {
+        "mae": 6.484375,
+        "max": 40
+      },
+      "dartVsNative": {
+        "mae": 4.96484375,
+        "max": 19
+      }
+    },
+    {
+      "name": "comment-mention",
+      "size": 16,
+      "dart": {
+        "mae": 4.416666666666667,
+        "max": 94
+      },
+      "native": {
+        "mae": 6.200520833333333,
+        "max": 94
+      },
+      "dartVsNative": {
+        "mae": 2.9895833333333335,
+        "max": 78
+      }
+    },
+    {
+      "name": "table-filter",
+      "size": 16,
+      "dart": {
+        "mae": 3.5768229166666665,
+        "max": 68
+      },
+      "native": {
+        "mae": 6.098958333333333,
+        "max": 72
+      },
+      "dartVsNative": {
+        "mae": 3.9388020833333335,
+        "max": 32
+      }
+    },
+    {
+      "name": "comment-reopen",
+      "size": 16,
+      "dart": {
+        "mae": 3.9739583333333335,
+        "max": 106
+      },
+      "native": {
+        "mae": 5.8671875,
+        "max": 109
+      },
+      "dartVsNative": {
+        "mae": 2.6328125,
+        "max": 32
+      }
+    },
+    {
+      "name": "image-rotate",
+      "size": 16,
+      "dart": {
+        "mae": 4.72265625,
+        "max": 96
+      },
+      "native": {
+        "mae": 5.626302083333333,
+        "max": 97
+      },
+      "dartVsNative": {
+        "mae": 2.5703125,
+        "max": 24
+      }
+    }
+  ],
+  "bySize": [
+    {
+      "size": 16,
+      "dartMAE": 2.71668867370892
+    },
+    {
+      "size": 20,
+      "dartMAE": 1.4423051643192482
+    },
+    {
+      "size": 24,
+      "dartMAE": 1.8327741914449667
+    },
+    {
+      "size": 32,
+      "dartMAE": 1.4949172901995302
+    },
+    {
+      "size": 48,
+      "dartMAE": 1.111531690140845
+    }
+  ],
+  "date": "2026-11-30",
+  "reference": "Chrome Canvas SVG; white background; RGB mean absolute error on 0..255 scale; no registration/alignment correction",
+  "samples": 32,
+  "sizes": [
+    16,
+    20,
+    24,
+    32,
+    48
+  ],
+  "notes": [
+    "Comparação com os SVGs desta família, não com os ícones oficiais do Word.",
+    "Diferenças residuais incluem antialiasing, composição das camadas, aproximação vetorial e quantização.",
+    "O rasterizador Dart não executa hinting.",
+    "Chrome e FontTools são ferramentas de verificação, não dependências do código entregue."
+  ],
+  "fonttools": "Both TTF variants decoded successfully, all tables",
+  "dart_tests": 18,
+  "dart_analyze": "No issues found",
+  "web_smoke": "Dart compiled to JavaScript; TTF and PNG independently decoded",
+  "scope": "Comparação de referência da versão colorida clara, medida em 2026-11-30. Não mede a correção semântica monocromática.",
+  "subsequent_validation": "outline-theme-validation.json"
+}

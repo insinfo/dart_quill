@@ -1,0 +1,64 @@
+{
+  "grid": 24,
+  "viewBox": "0 0 24 24",
+  "sizes": [
+    16,
+    20,
+    24,
+    32,
+    48
+  ],
+  "theme": "light",
+  "shape_types": [
+    "path",
+    "rect",
+    "circle",
+    "ellipse",
+    "line",
+    "polygon",
+    "polyline",
+    "g"
+  ],
+  "preferred_stroke": {
+    "width": 1.35,
+    "min": 1.2,
+    "max": 1.65,
+    "linecap": "round",
+    "linejoin": "round"
+  },
+  "preferred_art_extent": [
+    18,
+    20
+  ],
+  "fluent_max_art_extent": 21,
+  "typographic_height": [
+    14,
+    16
+  ],
+  "minimum_margin": 1,
+  "palette": {
+    "ink": "#3B3B3B",
+    "reference_ink": "#373736",
+    "blue": "#0078D4",
+    "amber": "#D98A00",
+    "font_color": "#D13438",
+    "highlight": "#FFF100"
+  },
+  "localization": {
+    "bold": "N",
+    "italic": "I",
+    "underline": "S"
+  },
+  "states": {
+    "default": "cores dos SVGs",
+    "disabled": "opacity .38 no adaptador CSS",
+    "hover": "fundo do botão; preservar cor semântica",
+    "active": "fundo do botão; preservar cor semântica"
+  },
+  "notes": [
+    "Preferências para desenhos novos, não normalizar à força os vetores CDR existentes.",
+    "currentColor não recolore detalhes de um SVG multicolor usado em img/background-image.",
+    "Novo tema escuro exige paleta e inspeção próprias.",
+    "323 nomes de comando correspondem a 305 geometrias distintas no baseline."
+  ]
+}

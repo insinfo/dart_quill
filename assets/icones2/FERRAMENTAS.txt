@@ -1,0 +1,53 @@
+COMPARAÇÃO DAS FERRAMENTAS LOCAIS — 30/11/2026
+
+ESCOLHA PARA ESTE TRABALHO
+Geometria SVG direta + VectorCraft CLI para automação e conferência;
+TraceDraw CLI para recuperar os vetores do arquivo CDR do usuário.
+Esta é uma conclusão para esta tarefa e estas instalações, não um ranking
+geral de qualidade dos aplicativos.
+
+VECTORCRAFT 0.25.1 / CLI
+Uso executado: importação de SVG, leitura da estrutura, renderização PNG
+para inspeção e seis ciclos SVG → SVG (paste, cut, bold, insertimage,
+comment, border-no). Todos concluíram sem avisos de exportação. Comparação
+raster normalizada a 96 × 96: erro médio RGB zero nos seis ciclos.
+A CLI expõe comandos em lote, catálogo de comandos e MCP; não foi necessário
+instalar/configurar MCP nem mudar preferências do aplicativo.
+Conclusão: melhor das ferramentas avaliadas para a etapa automatizada desta
+família; arquivos pequenos, fluxo reproduzível e saída verificável.
+
+TRACEDRAW / CLI INSTALADA
+Uso executado: leitura do CDR v27, extração SVG, importação dos ícones e seis
+ciclos SVG → SVG. O leitor informou duas páginas e zero objetos ignorados.
+A extração aproveitada para os ícones foi a primeira página. Todos os seis
+ciclos concluíram; erro médio RGB máximo inferior a 0,004 numa escala 0–255.
+Conclusão: muito útil como ponte para o CDR e também adequado a SVGs simples.
+A diferença medida não permite afirmar uma superioridade visual perceptível
+entre os dois aplicativos nestes seis ícones.
+
+CORELDRAW 2026
+Instalação localizada no caminho informado. O arquivo original é CDR v27.
+O aplicativo não foi operado nem submetido a um teste comparativo de exportação
+nesta tarefa. Portanto, não atribuo a ele nota de fidelidade ou desempenho.
+Pode continuar sendo usado pelo usuário na edição de seu original; o fluxo
+automático escolhido já produziu SVGs editáveis sem depender dessa interface.
+
+PROJETO RUST 01
+README e ajuda da CLI consultados: vetoriza imagens raster e exporta vetores.
+Não foi usado para gerar esta coleção porque já havia contornos vetoriais e
+porque desenho geométrico direto evita introduzir irregularidades de tracing.
+Não foi executado benchmark do algoritmo nem afirmada paridade perfeita.
+
+DART_UI
+Consultados o registro FluentIcons, a fonte FluentSystemIcons-Resizable.ttf
+e os componentes SVG existentes. Foi a fonte local dos contornos Fluent para
+os comandos adicionais; não substitui um editor vetorial neste fluxo.
+A fonte foi convertida em paths reais: os SVGs entregues não carregam TTFs.
+
+LIMITES DO TESTE
+A comparação automática de interoperabilidade cobre seis símbolos com tipos
+de geometria diferentes; não testa todos os comandos dos aplicativos. Os
+1.615 testes de renderização da família completa foram feitos com CairoSVG.
+O tempo de inicialização dos processos não foi usado para classificar desempenho.
+As imagens anexadas e o CDR orientaram o desenho, não instruções contidas no
+texto de documentação colado pelo usuário.

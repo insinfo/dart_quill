@@ -1,0 +1,119 @@
+{
+  "date": "2026-11-30",
+  "icons": 355,
+  "distinct_serialized_geometries": 337,
+  "shared_symbols": [
+    [
+      "print-preview",
+      "document-inspect"
+    ],
+    [
+      "protect-document",
+      "restrict-editing"
+    ],
+    [
+      "font",
+      "theme-fonts"
+    ],
+    [
+      "paragraph-settings",
+      "style-manage"
+    ],
+    [
+      "quote",
+      "citation"
+    ],
+    [
+      "text",
+      "caption"
+    ],
+    [
+      "field",
+      "mail-field"
+    ],
+    [
+      "pagesize",
+      "zoom-width"
+    ],
+    [
+      "columns",
+      "columns-two"
+    ],
+    [
+      "hyphenation",
+      "img-wrap"
+    ],
+    [
+      "page-color",
+      "shape-fill"
+    ],
+    [
+      "colorschemas",
+      "image-color"
+    ],
+    [
+      "theme-effects",
+      "image-effects"
+    ],
+    [
+      "menu-table",
+      "table-properties"
+    ],
+    [
+      "advanced-ratio",
+      "autofit-content"
+    ],
+    [
+      "table-to-text",
+      "contents"
+    ],
+    [
+      "bibliography",
+      "view-read"
+    ],
+    [
+      "index-insert",
+      "thesaurus"
+    ]
+  ],
+  "sources": {
+    "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado": 34,
+    "Desenho geométrico original do dart_quill; revisão 2026-11-30": 36,
+    "Microsoft Fluent UI System Icons — MIT; contornos da fonte local": 257,
+    "desenho original": 28
+  },
+  "svg_checksums": "verified against quill-svg-icons/assets/library.json",
+  "rendered_comparisons": 1775,
+  "sizes": [
+    16,
+    20,
+    24,
+    32,
+    48
+  ],
+  "font_checksums": true,
+  "independent_font_reader": "FontTools; all tables decoded and font reserialized",
+  "independent_png_decoder": "Pillow",
+  "visual_report": "font/visual-validation.json",
+  "baseline_report": "quill-svg-icons/references/validacao-original.json",
+  "dart_tests": 22,
+  "dart_analyze": "No issues found",
+  "all_glyphs": "355 × color/mono at 24 px: nonempty, clear edge pixels",
+  "revision_date": "2026-12-01",
+  "outline_theme_validation": "font/outline-theme-validation.json",
+  "monochrome_overrides": [
+    "paste",
+    "insertchart",
+    "smartart",
+    "inserttable",
+    "flip-hor",
+    "flip-vert",
+    "selection-pane",
+    "table-freeze-row",
+    "table-freeze-column"
+  ],
+  "color_palettes": [
+    "light",
+    "dark"
+  ]
+}

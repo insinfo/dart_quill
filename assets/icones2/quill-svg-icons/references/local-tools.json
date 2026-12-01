@@ -1,0 +1,21 @@
+{
+  "observed": "2026-11-30",
+  "paths": {
+    "tracedraw_cli": "/Applications/TraceDraw.app/Contents/MacOS/tracedraw-cli",
+    "tracedraw_mcp": "/Applications/TraceDraw.app/Contents/MacOS/tracedraw",
+    "vectorcraft_cli": "/Volumes/ssd_dock/tools/vectorcraft-cli-0.25.1-macos-universal/vectorcraft-cli",
+    "vectorcraft_app": "/Applications/VectorCraft.app",
+    "coreldraw_app": "/Applications/CorelDRAW Graphics Suite/27/CorelDRAW 2026.app",
+    "raster_vectorizer": "/Volumes/ssd_dock/MyRustProjects/01/dist/vector01-cli",
+    "cdr": "/Volumes/ssd_dock/MyProjectsDart/dart_quill/assets/icones.cdr",
+    "fluent_font": "/Volumes/ssd_dock/MyProjectsDart/dart_ui/assets/fonts/FluentSystemIcons-Resizable.ttf",
+    "fluent_mapping": "/Volumes/ssd_dock/MyProjectsDart/dart_ui/lib/src/widgets/fluent_icons.dart",
+    "icons": "/Volumes/ssd_dock/MyProjectsDart/dart_quill/icones",
+    "editor_ui": "/Volumes/ssd_dock/MyProjectsDart/dart_quill/lib/src/document_engine/ui"
+  },
+  "input_sha256": {
+    "cdr": "767d3398464e3d7ac201d30d061bd5e564a810c96cb61cadd898b4b9d4f67a36",
+    "fluent_font": "200ea295412facdac99de033b793d6585af207aaa49163b47876e90da2bdc773",
+    "fluent_mapping": "37db0a95a2a622015d0e9326362a580085258fc8f92993836af6eb59752e8fd2"
+  }
+}

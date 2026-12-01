@@ -1,0 +1,202 @@
+{
+  "icons": 323,
+  "sizes": [
+    16,
+    20,
+    24,
+    32,
+    48
+  ],
+  "rendered": 1615,
+  "errors": [],
+  "sources": {
+    "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado": 37,
+    "Microsoft Fluent UI System Icons — MIT; contornos da fonte local": 257,
+    "desenho original": 29
+  },
+  "distinct_geometries": 305,
+  "shared_symbols": [
+    [
+      "print-preview",
+      "document-inspect"
+    ],
+    [
+      "protect-document",
+      "restrict-editing"
+    ],
+    [
+      "font",
+      "theme-fonts"
+    ],
+    [
+      "paragraph-settings",
+      "style-manage"
+    ],
+    [
+      "quote",
+      "citation"
+    ],
+    [
+      "text",
+      "caption"
+    ],
+    [
+      "field",
+      "mail-field"
+    ],
+    [
+      "pagesize",
+      "zoom-width"
+    ],
+    [
+      "columns",
+      "columns-two"
+    ],
+    [
+      "hyphenation",
+      "img-wrap"
+    ],
+    [
+      "page-color",
+      "shape-fill"
+    ],
+    [
+      "colorschemas",
+      "image-color"
+    ],
+    [
+      "theme-effects",
+      "image-effects"
+    ],
+    [
+      "menu-table",
+      "table-properties"
+    ],
+    [
+      "advanced-ratio",
+      "autofit-content"
+    ],
+    [
+      "table-to-text",
+      "contents"
+    ],
+    [
+      "bibliography",
+      "view-read"
+    ],
+    [
+      "index-insert",
+      "thesaurus"
+    ]
+  ],
+  "tool_roundtrips": [
+    {
+      "tool": "VectorCraft",
+      "icon": "paste",
+      "success": true,
+      "elapsed_seconds": 0.027,
+      "output": "{\"bytes\":3855,\"format\":\"svg\",\"path\":\"work/paste-VectorCraft.svg\",\"warnings\":[]}",
+      "stderr": "",
+      "mean_absolute_rgb_error_0_255": 0.0
+    },
+    {
+      "tool": "TraceDraw",
+      "icon": "paste",
+      "success": true,
+      "elapsed_seconds": 0.023,
+      "output": "",
+      "stderr": "",
+      "mean_absolute_rgb_error_0_255": 0.0027
+    },
+    {
+      "tool": "VectorCraft",
+      "icon": "cut",
+      "success": true,
+      "elapsed_seconds": 0.024,
+      "output": "{\"bytes\":2336,\"format\":\"svg\",\"path\":\"work/cut-VectorCraft.svg\",\"warnings\":[]}",
+      "stderr": "",
+      "mean_absolute_rgb_error_0_255": 0.0
+    },
+    {
+      "tool": "TraceDraw",
+      "icon": "cut",
+      "success": true,
+      "elapsed_seconds": 0.022,
+      "output": "",
+      "stderr": "",
+      "mean_absolute_rgb_error_0_255": 0.003
+    },
+    {
+      "tool": "VectorCraft",
+      "icon": "bold",
+      "success": true,
+      "elapsed_seconds": 0.023,
+      "output": "{\"bytes\":412,\"format\":\"svg\",\"path\":\"work/bold-VectorCraft.svg\",\"warnings\":[]}",
+      "stderr": "",
+      "mean_absolute_rgb_error_0_255": 0.0
+    },
+    {
+      "tool": "TraceDraw",
+      "icon": "bold",
+      "success": true,
+      "elapsed_seconds": 0.022,
+      "output": "",
+      "stderr": "",
+      "mean_absolute_rgb_error_0_255": 0.0
+    },
+    {
+      "tool": "VectorCraft",
+      "icon": "insertimage",
+      "success": true,
+      "elapsed_seconds": 0.023,
+      "output": "{\"bytes\":609,\"format\":\"svg\",\"path\":\"work/insertimage-VectorCraft.svg\",\"warnings\":[]}",
+      "stderr": "",
+      "mean_absolute_rgb_error_0_255": 0.0
+    },
+    {
+      "tool": "TraceDraw",
+      "icon": "insertimage",
+      "success": true,
+      "elapsed_seconds": 0.022,
+      "output": "",
+      "stderr": "",
+      "mean_absolute_rgb_error_0_255": 0.0
+    },
+    {
+      "tool": "VectorCraft",
+      "icon": "comment",
+      "success": true,
+      "elapsed_seconds": 0.024,
+      "output": "{\"bytes\":1156,\"format\":\"svg\",\"path\":\"work/comment-VectorCraft.svg\",\"warnings\":[]}",
+      "stderr": "",
+      "mean_absolute_rgb_error_0_255": 0.0
+    },
+    {
+      "tool": "TraceDraw",
+      "icon": "comment",
+      "success": true,
+      "elapsed_seconds": 0.022,
+      "output": "",
+      "stderr": "",
+      "mean_absolute_rgb_error_0_255": 0.0002
+    },
+    {
+      "tool": "VectorCraft",
+      "icon": "border-no",
+      "success": true,
+      "elapsed_seconds": 0.022,
+      "output": "{\"bytes\":429,\"format\":\"svg\",\"path\":\"work/border-no-VectorCraft.svg\",\"warnings\":[]}",
+      "stderr": "",
+      "mean_absolute_rgb_error_0_255": 0.0
+    },
+    {
+      "tool": "TraceDraw",
+      "icon": "border-no",
+      "success": true,
+      "elapsed_seconds": 0.022,
+      "output": "",
+      "stderr": "",
+      "mean_absolute_rgb_error_0_255": 0.0
+    }
+  ]
+}

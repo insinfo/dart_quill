@@ -1,0 +1,132 @@
+{
+  "initialize": {
+    "capabilities": {
+      "tools": {}
+    },
+    "protocolVersion": "2024-11-05",
+    "serverInfo": {
+      "name": "tracedraw",
+      "version": "0.54.1"
+    }
+  },
+  "tools": [
+    {
+      "description": "Open a file as the current document: .cdr, .tdraw, .svg, .svgz, .pdf, .ai, .eps, .ps, .dxf, .psd, .psb, .emf, .wmf, .plt, .txt, .rtf, .docx, or an image.",
+      "inputSchema": {
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "open"
+    },
+    {
+      "description": "Start a new document with a page of the given size in millimetres (default A4).",
+      "inputSchema": {
+        "properties": {
+          "height_mm": {
+            "type": "number"
+          },
+          "title": {
+            "type": "string"
+          },
+          "width_mm": {
+            "type": "number"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "new_document"
+    },
+    {
+      "description": "Save the document to a path: .tdraw (native) or .cdr. For .cdr, version picks the file version (7 to 27; default: the version of the .cdr file the document came from, else the one set in the options).",
+      "inputSchema": {
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "save"
+    },
+    {
+      "description": "Export to a path; the extension picks the format: svg, pdf, eps, ps, prn, dxf, emf, wmf, plt, psd, html, png. dpi applies to png and psd (default 96). page_index picks the page. With selection true, exports only the selected objects, on a page the size of what they cover, as File > Export does.",
+      "inputSchema": {
+        "properties": {
+          "dpi": {
+            "type": "number"
+          },
+          "page_index": {
+            "type": "integer"
+          },
+          "path": {
+            "type": "string"
+          },
+          "selection": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "export"
+    },
+    {
+      "description": "Run a JavaScript automation script against the document (Application.ActiveDocument, ActivePage, ActiveLayer, Shapes, CreateRectangle, CreateEllipse, CreateArtisticText, CreateCurve, Fill, Outline, Move, Rotate, ...). Returns what the script printed. The script's changes are one undo step.",
+      "inputSchema": {
+        "properties": {
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "type": "object"
+      },
+      "name": "run_script"
+    },
+    {
+      "description": "Describe the document: title, pages, layers and every object with its id, type, name, bounds in millimetres, fill and outline.",
+      "inputSchema": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "name": "document_info"
+    },
+    {
+      "description": "Undo the last change.",
+      "inputSchema": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "name": "undo"
+    },
+    {
+      "description": "Redo the last undone change.",
+      "inputSchema": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "name": "redo"
+    }
+  ]
+}
