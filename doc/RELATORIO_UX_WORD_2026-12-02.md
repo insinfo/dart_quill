@@ -2471,6 +2471,43 @@ No navegador, uma tabela 2×2 com Alfa/Beta/Gama/Delta recebeu uma borda vertica
 
 Ainda pendentes: galeria e cascata condicional de estilos de tabela, opções de cabeçalho/totais/faixas, cores de tema e personalizadas e demais estilos de linha. Esta rodada não certifica pintura diagonal, interseções ambíguas nos cantos, pintura parcial de uma aresta de célula mesclada, tabelas que cruzam páginas, equivalência do cursor gráfico ao pincel nativo ou arrasto combinado com rolagem/zoom. O pincel usa cursor em cruz e pinta arestas completas das células atingidas. Esses limites permanecem no backlog de paridade com o Word.
 
+## Rodada 83 — preservar seleção ao formatar células e sair do pincel
+
+### UX-194 — sombreamento e propriedades de células descartavam a seleção
+
+Reprodução manual: selecionar a tabela 2×2 inteira, escolher amarelo em Sombreamento e depois azul. A primeira operação coloria as quatro células, mas convertia a seleção retangular em um cursor na primeira célula. Por isso a segunda cor atingia apenas Alfa, deixando Beta/Gama/Delta amarelas.
+
+No Word para macOS (`Documento19`, temporário), selecionar a tabela pelo controlador e escolher amarelo e azul claro manteve as quatro células selecionadas. A barra de status permaneceu em **4 de 4 palavras** e a segunda cor atingiu a tabela inteira.
+
+A causa estava no mapeamento dos passos de substituição de atributos: o token de abertura da célula era marcado como removido, apesar de sua posição e conteúdo continuarem iguais. A correção restaura explicitamente a seleção retangular apenas nos comandos que alteram atributos sem mudar a estrutura. O comportamento agora é compartilhado por bordas, sombreamento e aplicação de propriedades de tabela/células. Cada escolha de sombreamento também começa um evento de histórico próprio, permitindo desfazer azul para amarelo mesmo quando as escolhas são rápidas.
+
+![Antes: segunda cor atingia só Alfa](screenshots/ux-2026-12-02/sombreamento-selecao-antes.png)
+![Word: seleção preservada após duas cores](screenshots/ux-2026-12-02/word-sombreamento-selecao.png)
+![Depois: azul aplicado às quatro células](screenshots/ux-2026-12-02/sombreamento-selecao-depois.png)
+
+O teste manual final também aplicou Alinhar abaixo, voltou a Design da Tabela e escolheu Sem cor, sem refazer a seleção. As quatro células perderam a cor juntas; Cmd+Z restaurou o azul nas quatro.
+
+### UX-195 — Esc do pincel também executava um comando de seleção
+
+Durante o teste combinado, ativar a caneta de 3 pt, pressionar Esc e sombrear a tabela ainda atingia somente a primeira célula. O atalho padrão do documento era executado antes do manipulador do pincel no contêiner externo. Ele alterava a seleção mesmo que Esc tivesse como finalidade encerrar a ferramenta.
+
+A view agora permite que a ferramenta ativa consuma a tecla antes da navegação/seleção do documento. O Pincel de Borda usa essa prioridade para Esc; as demais teclas continuam pelo caminho normal. O manipulador anterior é restaurado ao desativar a ferramenta, trocar a view ativa ou descartá-la. Eventos de composição IME não entram nessa interceptação.
+
+A comparação foi repetida no Word (`Documento20`, temporário): selecionar as quatro células, ativar Pincel de Borda e pressionar Esc desliga a ferramenta e mantém **4 de 4 palavras** selecionadas. No editor corrigido, a mesma sequência seguida de sombreamento amarelo atingiu as quatro células.
+
+![Word: seleção após Esc do pincel](screenshots/ux-2026-12-02/word-pincel-esc-selecao.png)
+![Editor: sombreamento após Esc preserva o conjunto](screenshots/ux-2026-12-02/pincel-esc-preserva-selecao.png)
+
+### Validação e limites
+
+**1.204 testes passaram: 1.000 VM e 204 Chrome.** Análise estática sem problemas. Logs: `/tmp/dq83_units.log`, `/tmp/dq83_browser.log`, `/tmp/dq83_analyze.log`, `/tmp/dq83_focused_unit.log` e `/tmp/dq83_focused_browser.log`.
+
+Uma regressão VM cobre seleção parcial de quatro células em uma grade 3×3, com âncora invertida, duas cores, remoção da cor, alinhamento vertical e margens; as células externas e o texto permanecem intactos. Duas regressões Chrome exercitam a faixa e a barra flutuante, conferindo seleção, cor real no DOM, desfazer/refazer, Sem cor, saída do pincel por Esc e preservação do preenchimento no DOCX exportado/reimportado. As regressões de arrasto/cancelamento do pincel também passaram.
+
+As abas locais de teste foram encerradas. `Documento19` e `Documento20` foram descartados; o documento recuperado do usuário permaneceu intacto. A validação DOCX desta rodada foi automatizada; não houve nova abertura manual de DOCX exportado.
+
+Permanecem as lacunas de estilos/cores de tema de tabelas, os limites do pincel descritos na rodada 82 e as demais pendências de paridade. Esta correção não altera a semântica de seleção após operações estruturais como mesclar, dividir ou excluir células.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

@@ -215,6 +215,11 @@ class OfficeEditorView {
   void Function(Transaction transaction, EditorState before, EditorState after)?
       onTransaction;
   bool Function(bool redo)? onHistoryCommand;
+
+  /// Transient tools may consume keys before document selection/navigation.
+  /// Return true only for a handled key; IME composition bypasses this hook.
+  bool Function(DomKeyboardEvent)? onToolKeyDown;
+
   Slice Function(Slice slice)? transformCopiedSlice;
 
   /// Recorte do modelo com metadados documentais opcionais para a colagem.
@@ -974,6 +979,11 @@ class OfficeEditorView {
   /// atalhos do browser e acessibilidade.
   void _handleKeyDown(DomEvent event) {
     if (_disposed || event is! DomKeyboardEvent) return;
+    if (!event.isComposing && (onToolKeyDown?.call(event) ?? false)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     // Com um OBJETO selecionado o teclado age sobre o nó, não sobre texto:
     // Delete/Backspace apagam a figura e as setas saem dela para o texto
     // vizinho. O `beforeinput` não cobre isso de forma confiável porque o

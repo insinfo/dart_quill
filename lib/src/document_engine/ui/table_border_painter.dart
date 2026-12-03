@@ -1,6 +1,7 @@
 import '../../platform/dom.dart';
 import '../history/history.dart' show closeHistory;
 import '../model/index.dart';
+import '../view/editor_view.dart';
 import 'controller.dart';
 import 'table_border_edges.dart';
 import 'table_map.dart';
@@ -42,6 +43,27 @@ class OfficeTableBorderPainter {
   double _start = 0;
   PMNode? _source;
   bool active = false;
+  OfficeEditorView? _keyView;
+  bool Function(DomKeyboardEvent)? _previousKeyHandler;
+
+  bool _toolKey(DomKeyboardEvent event) {
+    if (active && event.key == 'Escape') {
+      setActive(false);
+      return true;
+    }
+    return _previousKeyHandler?.call(event) ?? false;
+  }
+
+  void _updateKeyHandler() {
+    final view = active && controller.viewReady ? controller.activeView : null;
+    if (identical(view, _keyView)) return;
+    if (_keyView?.onToolKeyDown == _toolKey) {
+      _keyView!.onToolKeyDown = _previousKeyHandler;
+    }
+    _keyView = view;
+    _previousKeyHandler = view?.onToolKeyDown;
+    if (view != null) view.onToolKeyDown = _toolKey;
+  }
 
   void setActive(bool value) {
     active = value;
@@ -52,6 +74,7 @@ class OfficeTableBorderPainter {
   }
 
   void refresh() {
+    _updateKeyHandler();
     if (_drag != null) {
       if (!identical(_source, controller.activeView.state.doc))
         _cancel(null);
@@ -195,6 +218,7 @@ class OfficeTableBorderPainter {
 
   void dispose() {
     active = false;
+    _updateKeyHandler();
     _cancel(null);
     for (final item in _surfaces) item.remove();
     _surfaces.clear();

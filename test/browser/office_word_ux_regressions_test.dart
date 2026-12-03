@@ -1087,6 +1087,79 @@ void main() {
   });
 
 
+  for (final useQuickbar in [false, true]) {
+    test('table shading keeps rectangle across colors, clearing and undo quickbar=$useQuickbar', () async {
+      mount(paragraphs: 1);
+      editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+      editor.view.focus();
+      final data = web.DataTransfer()..setData('text/html',
+          '<table border="1"><tr><td>Alfa</td><td>Beta</td></tr><tr><td>Gama</td><td>Delta</td></tr></table>');
+      web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste',
+          web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: data)));
+      final cells = <int>[];
+      editor.state.doc.descendants((node, pos, parent, index) {
+        if (node.type.name == 'tableCell') cells.add(pos);
+        return true;
+      });
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, cells.first + 2)));
+      editor.view.focus();
+      (nativeHost.querySelector('[title="Selecionar tabela"]')! as web.HTMLElement).click();
+      final original = editor.state.doc;
+      final selected = editor.state.selection;
+      expect(selected, isA<CellSelection>());
+      void choose(String color) {
+        final candidates = nativeHost.querySelectorAll('[title="Sombreamento"]');
+        (candidates.item(useQuickbar ? candidates.length - 1 : 0)! as web.HTMLElement).click();
+        (nativeHost.querySelector('[title="$color"]')! as web.HTMLElement).click();
+        expect(editor.state.selection.eq(selected), isTrue);
+        expect((editor.state.selection as CellSelection).cellPositions, cells);
+      }
+      choose('#ffff00');
+      final yellow = editor.state.doc;
+      choose('#00b0f0');
+      final blue = editor.state.doc;
+      for (final pos in cells) {
+        expect(blue.nodeAt(pos)!.attrs['cell']['background'], '#00b0f0');
+      }
+      final rendered = nativeHost.querySelectorAll('[role="cell"]');
+      for (var i = 0; i < rendered.length; i++) {
+        expect(web.window.getComputedStyle(rendered.item(i)! as web.Element).backgroundColor, 'rgb(0, 176, 240)');
+      }
+      key('z', ctrl: true);
+      expect(editor.state.doc.eq(yellow), isTrue);
+      expect(editor.state.selection.eq(selected), isTrue);
+      key('y', ctrl: true);
+      expect(editor.state.doc.eq(blue), isTrue);
+      choose('Sem cor');
+      for (final pos in cells) {
+        expect(editor.state.doc.nodeAt(pos)!.attrs['cell']['background'], isNull);
+      }
+      key('z', ctrl: true);
+      expect(editor.state.doc.eq(blue), isTrue);
+      expect(editor.state.selection.eq(selected), isTrue);
+      expect(editor.state.doc.textContent, original.textContent);
+      // Esc belongs to the active border tool, not selectParentNode. The
+      // rectangle must remain the target of the next formatting command.
+      (nativeHost.querySelector('[title="Espessura da Caneta"]')! as web.HTMLElement).click();
+      (nativeHost.querySelector('[role="menuitem"][aria-label="3 pt"]')! as web.HTMLElement).click();
+      key('Escape');
+      expect(nativeHost.querySelector('.dq-office-border-painter'), isNull);
+      expect(editor.state.selection.eq(selected), isTrue);
+      choose('#00b0f0');
+      final loaded = PMNode.fromJSON(schema, OfficeDocxCodec(schema: schema)
+          .import(await editor.exportDocxAsync()).snapshot.body);
+      var count = 0;
+      loaded.descendants((node, pos, parent, index) {
+        if (node.type.name == 'tableCell') {
+          expect(node.attrs['word']['shading']['fill'], '00B0F0');
+          count++;
+        }
+        return true;
+      });
+      expect(count, 4);
+    });
+  }
+
   for (final cancel in [false, true]) {
     test('border painter drag shared edges, persistent mode and cancel=$cancel', () async {
       mount(paragraphs: 1);

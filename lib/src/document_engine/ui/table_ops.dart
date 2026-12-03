@@ -743,15 +743,21 @@ bool setCellBorders(
     changed = true;
   }
   if (!changed) return false;
+  _preserveCellSelection(state, tr);
+  dispatch(tr);
+  return true;
+}
+
+/// Attribute-only patches preserve cell positions and topology. Their
+/// ReplaceAround steps nevertheless map the opening token as deleted, so the
+/// generic selection mapping falls back to a caret. Restore the rectangle
+/// explicitly for these operations, never for structural table changes.
+void _preserveCellSelection(EditorState state, Transaction tr) {
   final selection = state.selection;
   if (selection is CellSelection) {
-    // Attribute replacement maps the cell boundary as deleted, although no
-    // cell moved. Keep the rectangle for the following border command.
     tr.setSelection(CellSelection.create(tr.doc, selection.anchorCellPos,
         selection.headCellPos, selection.cellPositions));
   }
-  dispatch(tr);
-  return true;
 }
 
 /// Sombreia as células do escopo. [color] em `#rrggbb`; null limpa.
@@ -771,7 +777,7 @@ bool setCellShading(
       ? null
       : (color.startsWith('#') ? color.substring(1) : color).toUpperCase();
 
-  final tr = state.tr;
+  final tr = closeHistory(state.tr);
   for (final cell in scope.cells.reversed) {
     final presentation = _mapOf(cell.node.attrs['cell']);
     final word = _mapOf(cell.node.attrs['word']);
@@ -788,6 +794,7 @@ bool setCellShading(
       'word': word,
     });
   }
+  _preserveCellSelection(state, tr);
   dispatch(tr);
   return true;
 }
@@ -833,6 +840,7 @@ class _TablePatch {
     for (final pos in positions.reversed) {
       tr.setNodeMarkup(pos, null, _nodes[pos]!);
     }
+    _preserveCellSelection(state, tr);
     dispatch(tr);
     return true;
   }

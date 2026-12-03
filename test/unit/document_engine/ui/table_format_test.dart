@@ -239,6 +239,36 @@ void main() {
     });
   });
 
+  test('successive cell formatting preserves a reversed rectangular selection', () {
+    final doc = grid3x3();
+    final map = OfficeTableMap.of(doc, tablePositionOf(doc));
+    final cells = [for (final cell in map.cells)
+      if (cell.row < 2 && cell.column > 0) cell.pos];
+    var state = stateOf(doc);
+    state = state.apply(state.tr..setSelection(CellSelection.create(
+        doc, cells.last, cells.first, cells)));
+    final originalSelection = state.selection;
+    for (final color in ['#ffff00', '#00b0f0', null]) {
+      state = run(state, (s, dispatch) => ops.setCellShading(s, dispatch, color));
+      expect(state.selection.eq(originalSelection), isTrue);
+      expect((state.selection as CellSelection).cellPositions, cells);
+      for (final cell in OfficeTableMap.of(state.doc, map.tablePos).cells) {
+        final expected = cells.contains(cell.pos) ? color : null;
+        expect((cell.node.attrs['cell'] as Map?)?['background'], expected);
+      }
+    }
+    state = run(state, (s, dispatch) => ops.setCellVerticalAlign(s, dispatch, 'bottom'));
+    expect(state.selection.eq(originalSelection), isTrue);
+    state = run(state, (s, dispatch) => ops.applyTableProperties(s, dispatch,
+        cellMargins: {'top': 240, 'left': 120}));
+    expect(state.selection.eq(originalSelection), isTrue);
+    expect(state.doc.textContent, doc.textContent);
+    for (final cell in OfficeTableMap.of(state.doc, map.tablePos).cells) {
+      expect((cell.node.attrs['cell'] as Map?)?['verticalAlign'],
+          cells.contains(cell.pos) ? 'bottom' : null);
+    }
+  });
+
   group('sombreamento', () {
     test('grava nos DOIS dialetos, cada um com a sintaxe dele', () {
       final doc = grid3x3();
