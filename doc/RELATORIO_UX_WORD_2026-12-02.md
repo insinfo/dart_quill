@@ -1915,6 +1915,34 @@ Duas novas regressões VM verificam digitar → colar/recortar → digitar, trê
 
 A verificação manual comparou com o Word e cobriu teclado, faixa, desfazer e refazer. O documento temporário do Word foi fechado sem salvar e a aba de teste foi encerrada. Não foram alteradas as regras gerais de agrupamento da digitação nem declarada paridade de todo o histórico; operações IME, colaboração e todas as combinações de formatação/objetos ainda exigem testes próprios.
 
+## Rodada 64 — seleção, cópia e recorte de células
+
+### UX-155 — seleção de linha desaparecia na sincronização nativa: corrigido
+
+No navegador, clicar em “Selecionar linha” podia terminar com o intervalo nativo colapsado; a sincronização substituía a seleção retangular por um cursor. Copiar/recortar então não fazia nada. A seleção de células agora sobrevive a esse intervalo colapsado dentro da região selecionada. Um novo clique no documento volta a iniciar uma seleção de texto.
+
+Validação manual: selecionar a primeira linha da tabela 2×2 mantém as duas células destacadas. Cmd+C devolve `Alfa\tBeta`. Selecionar a primeira coluna devolve `Alfa\nGama`.
+
+![Duas células da linha selecionadas](screenshots/ux-2026-12-02/selecao-linha-copia-completa.png)
+
+### UX-156 — copiar células considerava somente a primeira faixa: corrigido nos recortes testados
+
+O caminho de cópia herdado usava apenas `from`/`to` da primeira célula. Isso era especialmente grave no recorte pela faixa: a exclusão percorria todas as células, mas a cópia interna guardava somente a primeira. A cópia do editor agora produz uma tabela fechada com todas as células selecionadas, mantendo atributos das linhas/células, mesclagem horizontal e o segmento correspondente da grade de larguras. Texto puro usa tabulações e quebras de linha.
+
+### UX-157 — recortar linhas/colunas não removia a estrutura como o Word: corrigido para os casos testados
+
+No Microsoft Word local, selecionei e recortei a primeira linha de uma tabela `Alfa/Beta; Gama/Delta`: restou uma linha com Gama e Delta. Em outro documento temporário, recortar a primeira coluna deixou uma tabela de duas linhas e uma coluna com Beta e Delta.
+
+O teclado e a faixa agora compartilham a operação de recorte: linhas completas simples são removidas; colunas completas removem as células e suas larguras da grade; selecionar a tabela inteira remove a tabela. Um retângulo interior esvazia todas as células selecionadas e mantém as demais. As fronteiras de histórico da rodada 63 continuam aplicadas.
+
+No navegador, Cmd+X na primeira linha deixou Gama/Delta; Cmd+Z restaurou as quatro células. Recortar a primeira coluna pelo botão deixou Beta/Delta, e desfazer restaurou tudo. Os documentos temporários do Word e a aba isolada foram fechados ao terminar.
+
+### Validação e pendências
+
+**876 testes passaram: 714 VM e 162 Chrome.** Análise estática sem problemas. Logs: `/tmp/dq64_table.log`, `/tmp/dq64_chrome.log`, `/tmp/dq64_units.log`, `/tmp/dq64_browser.log` e `/tmp/dq64_analyze.log`. Cinco novas regressões VM cobrem linhas, colunas, retângulo interior, tabela inteira e mesclagem horizontal com larguras. Uma regressão Chrome aciona a seleção de linha pela faixa, copia e recorta pelo evento de clipboard, desfaz e repete o recorte pelo botão.
+
+Ainda pendem a equivalência de recortes que atravessam mesclagens verticais, cópia isolada de continuações `vMerge`, linhas sem células próprias por `rowspan`, colagem matricial sobre células existentes e seleções nativas de texto atravessando células. Para recorte de linhas em tabelas com mesclagem vertical, esta rodada preserva a estrutura e limpa o conteúdo selecionado; isso **ainda diverge do Word**. A captura também mostra a contagem de seleção indicando uma palavra para duas células com uma palavra cada: o contador ainda considera a primeira faixa e precisa ser corrigido. Não se declara paridade completa de tabelas.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

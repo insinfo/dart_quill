@@ -35,7 +35,7 @@ import '../layout/layout_composer.dart';
 import '../layout/page_graph.dart';
 import '../model/index.dart';
 import '../state/index.dart';
-import '../ui/table_ops.dart' show tableAppendRow;
+import '../ui/table_ops.dart' show tableAppendRow, selectedCellsSlice, cutSelectionTransaction;
 import 'clipboard.dart';
 import 'extension.dart';
 import 'reconciler.dart';
@@ -219,7 +219,7 @@ class OfficeEditorView {
 
   /// Recorte do modelo com metadados documentais opcionais para a colagem.
   Slice copiedSelection() {
-    final slice = _state.selection.content();
+    final slice = selectedCellsSlice(_state) ?? _state.selection.content();
     return transformCopiedSlice?.call(slice) ?? slice;
   }
 
@@ -322,7 +322,6 @@ class OfficeEditorView {
     // texto atravessando células — e com ela sumiam o realce, a quickbar de
     // tabela e mesclar/dividir, que só existem sobre células.
     if (current is CellSelection &&
-        range.from != range.to &&
         _withinCellSelection(current, range.from) &&
         _withinCellSelection(current, range.to)) {
       return false;
@@ -910,6 +909,12 @@ class OfficeEditorView {
     if (_disposed || _composing) return;
     final target = event.target;
     if (target == null) return;
+    if (_state.selection is CellSelection) {
+      // A real click starts a new caret/drag. Selectionchange alone (including
+      // a collapsed DOM range for an empty cell) must keep the cell selection.
+      dispatch(_state.tr..setSelection(TextSelection.create(
+          _state.doc, _state.selection.from)));
+    }
     final element = _objectElementAt(target);
     if (element == null) return;
     final pos = _objectModelPosition(element);
@@ -1692,7 +1697,7 @@ class OfficeEditorView {
     }
     if (!_writeClipboard(event)) return;
     event.preventDefault();
-    dispatch(closeHistory(_state.tr)..delete(selection.from, selection.to));
+    dispatch(cutSelectionTransaction(_state));
     dispatch(closeHistory(_state.tr));
   }
 

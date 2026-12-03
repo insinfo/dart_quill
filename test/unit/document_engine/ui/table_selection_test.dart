@@ -74,6 +74,73 @@ void main() {
     return (state: current);
   }
 
+  group('clipboard de células', () {
+    for (final column in [false, true]) {
+      test('copia e recorta ${column ? 'coluna' : 'linha'} inteira', () {
+        final doc = grid3x3();
+        final map = OfficeTableMap.of(doc, tablePositionOf(doc));
+        var state = stateOf(doc);
+        state = state.apply(state.tr..setSelection(TextSelection.create(
+            doc, map.cellCovering(1, 1)!.pos + 2)));
+        state = run(state, column ? ops.selectTableColumn : ops.selectTableRow).state;
+        final slice = ops.selectedCellsSlice(state)!;
+        expect(slice.openStart, 0);
+        expect(slice.content.child(0).childCount, column ? 3 : 1);
+        expect(slice.content.child(0).child(0).childCount, column ? 1 : 3);
+        expect(slice.content.child(0).textContent,
+            column ? 'r0c1r1c1r2c1' : 'r1c0r1c1r1c2');
+        final cut = state.apply(ops.cutSelectionTransaction(state));
+        expect(cut.doc.child(1).childCount, column ? 3 : 2);
+        expect(cut.doc.child(1).child(0).childCount, column ? 2 : 3);
+        expect(cut.doc.textContent, column
+            ? 'antesr0c0r0c2r1c0r1c2r2c0r2c2depois'
+            : 'antesr0c0r0c1r0c2r2c0r2c1r2c2depois');
+      });
+    }
+    test('recorte interior esvazia todas e somente as células selecionadas', () {
+      final doc = grid3x3();
+      final map = OfficeTableMap.of(doc, tablePositionOf(doc));
+      var state = stateOf(doc);
+      ops.selectCellRange(state, (tr) => state = state.apply(tr),
+          map.cellCovering(0, 0)!.pos + 2, map.cellCovering(1, 1)!.pos + 2);
+      final copy = ops.selectedCellsSlice(state)!.content.child(0);
+      expect(copy.textContent, 'r0c0r0c1r1c0r1c1');
+      final cut = state.apply(ops.cutSelectionTransaction(state));
+      expect(cut.doc.child(1).childCount, 3);
+      expect(cut.doc.textContent, 'antesr0c2r1c2r2c0r2c1r2c2depois');
+    });
+    test('recorte da tabela inteira não deixa uma tabela vazia', () {
+      final doc = grid3x3();
+      final map = OfficeTableMap.of(doc, tablePositionOf(doc));
+      var state = stateOf(doc);
+      state = state.apply(state.tr..setSelection(TextSelection.create(doc, map.cells.first.pos + 2)));
+      state = run(state, ops.selectWholeTable).state;
+      expect(ops.selectedCellsSlice(state)!.content.child(0).eq(doc.child(1)), isTrue);
+      final cut = state.apply(ops.cutSelectionTransaction(state));
+      expect(cut.doc.childCount, 2);
+      expect(cut.doc.textContent, 'antesdepois');
+    });
+    test('cópia de colunas preserva grade e mesclagem horizontal', () {
+      final doc = tableDoc([
+        row([cell('A'), cell('B', colspan: 2)]),
+        row([cell('C'), cell('D'), cell('E')]),
+      ]);
+      var state = stateOf(doc);
+      final pos = tablePositionOf(doc);
+      state = state.apply(state.tr..setNodeMarkup(pos, null,
+          {...doc.child(1).attrs, 'colWidths': [1000, 2000, 3000]}));
+      final map = OfficeTableMap.of(state.doc, pos);
+      ops.selectCellRange(state, (tr) => state = state.apply(tr),
+          map.cellCovering(0, 1)!.pos + 2, map.cellCovering(1, 2)!.pos + 2);
+      final copy = ops.selectedCellsSlice(state)!.content.child(0);
+      expect(copy.attrs['colWidths'], [2000, 3000]);
+      expect(copy.child(0).child(0).attrs['cell'], {'colspan': 2});
+      final cut = state.apply(ops.cutSelectionTransaction(state));
+      expect(cut.doc.child(1).attrs['colWidths'], [1000]);
+      expect(cut.doc.child(1).textContent, 'AC');
+    });
+  });
+
   group('mapa de grade', () {
     test('grade simples: cada célula na sua linha e coluna', () {
       final doc = grid3x3();

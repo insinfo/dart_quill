@@ -17,6 +17,7 @@ import '../office/style_catalog.dart';
 import '../office/run_formatting.dart';
 import '../state/index.dart';
 import 'controller.dart';
+import 'table_ops.dart' show cutSelectionTransaction;
 
 /// Aplica uma marca com atributos sobre a seleção nativa (fonte/tamanho).
 ///
@@ -827,7 +828,7 @@ void cutSelection(OfficeWordController c) {
   final selection = c.activeView.state.selection;
   if (selection.empty) return;
   _internalClipboard = c.activeView.copiedSelection();
-  c.dispatch(closeHistory(c.activeView.state.tr)..deleteSelection());
+  c.dispatch(cutSelectionTransaction(c.activeView.state));
   c.dispatch(closeHistory(c.activeView.state.tr));
 }
 

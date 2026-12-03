@@ -695,6 +695,55 @@ void main() {
     expect(editor.state.doc.toJSON(), before);
   });
 
+  test('row selection survives native selection and copies/cuts every cell', () async {
+    mount(paragraphs: 1);
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('table', null, Fragment.from([
+        for (final texts in [['Alfa', 'Beta'], ['Gama', 'Delta']])
+          schema.node('tableRow', null, Fragment.from([
+            for (final text in texts) schema.node('tableCell', null, Fragment.from([
+              schema.node('paragraph', null, Fragment.from([schema.text(text)]))
+            ]))
+          ]))
+      ])), schema.node('paragraph')
+    ])));
+    final original = editor.state.doc;
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(original, 4)));
+    editor.view.focus();
+    void tab(String label) {
+      final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+      for (var i = 0; i < tabs.length; i++) {
+        final item = tabs.item(i) as web.HTMLElement;
+        if (item.textContent == label) item.click();
+      }
+    }
+    tab('Tabela Layout');
+    (nativeHost.querySelector('[title="Selecionar linha"]')! as web.HTMLElement).click();
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    editor.view.syncSelectionFromDom();
+    expect(editor.state.selection, isA<CellSelection>());
+    final copied = web.DataTransfer();
+    web.document.activeElement!.dispatchEvent(web.ClipboardEvent('copy',
+        web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: copied)));
+    expect(copied.getData('text/plain'), 'Alfa\tBeta');
+    expect(copied.getData('text/html'), contains('<table'));
+    final cut = web.DataTransfer();
+    web.document.activeElement!.dispatchEvent(web.ClipboardEvent('cut',
+        web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: cut)));
+    expect(cut.getData('text/plain'), 'Alfa\tBeta');
+    expect(editor.state.doc.child(0).childCount, 1);
+    expect(editor.state.doc.child(0).textContent, 'GamaDelta');
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(original), isTrue);
+    // The ribbon follows exactly the same structural operation.
+    selectTableRow(editor.state, editor.view.dispatch);
+    tab('Página Inicial');
+    (nativeHost.querySelector('[title="Recortar (Ctrl+X)"]')! as web.HTMLElement).click();
+    expect(editor.state.doc.child(0).textContent, 'GamaDelta');
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(original), isTrue);
+  });
+
   test('ribbon cut and internal paste form separate undo steps from typing', () {
     mount(paragraphs: 1);
     editor.openDocument(schema.node('doc', null, Fragment.from([

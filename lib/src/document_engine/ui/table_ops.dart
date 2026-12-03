@@ -93,6 +93,92 @@ bool selectWholeTable(EditorState state, void Function(Transaction) dispatch) {
   return selectCellRange(state, dispatch, first.pos + 1, last.pos + 1);
 }
 
+/// Copies every selected cell as a closed table, preserving row/cell metadata
+/// and only the selected column widths. A CellSelection's first range alone
+/// is not its clipboard content.
+Slice? selectedCellsSlice(EditorState state) {
+  final selection = state.selection;
+  if (selection is! CellSelection) return null;
+  final scope = tableFormatScope(state);
+  if (scope == null || scope.cells.isEmpty) return null;
+  final selected = selection.cellPositions.toSet();
+  final rows = <PMNode>[];
+  for (var r = 0; r < scope.map.rows; r++) {
+    final cells = scope.map.cells
+        .where((c) => c.row == r && selected.contains(c.pos)).toList();
+    if (cells.isNotEmpty) {
+      rows.add(scope.map.table.child(r).copy(
+          Fragment.from([for (final c in cells) c.node])));
+    }
+  }
+  var left = scope.map.columns, right = 0;
+  for (final cell in scope.cells) {
+    if (cell.column < left) left = cell.column;
+    if (cell.columnEnd > right) right = cell.columnEnd;
+  }
+  final attrs = {...scope.map.table.attrs};
+  final widths = attrs['colWidths'];
+  if (widths is List && widths.length >= right) {
+    attrs['colWidths'] = widths.sublist(left, right);
+  }
+  return Slice(Fragment.from(state.schema.node('table', attrs,
+      Fragment.from(rows))), 0, 0);
+}
+
+/// Cut whole rows/columns structurally, as Word does. An interior rectangle
+/// clears all its cells; it must never silently cut only its first cell.
+Transaction cutSelectionTransaction(EditorState state) {
+  final tr = closeHistory(state.tr);
+  final selection = state.selection;
+  if (selection is! CellSelection) return tr..deleteSelection();
+  final scope = tableFormatScope(state);
+  if (scope == null || scope.cells.isEmpty) return tr;
+  final map = scope.map;
+  final selected = selection.cellPositions.toSet();
+  if (map.cells.every((c) => selected.contains(c.pos))) {
+    return tr..delete(map.tablePos, map.tablePos + map.table.nodeSize);
+  }
+  final selectedRows = scope.cells.map((c) => c.row).toSet();
+  final fullRows = map.cells.where((c) => selectedRows.contains(c.row))
+      .every((c) => selected.contains(c.pos));
+  // Vertical merges crossing a row boundary need a separate structural
+  // operation. Clearing is lossless and preserves their existing grid.
+  final simpleRows = map.cells.every((c) => c.rowSpan == 1 &&
+      !c.isMergeContinuation);
+  final left = scope.cells.map((c) => c.column).reduce((a, b) => a < b ? a : b);
+  final right = scope.cells.map((c) => c.columnEnd).reduce((a, b) => a > b ? a : b);
+  final fullColumns = List.generate(map.rows, (r) => r).every((r) {
+    for (var col = left; col < right; col++) {
+      final cell = map.cellCovering(r, col);
+      if (cell == null || !selected.contains(cell.pos)) return false;
+    }
+    return true;
+  });
+  if (fullRows && simpleRows || fullColumns) {
+    final rows = <PMNode>[];
+    for (var r = 0; r < map.rows; r++) {
+      if (fullRows && simpleRows) {
+        if (!selectedRows.contains(r)) rows.add(map.table.child(r));
+      } else {
+        rows.add(map.table.child(r).copy(Fragment.from([
+          for (final c in map.cells)
+            if (c.row == r && !selected.contains(c.pos)) c.node,
+        ])));
+      }
+    }
+    final attrs = {...map.table.attrs};
+    final widths = attrs['colWidths'];
+    if (!(fullRows && simpleRows) && widths is List && widths.length >= right) {
+      attrs['colWidths'] = [...widths.take(left), ...widths.skip(right)];
+    }
+    tr.replaceWith(map.tablePos, map.tablePos + map.table.nodeSize,
+        state.schema.node('table', attrs, Fragment.from(rows)));
+    tr.setSelection(Selection.near(tr.doc.resolve(map.tablePos + 1)));
+    return tr;
+  }
+  return tr..deleteSelection();
+}
+
 // -- mesclar e dividir --------------------------------------------------------
 
 /// Mescla as células da seleção retangular numa só.
