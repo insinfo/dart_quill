@@ -260,6 +260,9 @@ class OfficeHorizontalRuler {
     int startEdgeTwips,
   })? _columnDrag;
 
+  OfficeEditorView? _columnView;
+  PMNode? _columnDocument;
+
   String get activeTabStopKind => officeTabStopKinds[_tabKindIndex].val;
 
   DomElement build() {
@@ -569,8 +572,10 @@ class OfficeHorizontalRuler {
       marker.setAttribute('data-edge-twips', '$edge');
       final startWidth = i == 0 ? edges[0] : edges[i] - edges[i - 1];
       marker.addEventListener('pointerdown', (event) {
-        if (event is! DomMouseEvent) return;
+        if (event is! DomMouseEvent || event.button != 0) return;
         event.preventDefault();
+        _columnView = controller.activeView;
+        _columnDocument = state.doc;
         _columnDrag = (
           tablePos: map.tablePos,
           columnIndex: i,
@@ -578,6 +583,7 @@ class OfficeHorizontalRuler {
           startWidthTwips: startWidth,
           startEdgeTwips: edges[i],
         );
+        _previewGuide(marginLeft + edges[i]);
       });
       layer.append(marker);
     }
@@ -642,14 +648,21 @@ class OfficeHorizontalRuler {
   }
 
   void handlePointerUp(DomEvent event) {
+    if (event.rawEvent.type == 'pointercancel') {
+      cancelDrag();
+      return;
+    }
     if (event is! DomMouseEvent) return;
 
     final columnDrag = _columnDrag;
     if (columnDrag != null) {
       // Zerar o arrasto ANTES de aplicar, como no gesto de margem: a
       // transação repagina e reconstrói a régua inteira.
-      _columnDrag = null;
-      _hideGuide();
+      final view = _columnView;
+      final document = _columnDocument;
+      cancelDrag();
+      if ((event.clientX - columnDrag.startX).abs() < 2 ||
+          view != controller.activeView || view?.state.doc != document) return;
       final state = controller.activeView.state;
       table_ops.setTableColumnWidth(
         state,
@@ -798,9 +811,41 @@ class OfficeHorizontalRuler {
     _previewGuide(drag.left ? value : setup.widthTwips - value);
   }
 
-  /// A guia tracejada em [twips] contados da borda esquerda do papel.
-  void _previewGuide(int twips) =>
-      _guide?.setAttribute('style', 'left:${twips * controller.pxPerTwip}px;');
+  /// Cancela sem gravar a prévia no documento.
+  bool cancelDrag() {
+    final active = _columnDrag != null || _marginDrag != null ||
+        _tabDrag != null || _drag != null;
+    _columnDrag = null;
+    _columnView = null;
+    _columnDocument = null;
+    _marginDrag = null;
+    _tabDrag = null;
+    _drag = null;
+    _hideGuide();
+    if (active) positionMarkers();
+    return active;
+  }
+
+  /// Coordenadas do viewport escapam ao recorte da faixa da régua, sem
+  /// deixar a linha invadir a barra de status ou outra área do editor.
+  void _previewGuide(int twips) {
+    final center = _center;
+    final canvas = controller.hostElement.querySelector('.dq-office-canvas');
+    if (center == null || canvas == null) return;
+    final ruler = controller.adapter.getElementBounds(center);
+    final viewport = controller.adapter.getElementBounds(canvas);
+    if (ruler == null || viewport == null) return;
+    final x = (ruler['left'] as num) + twips * controller.pxPerTwip;
+    final top = (ruler['top'] as num) + (ruler['height'] as num);
+    final bottom = (viewport['top'] as num) + (viewport['height'] as num);
+    final left = viewport['left'] as num;
+    if (x < left || x > left + (viewport['width'] as num)) {
+      _hideGuide();
+      return;
+    }
+    _guide?.setAttribute('style',
+        'left:${x}px;top:${top}px;height:${(bottom - top).clamp(0, double.infinity)}px;');
+  }
 
   void _hideGuide() => _guide?.setAttribute('style', 'display:none;');
 }

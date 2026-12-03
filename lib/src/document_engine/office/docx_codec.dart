@@ -3317,6 +3317,10 @@ class OfficeDocxCodec {
             highlight = attrs['wordHighlight'] as String;
           }
           if (attrs is Map) {
+            if (attrs['wordBold'] is bool) bold ??= attrs['wordBold'] as bool;
+            if (attrs['wordItalic'] is bool) italic ??= attrs['wordItalic'] as bool;
+            if (attrs['wordStrike'] is bool) strike ??= attrs['wordStrike'] as bool;
+            if (underline == null && attrs['wordUnderline'] == false) underline = 'none';
             styleId = attrs['wordStyleId'] as String?;
             caps = attrs['wordCaps'] as bool?;
             smallCaps = attrs['wordSmallCaps'] as bool?;
@@ -5185,6 +5189,10 @@ class OfficeDocxCodec {
       marks.add(schema.marks['link']!.create({'href': link}));
     }
     final opaque = <String, dynamic>{
+      if (properties?.bold == false || (paragraphBase?.bold == true && effective?.bold == false)) 'wordBold': false,
+      if (properties?.italic == false || (paragraphBase?.italic == true && effective?.italic == false)) 'wordItalic': false,
+      if (properties?.strike == false || (paragraphBase?.strike == true && effective?.strike == false)) 'wordStrike': false,
+      if (properties?.underline == 'none') 'wordUnderline': false,
       if (effective?.styleId != null) 'wordStyleId': effective!.styleId,
       if (effective?.caps != null) 'wordCaps': effective!.caps,
       if (effective?.smallCaps != null) 'wordSmallCaps': effective!.smallCaps,

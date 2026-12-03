@@ -69,6 +69,20 @@ class OfficeClipboard {
   void _writeText(StringBuffer buffer, PMNode node) {
     final open = <String>[];
     for (final mark in node.marks) {
+      if (mark.type.name == 'opaqueAttrs' && mark.attrs['attrs'] is Map) {
+        final flags = mark.attrs['attrs'] as Map;
+        final styles = <String>[
+          if (flags['wordBold'] == false) 'font-weight:normal',
+          if (flags['wordItalic'] == false) 'font-style:normal',
+          if (flags['wordUnderline'] == false && flags['wordStrike'] == false)
+            'text-decoration:none',
+        ];
+        if (styles.isNotEmpty) {
+          buffer.write('<span style="${styles.join(';')}">');
+          open.add('span');
+        }
+        continue;
+      }
       final tag = _markTag(mark);
       if (tag == null) continue;
       if (mark.type.name == 'link') {

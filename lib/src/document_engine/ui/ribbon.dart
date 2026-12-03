@@ -7,6 +7,7 @@
 library;
 
 import '../../platform/dom.dart';
+import '../office/run_formatting.dart';
 import 'controller.dart';
 import 'ribbon_actions.dart' as actions;
 import 'table_ops.dart' as table_ops;
@@ -141,6 +142,7 @@ class OfficeRibbon {
   /// Estado anterior da sessão de cabeçalho/rodapé — a aba contextual só é
   /// forçada na TRANSIÇÃO para ativa.
   bool _headerFooterWasActive = false;
+  bool _tableWasActive = false;
 
   /// O mesmo, para a seleção de objeto; e o rótulo em exibição na aba dele.
   bool _objectWasSelected = false;
@@ -272,6 +274,9 @@ class OfficeRibbon {
       if (tab != null) _setContextualVisible(tab, inTable);
     }
 
+    if (inTable && !_tableWasActive) showTab('tableDesign');
+    _tableWasActive = inTable;
+
     // Aba de OBJETO: existe enquanto há imagem/caixa selecionada, e o rótulo
     // segue o tipo — o Word chama a mesma faixa de "Formato de Imagem" ou
     // "Formato da Forma" conforme o que está selecionado.
@@ -329,6 +334,25 @@ class OfficeRibbon {
     bool activeFor(String name) {
       final type = controller.schema.marks[name];
       if (type == null) return false;
+      if (officeBooleanRunProperties.containsKey(name)) {
+        if (selection.empty) {
+          return officeRunFlag(name, state.storedMarks ?? selection.fromRes.marks(),
+              inherited: name == 'bold' && officeInheritedBold(selection.fromRes.parent));
+        }
+        var seen = false;
+        var all = true;
+        for (final range in selection.ranges) {
+          state.doc.nodesBetween(range.fromRes.pos, range.toRes.pos, (node, pos, parent, index) {
+            if (node.isText && node.text!.trim().isNotEmpty) {
+              seen = true;
+              all = all && officeRunFlag(name, node.marks,
+                  inherited: name == 'bold' && officeInheritedBold(parent));
+            }
+            return true;
+          });
+        }
+        return seen && all;
+      }
       if (selection.empty) {
         // No caret valem as storedMarks — o que a PRÓXIMA digitação usará.
         final marks = state.storedMarks ?? selection.fromRes.marks();

@@ -1377,6 +1377,42 @@ A seta do botão abre a paleta por ArrowDown/ArrowUp. Setas percorrem as amostra
 
 A seleção de cores e o cancelamento foram comparados no Word nativo. As teclas de navegação dentro da paleta nativa não produziram mudança de foco observável nesta configuração do macOS; portanto, a navegação implementada e testada no editor é uma melhoria de acessibilidade, sem alegação de equivalência exata ao foco nativo. A opção nativa “Somente Alto Contraste”, o modo pincel de realce e a galeria completa de cores de tema permanecem pendentes. Regras linguísticas de capitalização mais complexas e seleção retangular de células também precisam de comparação adicional.
 
+## Rodada 45 — negrito herdado e seleção mista (03/12/2026)
+
+### UX-116 — desligar negrito herdado não mudava o título: corrigido
+
+A ausência de uma marca de negrito significava herdar o estilo do parágrafo; remover a marca não conseguia desligar o negrito de um título. O editor agora preserva uma negação explícita da propriedade, usada pelo compositor, pelo botão da faixa e pela exportação DOCX. Os valores desligados de negrito, itálico, sublinhado e tachado sobrevivem à importação e aos caminhos de salvamento novo, editado e assíncrono. Outros metadados do trecho, como a fonte East Asia, são preservados.
+
+A seleção de fontes considera as variantes necessárias para trechos com negrito desligado. O HTML copiado inclui a negação de negrito/itálico; a colagem externa de CSS arbitrário continua fora da cobertura desta rodada.
+
+### UX-117 — seleção mista usava qualquer trecho em negrito: corrigido
+
+No Word nativo, foram comparados `alfa beta` com apenas o primeiro trecho em negrito e com apenas o segundo. O botão fica desativado na seleção mista, e o comando usa o primeiro trecho: primeiro trecho em negrito desliga todos; primeiro trecho normal liga todos. Esse comportamento foi implementado e testado no navegador, junto com a desativação do negrito herdado e sua reabertura em DOCX.
+
+**Pendência observada:** “Limpar Toda a Formatação” ainda precisa reproduzir a distinção do Word entre seleção de parágrafo inteiro (retorna ao estilo Normal) e seleção parcial (mantém o estilo do parágrafo). Não foi considerada corrigida nesta rodada.
+
+## Rodada 46 — guia da coluna e faixa contextual de tabela (03/12/2026)
+
+### UX-118 — faltava guia tracejada ao pressionar a divisa na régua: corrigido
+
+A guia existente só aparecia no movimento e ficava recortada à faixa de 22 px da régua. Agora aparece no `pointerdown`, acompanha o limite da coluna em coordenadas visuais e se estende até o fim da área visível do documento, sem cobrir a barra de status. A geometria considera o zoom e o deslocamento horizontal da página.
+
+Soltar aplica uma única alteração. Escape e `pointercancel` removem a prévia sem alterar o documento; um clique sem arrasto também não cria alteração. O gesto verifica se a projeção e o documento continuam sendo os mesmos antes de gravar.
+
+No navegador local, foi pressionado o primeiro controle da tabela de quatro colunas enviada pelo usuário, capturada a guia ainda com o botão pressionado, arrastada a divisa e desfeita a alteração. A guia desapareceu após soltar. Testes Chrome verificam início, acompanhamento, extensão, cancelamento, clique sem movimento e aplicação em 100% e 150%, com deslocamento horizontal.
+
+![Guia tracejada desde a régua até o fim do documento visível](screenshots/ux-2026-12-02/guia-coluna-regua.png)
+
+### UX-119 — entrar na tabela não ativava Design da Tabela: corrigido
+
+A faixa agora ativa **Design da Tabela** na transição de fora para dentro da tabela. Uma aba escolhida manualmente continua ativa enquanto a seleção permanece nesse contexto. Sair oculta as abas de tabela; entrar novamente ativa Design da Tabela. O comportamento foi verificado com cliques reais e coberto por teste de regressão.
+
+### Validação conjunta das rodadas 45–46
+
+**1.065 testes passaram: 942 VM e 123 Chrome.** Incluem layout, interface, comandos, clipboard, fontes, assinatura, quebra de texto e caminhos de importação/exportação DOCX. `dart analyze lib test example/office_editor` não apontou problemas. A verificação de ícones validou 129 classes; `git diff --check` limpo. Logs: `/tmp/dq46_units.log`, `/tmp/dq46_browser.log`, `/tmp/dq46_extra.log`, `/tmp/dq46_analyze.log`.
+
+O documento aberto foi exportado antes da recarga e restaurado de `/Users/isaque/Downloads/dq41_paragraph_fonts (1) (1).docx`. Esta rodada não representa paridade completa com o Word: permanecem as pendências de recursos e fidelidade descritas acima, incluindo a galeria completa de estilos de tabela.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

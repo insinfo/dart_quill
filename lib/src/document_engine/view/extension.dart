@@ -28,6 +28,7 @@ import '../commands/index.dart' as cmd;
 import '../history/history.dart' as history;
 import '../model/index.dart';
 import '../office/text_box_identity.dart';
+import '../office/run_formatting.dart';
 import '../state/index.dart';
 
 /// Um comando nomeado, invocável pela UI (`view.runCommand('bold')`).
@@ -258,8 +259,54 @@ class OfficeMarksExtension extends OfficeExtensionBase {
   Command _toggle(String markName) {
     final type = schema.marks[markName];
     if (type == null) return (state, [dispatch, view]) => false;
+    if (officeBooleanRunProperties.containsKey(markName)) return _toggleFlag(markName);
     return cmd.toggleMark(type);
   }
+
+  Command _toggleFlag(String name) => (state, [dispatch, view]) {
+    final selection = state.selection;
+    final type = schema.marks[name]!;
+    if (selection is NodeSelection ||
+        !cmd.markApplies(state.doc, selection.ranges, type, true)) return false;
+    final targets = <({PMNode node, PMNode? parent, int from, int to})>[];
+    for (final range in selection.ranges) {
+      state.doc.nodesBetween(range.fromRes.pos, range.toRes.pos,
+          (node, pos, parent, index) {
+        if (!node.isInline || parent == null || !parent.type.allowsMarkType(type)) return true;
+        targets.add((node: node, parent: parent,
+            from: pos < range.fromRes.pos ? range.fromRes.pos : pos,
+            to: pos + node.nodeSize > range.toRes.pos ? range.toRes.pos : pos + node.nodeSize));
+        return false;
+      });
+    }
+    final marks = selection.empty
+        ? state.storedMarks ?? selection.fromRes.marks()
+        : targets.isEmpty ? const <Mark>[] : targets.first.node.marks;
+    final parent = selection.empty ? selection.fromRes.parent
+        : targets.isEmpty ? null : targets.first.parent;
+    final value = !officeRunFlag(name, marks,
+        inherited: name == 'bold' && officeInheritedBold(parent));
+    if (dispatch != null) {
+      final tr = state.tr;
+      if (selection.empty) {
+        tr.setStoredMarks(officeSetRunFlag(schema, marks, name, value));
+      } else {
+        final opaqueType = schema.marks['opaqueAttrs'];
+        for (final target in targets) {
+          final next = officeSetRunFlag(schema, target.node.marks, name, value);
+          tr.removeMark(target.from, target.to, type);
+          if (opaqueType != null) tr.removeMark(target.from, target.to, opaqueType);
+          for (final mark in next) {
+            if (mark.type == type || mark.type == opaqueType) {
+              tr.addMark(target.from, target.to, mark);
+            }
+          }
+        }
+      }
+      dispatch(tr.scrollIntoView());
+    }
+    return true;
+  };
 
   Command _toggleScript(String value) => (state, [dispatch, view]) {
     final type = schema.marks['script'];

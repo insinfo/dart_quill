@@ -25,6 +25,7 @@ import '../../office/document/fonts/font_metrics.dart';
 import '../../office/document/fonts/font_registry.dart';
 import '../model/index.dart';
 import '../office/ids.dart';
+import '../office/run_formatting.dart';
 import '../office/numbering.dart';
 import 'fonts.dart';
 import 'page_graph.dart';
@@ -2765,10 +2766,10 @@ class LayoutComposer {
       scriptBaseSizePt: isScript ? sizePt : null,
       baselineShiftPt: script == 'super' ? sizePt * .35 :
           script == 'sub' ? -sizePt * .1 : 0,
-      bold: bold,
-      italic: italic,
-      underline: underline,
-      strike: strike,
+      bold: officeRunFlag('bold', text.marks, inherited: bold),
+      italic: officeRunFlag('italic', text.marks, inherited: italic),
+      underline: officeRunFlag('underline', text.marks, inherited: underline),
+      strike: officeRunFlag('strike', text.marks, inherited: strike),
       color: color,
       backgroundColor: backgroundColor,
       link: link,

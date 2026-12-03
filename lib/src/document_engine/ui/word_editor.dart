@@ -1187,18 +1187,11 @@ class OfficeWordEditor implements OfficeWordController {
       _vRulerSlot = _kit.el('div', 'dq-office-vruler-slot');
       _vRulerSlot!.append(_vRuler!.build());
       _canvas.append(_vRulerSlot!);
-      // O arrasto da régua (recuo, margem, parada de tabulação) começa na
-      // FAIXA, que é irmã do canvas: um gesto curto, inteiramente contido na
-      // régua, nunca produziria um `pointermove` no canvas. Os dois registros
-      // cobrem o gesto inteiro sem duplicar evento (as duas caixas não se
-      // contêm).
-      // O `pointerup` correspondente é registrado no DOCUMENTO, junto com o
-      // dos adornos (abaixo): soltar fora da faixa e do canvas também
-      // encerra o gesto.
-      for (final target in [_canvas, _hRulerSlot!]) {
-        target.addEventListener(
-            'pointermove', (event) => _hRuler?.handlePointerMove(event));
-      }
+      // A régua, o canvas e o overlay são irmãos: o host acompanha o gesto
+      // também quando o ponteiro cruza essas superfícies. O pointerup fica
+      // no documento para encerrar o arrasto mesmo fora do editor.
+      host.addEventListener(
+          'pointermove', (event) => _hRuler?.handlePointerMove(event));
       _canvas.addEventListener('scroll', (_) {
         _lastCanvasScrollLeft = _canvas.scrollLeft;
       });
@@ -1618,7 +1611,8 @@ class OfficeWordEditor implements OfficeWordController {
       openUpdateTocDialog(this);
       return;
     }
-    if (event.key == 'Escape' && (_vRuler?.cancelDrag() ?? false)) {
+    if (event.key == 'Escape' &&
+        ((_hRuler?.cancelDrag() ?? false) | (_vRuler?.cancelDrag() ?? false))) {
       event.preventDefault();
       event.stopPropagation();
       return;

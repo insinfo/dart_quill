@@ -81,6 +81,7 @@
 /// ```
 library;
 
+import 'run_formatting.dart';
 import 'dart:async';
 import 'dart:typed_data';
 
@@ -183,9 +184,10 @@ Set<OfficeFontUsage> officeFontUsageOf(PMNode doc) {
     final textBoxDoc = node.attrs['textBoxDoc'];
     if (textBoxDoc is Map) _usageFromJson(textBoxDoc, usage);
     if (!node.isText) return true;
-    String? family;
-    var bold = false;
-    var italic = false;
+    final parentStyle = parent?.attrs['style'];
+    String? family = parentStyle is Map ? parentStyle['family'] as String? : null;
+    var bold = officeRunFlag('bold', node.marks, inherited: officeInheritedBold(parent));
+    var italic = officeRunFlag('italic', node.marks);
     for (final mark in node.marks) {
       switch (mark.type.name) {
         case 'font':
@@ -208,10 +210,10 @@ Set<OfficeFontUsage> officeFontUsageOf(PMNode doc) {
 }
 
 /// A mesma varredura sobre a projeção JSON de uma caixa de texto.
-void _usageFromJson(Object? node, Set<OfficeFontUsage> usage) {
+void _usageFromJson(Object? node, Set<OfficeFontUsage> usage, [Map? inheritedStyle]) {
   if (node is List) {
     for (final child in node) {
-      _usageFromJson(child, usage);
+      _usageFromJson(child, usage, inheritedStyle);
     }
     return;
   }
@@ -220,6 +222,7 @@ void _usageFromJson(Object? node, Set<OfficeFontUsage> usage) {
   if (attrs is Map) {
     final style = attrs['style'];
     if (style is Map) {
+      inheritedStyle = style;
       final family = style['family'];
       if (family is String && family.trim().isNotEmpty) {
         usage.add(OfficeFontUsage(
@@ -232,9 +235,9 @@ void _usageFromJson(Object? node, Set<OfficeFontUsage> usage) {
   }
   final marks = node['marks'];
   if (marks is List) {
-    String? family;
-    var bold = false;
-    var italic = false;
+    String? family = inheritedStyle?['family'] as String?;
+    var bold = inheritedStyle?['bold'] == true;
+    var italic = inheritedStyle?['italic'] == true;
     for (final mark in marks) {
       if (mark is! Map) continue;
       switch (mark['type']) {
@@ -245,13 +248,20 @@ void _usageFromJson(Object? node, Set<OfficeFontUsage> usage) {
           bold = true;
         case 'italic':
           italic = true;
+        case 'opaqueAttrs':
+          final raw = mark['attrs'];
+          final flags = raw is Map ? raw['attrs'] : null;
+          if (flags is Map) {
+            if (flags['wordBold'] == false) bold = false;
+            if (flags['wordItalic'] == false) italic = false;
+          }
       }
     }
     if (family != null) {
       usage.add(OfficeFontUsage(family, bold: bold, italic: italic));
     }
   }
-  _usageFromJson(node['content'], usage);
+  _usageFromJson(node['content'], usage, inheritedStyle);
 }
 
 /// O acervo de faces do editor: o que já está carregado, o que foi pedido e

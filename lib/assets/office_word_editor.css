@@ -682,9 +682,7 @@
 /* guia do arrasto de margem: durante o gesto só ELA se move — a
    repaginação sai uma única vez, no pointerup */
 .dq-office-ruler-guide {
-  position: absolute;
-  top: 0;
-  bottom: 0;
+  position: fixed;
   width: 0;
   border-left: 1px dashed #185abd;
   pointer-events: none;

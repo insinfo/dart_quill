@@ -14,6 +14,7 @@ import '../layout/layout_composer.dart';
 import '../layout/page_graph.dart';
 import '../model/index.dart';
 import '../office/style_catalog.dart';
+import '../office/run_formatting.dart';
 import '../state/index.dart';
 import 'controller.dart';
 
@@ -1712,16 +1713,15 @@ OfficeStyleFormatting styleFormattingOfSelection(OfficeWordController c) {
   }
 
   final size = effectiveInlineValue(c, 'size');
-  final boldType = c.schema.marks['bold'];
   final marks = selection.empty
       ? (state.storedMarks ?? selection.fromRes.marks())
       : state.doc.resolve(selection.from + 1).marks();
-  final bold = boldType != null && marks.any((mark) => mark.type == boldType);
+  final bold = officeRunFlag('bold', marks, inherited: officeInheritedBold(block));
 
   return OfficeStyleFormatting(
     family: effectiveInlineValue(c, 'font'),
     sizePt: size == null ? null : double.tryParse(size),
-    bold: bold || (style['bold'] as bool? ?? block.type.name == 'heading'),
+    bold: bold,
     align: (style['align'] ?? block.attrs['align']) as String?,
     indentTwips: twips('indentTwips'),
     rightIndentTwips: twips('rightIndentTwips'),
@@ -1858,7 +1858,9 @@ void _retargetRunMarks(
         }
       }
     }
-    if (boldChanged && boldType != null) {
+    final hasExplicitBoldOff = child.marks.any((m) => m.type.name == 'opaqueAttrs' &&
+        m.attrs['attrs'] is Map && (m.attrs['attrs'] as Map)['wordBold'] == false);
+    if (boldChanged && boldType != null && !hasExplicitBoldOff) {
       final current = child.marks.any((mark) => mark.type == boldType);
       if (current == (previous?.bold ?? false)) {
         if (next.bold == true) {

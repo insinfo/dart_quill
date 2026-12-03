@@ -197,6 +197,48 @@ void main() {
     }
   });
 
+  test('desligar negrito herdado muda DOM e permanece desligado no DOCX', () async {
+    mount(paragraphs: 1);
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('heading', {'level': 1}, Fragment.from([schema.text('Título herdado')])),
+    ])));
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 1, 7)));
+    final button = nativeHost.querySelector('button[title="Negrito (Ctrl+B)"]')! as web.HTMLElement;
+    expect(button.classList.contains('dq-office-btn-active'), isTrue);
+    button.click();
+    expect(button.classList.contains('dq-office-btn-active'), isFalse);
+    expect(web.window.getComputedStyle(nativeHost.querySelector('.dq-office-run')!).fontWeight, '400');
+    final codec = OfficeDocxCodec(schema: schema);
+    final saved = await editor.exportDocxAsync();
+    final imported = codec.import(saved).snapshot;
+    editor.openDocument(PMNode.fromJSON(schema, imported.body), sourceDocxBytes: saved, sourceMap: imported.sourceMap);
+    expect(web.window.getComputedStyle(nativeHost.querySelector('.dq-office-run')!).fontWeight, '400');
+    final runs = nativeHost.querySelectorAll('.dq-office-run');
+    expect(web.window.getComputedStyle(runs.item(runs.length - 1)! as web.Element).fontWeight, '700');
+  });
+
+  test('negrito misto usa primeiro trecho e botão só acende na seleção uniforme', () {
+    mount(paragraphs: 1);
+    for (final firstBold in [false, true]) {
+      editor.openDocument(schema.node('doc', null, Fragment.from([
+        schema.node('paragraph', null, Fragment.from([
+          schema.text('alfa ', firstBold ? [schema.marks['bold']!.create()] : []),
+          schema.text('beta', firstBold ? [] : [schema.marks['bold']!.create()]),
+        ])),
+      ])));
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 1, 10)));
+      final button = nativeHost.querySelector('button[title="Negrito (Ctrl+B)"]')! as web.HTMLElement;
+      expect(button.classList.contains('dq-office-btn-active'), isFalse);
+      editor.view.focus();
+      expect(key('b', ctrl: true).defaultPrevented, isTrue);
+      final runs = nativeHost.querySelectorAll('.dq-office-run');
+      for (var i = 0; i < runs.length; i++) {
+        expect(web.window.getComputedStyle(runs.item(i)! as web.Element).fontWeight, firstBold ? '400' : '700');
+      }
+      expect(button.classList.contains('dq-office-btn-active'), !firstBold);
+    }
+  });
+
   test('Shift F3 repete ciclo do Word sem perder seleção nem marcas', () {
     mount(paragraphs: 1);
     for (final example in const [
@@ -2420,6 +2462,97 @@ void main() {
     expect(preferences.focusMode, isFalse);
     expect(editor.state.doc, same(doc));
   });
+  test('tabela ativa Design ao entrar e respeita aba manual dentro dela', () {
+    mount();
+    PMNode p(String text) => schema.node('paragraph', null,
+        Fragment.from([schema.text(text)]));
+    final table = schema.node('table', {'grid': [2400, 2400]}, Fragment.from([
+      schema.node('tableRow', null, Fragment.from([
+        for (final text in ['um', 'dois'])
+          schema.node('tableCell', {'width': 2400}, Fragment.from([p(text)]))
+      ]))
+    ]));
+    editor.openDocument(schema.node('doc', null,
+        Fragment.from([p('fora'), table, p('depois')])));
+    String active() => nativeHost.querySelector('.dq-office-ribbon-tab-active')!.textContent!;
+    void select(int pos) => editor.view.dispatch(editor.state.tr
+      ..setSelection(TextSelection.create(editor.state.doc, pos)));
+    select(10);
+    expect(active(), 'Design da Tabela');
+    final home = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+    for (var i = 0; i < home.length; i++) {
+      final tab = home.item(i) as web.HTMLElement;
+      if (tab.textContent == 'Página Inicial') tab.click();
+    }
+    select(11);
+    expect(active(), 'Página Inicial');
+    select(1);
+    select(10);
+    expect(active(), 'Design da Tabela');
+    select(1);
+    expect(active(), 'Página Inicial');
+  });
+
+  for (final zoom in [1.0, 1.5]) {
+    test('guia de coluna aparece ao pressionar, acompanha e cancela, zoom $zoom', () {
+      mount();
+      nativeHost.style.height = '700px';
+      nativeHost.style.width = '650px';
+      PMNode p(String text) => schema.node('paragraph', null,
+          Fragment.from([schema.text(text)]));
+      final table = schema.node('table', {'grid': [2400, 2400]}, Fragment.from([
+        schema.node('tableRow', null, Fragment.from([
+          for (final text in ['um', 'dois'])
+            schema.node('tableCell', {'width': 2400}, Fragment.from([p(text)]))
+        ]))
+      ]));
+      editor.openDocument(schema.node('doc', null, Fragment.from([table, p('fora')])));
+      editor.view.dispatch(editor.state.tr
+        ..setSelection(TextSelection.create(editor.state.doc, 4)));
+      editor.setZoom(zoom);
+      final canvas = nativeHost.querySelector('.dq-office-canvas')! as web.HTMLElement;
+      canvas.scrollLeft = 35;
+      canvas.dispatchEvent(web.Event('scroll'));
+      final before = editor.state.doc;
+      web.HTMLElement marker() => nativeHost.querySelector('.dq-office-colmark')! as web.HTMLElement;
+      final bounds = marker().getBoundingClientRect();
+      final x = ((bounds.left + bounds.right) / 2).round();
+      final y = ((bounds.top + bounds.bottom) / 2).round();
+      void pointer(web.EventTarget target, String type, int at) => target.dispatchEvent(
+          web.MouseEvent(type, web.MouseEventInit(clientX: at, clientY: y,
+              bubbles: true, cancelable: true)));
+      web.HTMLElement guide() => nativeHost.querySelector('.dq-office-ruler-guide')! as web.HTMLElement;
+      pointer(marker(), 'pointerdown', x);
+      expect(web.window.getComputedStyle(guide()).display, isNot('none'));
+      expect(web.window.getComputedStyle(guide()).borderLeftStyle, 'dashed');
+      final line = guide().getBoundingClientRect();
+      expect(line.left, closeTo(x, 1));
+      expect(line.bottom, closeTo(canvas.getBoundingClientRect().bottom, 1));
+      expect(line.height, greaterThan(200));
+      pointer(nativeHost, 'pointermove', x + 30);
+      expect(guide().getBoundingClientRect().left, closeTo(x + 30, 1));
+      expect(editor.state.doc, same(before));
+      pointer(web.document, 'pointercancel', x + 30);
+      expect(editor.state.doc, same(before));
+      expect(guide().style.display, 'none');
+      pointer(marker(), 'pointerdown', x);
+      pointer(nativeHost, 'pointermove', x + 30);
+      nativeHost.dispatchEvent(web.KeyboardEvent('keydown',
+          web.KeyboardEventInit(key: 'Escape', bubbles: true, cancelable: true)));
+      pointer(web.document, 'pointerup', x + 30);
+      expect(editor.state.doc, same(before));
+      pointer(marker(), 'pointerdown', x);
+      pointer(web.document, 'pointerup', x);
+      expect(editor.state.doc, same(before));
+      pointer(marker(), 'pointerdown', x);
+      pointer(nativeHost, 'pointermove', x + 30);
+      pointer(web.document, 'pointerup', x + 30);
+      expect(editor.state.doc, isNot(same(before)));
+      expect(guide().style.display, 'none');
+      expect(editor.state.doc.textContent, before.textContent);
+    });
+  }
+
   test('régua usa origem da célula e volta às margens fora da tabela', () {
     mount();
     PMNode p(String text) =>

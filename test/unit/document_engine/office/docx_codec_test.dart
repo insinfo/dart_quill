@@ -27,6 +27,42 @@ void main() {
   // UMA instância: officeQuillSchema() devolve um Schema NOVO a cada
   // chamada, e nós de schemas diferentes não se misturam.
   final schema = officeQuillSchema();
+  test('flags explicitamente desligadas sobrevivem ao DOCX e vencem título herdado', () async {
+    final codec = OfficeDocxCodec(schema: schema);
+    final doc = schema.node('doc', null, Fragment.from([
+      schema.node('heading', {'level': 1}, Fragment.from([
+        schema.text('Normal dentro do título', [schema.marks['opaqueAttrs']!.create({'attrs': {
+          'wordBold': false, 'wordItalic': false, 'wordUnderline': false,
+          'wordStrike': false, 'wordFontEastAsia': 'SimSun',
+        }})]),
+      ])),
+    ]));
+    final bytes = codec.exportDocument(doc);
+    void verify(List<int> saved) {
+      final imported = codec.import(Uint8List.fromList(saved)).snapshot;
+      final restored = PMNode.fromJSON(schema, imported.body);
+      final graph = LayoutComposer().compose(restored);
+      final style = graph.pages.single.fragments.whereType<BlockFragment>().single.lines.first.segments.first.style;
+      expect(style.bold, isFalse);
+      expect(style.italic, isFalse);
+      expect(style.underline, isFalse);
+      expect(style.strike, isFalse);
+      final xml = ZipArchive.decodeBytes(Uint8List.fromList(saved)).readString('word/document.xml')!;
+      expect(xml, contains('<w:b w:val="0"'));
+      expect(xml, contains('<w:i w:val="0"'));
+      expect(xml, contains('<w:strike w:val="0"'));
+      expect(xml, contains('<w:u w:val="none"'));
+      expect(xml, contains('SimSun'));
+    }
+    verify(bytes);
+    final imported = codec.import(bytes).snapshot;
+    final restored = PMNode.fromJSON(schema, imported.body);
+    final state = EditorState.create(EditorStateConfig(doc: restored));
+    final edited = (state.tr..insertText('!', 2)).doc;
+    verify(codec.exportEdited(imported, edited));
+    verify(await codec.exportEditedFromDocxAsync(bytes, imported.sourceMap, edited));
+  });
+
   test('realce importado pode ser removido ou trocado sem ressuscitar no DOCX', () async {
     final codec = OfficeDocxCodec(schema: schema);
     final base = codec.exportDocument(schema.node('doc', null, Fragment.from([
