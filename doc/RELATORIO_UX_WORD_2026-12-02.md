@@ -1967,6 +1967,42 @@ Regressão Chrome nova cobre a linha, uma coluna com faixas descontínuas, tabel
 
 Esta correção não resolve as pendências estruturais de mesclagem vertical e colagem matricial da rodada 64. Estatísticas de continuações de mesclagens, tabelas aninhadas, idiomas sem separadores de palavras e notas de rodapé/fim ainda exigem comparação específica. O diálogo do Word observado oferece incluir notas de rodapé/fim; o Quill ainda oferece apenas caixas de texto, outra diferença pendente.
 
+## Rodada 66 — colagem estrutural de tabelas e foco
+
+### UX-160 — colar uma coluna criava conteúdo aninhado indevido: corrigido para matrizes simples de mesmo tamanho
+
+Referência no Microsoft Word local: selecionar a primeira coluna de `Alfa/Beta; Gama/Delta` e colar uma tabela HTML de duas linhas e uma coluna (`Um; Dois`) preenche as células de destino. Beta e Delta permanecem na coluna vizinha. O negrito de Um é mantido. No Quill anterior, a primeira célula passou a mostrar símbolos de objetos e a segunda ficou vazia: o caminho genérico inseria uma tabela dentro da primeira célula e esvaziava as demais.
+
+A colagem agora distribui os conteúdos por linha/coluna quando a seleção estrutural e a tabela recebida são matrizes simples de mesmas dimensões. O conteúdo de parágrafos e runs viaja com a formatação; a grade, dimensões e bordas do destino são preservadas. O mesmo caminho atende clipboard nativo e botão Colar.
+
+No navegador, confirmei `Um/Beta; Dois/Delta`, um único elemento de tabela e quatro células. Também copiei a coluna preenchida pelo botão Copiar, selecionei a vizinha e colei pelo botão: resultado `Um/Um; Dois/Dois`.
+
+![Referência de colagem de coluna no Word](screenshots/ux-2026-12-02/word-colagem-coluna.png)
+
+![Colagem distribuída no Quill](screenshots/ux-2026-12-02/colagem-coluna-corrigida.png)
+
+### UX-161 — linha colada sobre seleção de linha deve inserir antes: corrigido para grades simples compatíveis
+
+A comparação corrigiu uma suposição inicial: no Word, selecionar uma linha completa e colar outra linha **insere antes** da linha selecionada, sem apagar a anterior. Esse comportamento agora existe no Quill quando as quantidades de colunas coincidem. As linhas inseridas ficam selecionadas e desfazer remove somente a inserção.
+
+Teste manual: colar `Novo/Par` antes de `Um/Beta; Dois/Delta` produziu três linhas `Novo/Par; Um/Beta; Dois/Delta`. Cmd+Z restaurou as duas linhas anteriores.
+
+![Linha inserida antes da seleção](screenshots/ux-2026-12-02/colagem-linha-inserida.png)
+
+### UX-162 — seleção estrutural após reprojeção perdia foco e histórico: corrigido
+
+O teste manual da primeira implementação mostrou Cmd+Z sem efeito imediatamente após colar. Os limites de conteúdo de uma célula ficam fora dos nós de texto projetados; restaurar o Range nesses limites não recuperava o foco. A seleção nativa agora usa os extremos textuais da primeira célula, enquanto a seleção retangular continua representada pelas sobreposições. Não foi necessário clicar no documento entre colar, desfazer e refazer para a sequência final funcionar.
+
+O histórico também convertia `CellSelection` num marcador de seleção textual. Foi adicionado marcador próprio de células para restaurar a estrutura e acompanhar mapeamentos de posições; se as células deixam de existir, ele resolve para uma seleção válida próxima. O ensaio final confirmou duas células destacadas antes e depois de desfazer/refazer a colagem.
+
+### Validação e limites
+
+**896 testes passaram: 732 VM e 164 Chrome.** Análise estática sem problemas. A validação incluiu UI, view, clipboard, extensões, mapeamento DOM, estado, histórico e codecs. Logs: `/tmp/dq66_table.log`, `/tmp/dq66_focus.log`, `/tmp/dq66_units.log`, `/tmp/dq66_browser.log` e `/tmp/dq66_analyze.log`.
+
+Cinco regressões VM novas cobrem inserção de várias linhas, distribuição de coluna com célula vazia, retângulo interior com textos de comprimentos diferentes, preservação do caminho de célula única e mapeamento do marcador de seleção após edição/exclusão. A regressão Chrome verifica clipboard real por eventos, negrito, ausência de tabela aninhada, número de células, inserção de linha, desfazer/refazer e restauração de `CellSelection`. Testes manuais usaram teclado real e botões da faixa; o documento temporário do Word e a aba isolada foram encerrados.
+
+**Pendências:** tamanhos incompatíveis, repetição de matriz menor numa seleção maior, texto com tabulações, mesclagens de origem/destino e transferência de bordas/sombreamento por opções de colagem ainda exigem implementação e comparação. A distribuição desta rodada não cobre esses casos. No Word, colar uma tabela sobre uma única célula estruturalmente selecionada de fato cria uma tabela aninhada; esse caminho foi preservado, mas sua projeção e edição no Quill ainda não têm paridade. O comportamento de um retângulo interior foi coberto por regressão do modelo, sem comparação manual independente no Word nesta rodada.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

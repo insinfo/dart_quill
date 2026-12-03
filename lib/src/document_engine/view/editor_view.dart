@@ -35,7 +35,7 @@ import '../layout/layout_composer.dart';
 import '../layout/page_graph.dart';
 import '../model/index.dart';
 import '../state/index.dart';
-import '../ui/table_ops.dart' show tableAppendRow, selectedCellsSlice, cutSelectionTransaction;
+import '../ui/table_ops.dart' show tableAppendRow, selectedCellsSlice, cutSelectionTransaction, pasteSelectedTableCells;
 import 'clipboard.dart';
 import 'extension.dart';
 import 'reconciler.dart';
@@ -855,11 +855,22 @@ class OfficeEditorView {
     }
     if (!nativeSelectionEnabled) return;
     final all = selection is AllSelection ? _allSelectionDomRange() : null;
-    final from = all?.from ?? _selectionDomPosition(selection.from);
+    // Cell ranges include block boundaries with no DOM text position. Use
+    // the first cell's actual text endpoints for native focus; the overlay
+    // continues to represent the full rectangular selection.
+    var nativeFrom = selection.from, nativeTo = selection.to;
+    if (selection is CellSelection) {
+      final start = Selection.findFrom(_state.doc.resolve(nativeFrom), 1, true);
+      final end = Selection.findFrom(_state.doc.resolve(nativeTo), -1, true);
+      if (start != null && end != null && start.from <= end.to &&
+          start.from >= selection.from && end.to <= selection.to) {
+        nativeFrom = start.from;
+        nativeTo = end.to;
+      }
+    }
+    final from = all?.from ?? _selectionDomPosition(nativeFrom);
     final to = all?.to ??
-        (selection.from == selection.to
-            ? from
-            : _selectionDomPosition(selection.to));
+        (nativeFrom == nativeTo ? from : _selectionDomPosition(nativeTo));
     if (from == null || to == null) return;
     // A seleção nativa no contenteditable pode tomar o foco de um campo
     // da UI (Localizar/Substituir, por exemplo). Isto também acontece nas
@@ -1650,8 +1661,9 @@ class OfficeEditorView {
   /// Preserva o recorte original para plugins documentais: o ajuste da
   /// colagem pode mesclar seu primeiro bloco com o parágrafo de destino.
   void pasteSlice(Slice slice) {
-    dispatch(closeHistory(_state.tr)
-      ..replaceSelection(slice)
+    final transaction = pasteSelectedTableCells(_state, slice) ??
+        (closeHistory(_state.tr)..replaceSelection(slice));
+    dispatch(transaction
       ..setMeta('officePasteSlice', slice)
       ..setMeta('officePasteFrom', _state.selection.from));
     // A clipboard action is one undo step even when typing immediately

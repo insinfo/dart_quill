@@ -695,6 +695,51 @@ void main() {
     expect(editor.state.doc.toJSON(), before);
   });
 
+  test('paste fills selected column and inserts complete rows like Word', () {
+    mount(paragraphs: 1);
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('table', null, Fragment.from([
+        for (final texts in [['Alfa', 'Beta'], ['Gama', 'Delta']])
+          schema.node('tableRow', null, Fragment.from([
+            for (final text in texts) schema.node('tableCell', null, Fragment.from([
+              schema.node('paragraph', null, Fragment.from([schema.text(text)]))
+            ]))
+          ]))
+      ])), schema.node('paragraph')
+    ])));
+    final original = editor.state.doc;
+    void paste(String html) {
+      final data = web.DataTransfer()..setData('text/html', html);
+      web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste',
+          web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: data)));
+    }
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(original, 4)));
+    editor.view.focus();
+    selectTableColumn(editor.state, editor.view.dispatch);
+    paste('<table><tr><td><b>Um</b></td></tr><tr><td>Dois</td></tr></table>');
+    final result = editor.state.doc;
+    expect(result.child(0).textContent, 'UmBetaDoisDelta');
+    expect(result.child(0).childCount, 2);
+    expect(result.child(0).child(0).child(0).child(0).child(0).marks
+        .any((mark) => mark.type.name == 'bold'), isTrue);
+    expect(nativeHost.querySelectorAll('[role="table"]').length, 1);
+    expect(nativeHost.querySelectorAll('[role="cell"]').length, 4);
+    expect(nativeHost.textContent, contains('Dois'));
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(original), isTrue);
+    expect(editor.state.selection, isA<CellSelection>());
+    key('y', ctrl: true);
+    expect(editor.state.doc.eq(result), isTrue);
+    expect(editor.state.selection, isA<CellSelection>());
+    selectTableRow(editor.state, editor.view.dispatch);
+    paste('<table><tr><td>Novo</td><td>Par</td></tr></table>');
+    expect(editor.state.doc.child(0).childCount, 3);
+    expect(editor.state.doc.child(0).textContent, 'NovoParUmBetaDoisDelta');
+    expect(nativeHost.querySelectorAll('[role="cell"]').length, 6);
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(result), isTrue);
+  });
+
   test('row selection survives native selection and copies/cuts every cell', () async {
     mount(paragraphs: 1);
     editor.openDocument(schema.node('doc', null, Fragment.from([

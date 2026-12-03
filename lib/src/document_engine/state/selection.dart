@@ -376,6 +376,10 @@ class CellSelection extends Selection {
   }
 
   @override
+  SelectionBookmark getBookmark() =>
+      CellBookmark(anchorCellPos, headCellPos, cellPositions);
+
+  @override
   Map<String, dynamic> toJSON() => {
         'type': 'cell',
         'anchor': anchorCellPos,
@@ -464,5 +468,37 @@ class NodeBookmark implements SelectionBookmark {
       return NodeSelection($pos);
     }
     return Selection.near($pos);
+  }
+}
+
+/// History must restore the structural selection, not a text range spanning
+/// intervening cells. Otherwise redo changes what a subsequent paste targets.
+class CellBookmark implements SelectionBookmark {
+  CellBookmark(this.anchor, this.head, List<int> cells)
+      : cells = List.unmodifiable(cells);
+  final int anchor, head;
+  final List<int> cells;
+
+  @override
+  SelectionBookmark map(Mapping mapping) {
+    final mappedAnchor = mapping.mapResult(anchor, 1);
+    final mappedHead = mapping.mapResult(head, 1);
+    if (mappedAnchor.deleted || mappedHead.deleted) {
+      return TextBookmark(mappedAnchor.pos, mappedAnchor.pos);
+    }
+    return CellBookmark(mappedAnchor.pos, mappedHead.pos, [
+      for (final pos in cells)
+        if (!mapping.mapResult(pos, 1).deleted) mapping.map(pos, 1),
+    ]);
+  }
+
+  @override
+  Selection resolve(PMNode doc) {
+    bool isCell(int pos) => pos >= 0 && pos < doc.content.size &&
+        doc.nodeAt(pos)?.type.name == 'tableCell';
+    if (isCell(anchor) && isCell(head) && cells.isNotEmpty && cells.every(isCell)) {
+      return CellSelection.create(doc, anchor, head, cells);
+    }
+    return Selection.near(doc.resolve(anchor.clamp(0, doc.content.size)));
   }
 }

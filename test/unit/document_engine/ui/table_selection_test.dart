@@ -74,6 +74,88 @@ void main() {
     return (state: current);
   }
 
+  test('marcador de células acompanha edição anterior e tolera tabela excluída', () {
+    final doc = grid3x3();
+    final map = OfficeTableMap.of(doc, tablePositionOf(doc));
+    var state = stateOf(doc);
+    state = state.apply(state.tr..setSelection(TextSelection.create(
+        doc, map.cellCovering(0, 1)!.pos + 2)));
+    state = run(state, ops.selectTableColumn).state;
+    final bookmark = state.selection.getBookmark();
+    final edit = state.tr..insertText('novo ', 1);
+    final mapped = bookmark.map(edit.mapping).resolve(edit.doc);
+    expect(mapped, isA<CellSelection>());
+    expect((mapped as CellSelection).cellPositions,
+        (state.selection as CellSelection).cellPositions.map((pos) => pos + 5));
+    final deletion = state.tr..delete(map.tablePos, map.tablePos + map.table.nodeSize);
+    final fallback = bookmark.map(deletion.mapping).resolve(deletion.doc);
+    expect(fallback, isNot(isA<CellSelection>()));
+    expect(fallback.from, inInclusiveRange(0, deletion.doc.content.size));
+  });
+
+  group('colagem estrutural de células', () {
+    Slice source(List<List<String>> values) => Slice(Fragment.from(schema.node(
+        'table', null, Fragment.from([for (final texts in values)
+          row([for (final text in texts) cell(text)])]))), 0, 0);
+    test('colar linha inteira insere antes e mantém as linhas existentes', () {
+      final doc = grid3x3();
+      final map = OfficeTableMap.of(doc, tablePositionOf(doc));
+      var state = stateOf(doc);
+      state = state.apply(state.tr..setSelection(TextSelection.create(
+          doc, map.cellCovering(1, 0)!.pos + 2)));
+      state = run(state, ops.selectTableRow).state;
+      final pasted = state.apply(ops.pasteSelectedTableCells(state,
+          source([['Um', 'Dois', 'Três'], ['Quatro', '', 'Seis']]))!);
+      final table = pasted.doc.child(1);
+      expect(table.childCount, 5);
+      expect(table.child(0).eq(doc.child(1).child(0)), isTrue);
+      expect(table.child(1).textContent, 'UmDoisTrês');
+      expect(table.child(2).textContent, 'QuatroSeis');
+      expect(table.child(3).eq(doc.child(1).child(1)), isTrue);
+      expect(table.child(4).eq(doc.child(1).child(2)), isTrue);
+      expect((pasted.selection as CellSelection).cellPositions.length, 6);
+    });
+    test('colar coluna substitui todas as células e preserva vizinhas', () {
+      final doc = grid3x3();
+      final map = OfficeTableMap.of(doc, tablePositionOf(doc));
+      var state = stateOf(doc);
+      state = state.apply(state.tr..setSelection(TextSelection.create(
+          doc, map.cellCovering(0, 1)!.pos + 2)));
+      state = run(state, ops.selectTableColumn).state;
+      final pasted = state.apply(ops.pasteSelectedTableCells(state,
+          source([['Primeiro'], [''], ['Terceiro']]))!);
+      final table = pasted.doc.child(1);
+      expect(table.childCount, 3);
+      expect(table.textContent, 'r0c0Primeiror0c2r1c0r1c2r2c0Terceiror2c2');
+      for (var r = 0; r < 3; r++) {
+        expect(table.child(r).childCount, 3);
+        expect(table.child(r).child(0).eq(doc.child(1).child(r).child(0)), isTrue);
+        expect(table.child(r).child(2).eq(doc.child(1).child(r).child(2)), isTrue);
+      }
+      expect(ops.selectedCellsSlice(pasted)!.content.child(0).textContent,
+          'PrimeiroTerceiro');
+    });
+    test('retângulo interior recebe matriz na ordem de linhas e colunas', () {
+      final doc = grid3x3();
+      final map = OfficeTableMap.of(doc, tablePositionOf(doc));
+      var state = stateOf(doc);
+      ops.selectCellRange(state, (tr) => state = state.apply(tr),
+          map.cellCovering(0, 1)!.pos + 2, map.cellCovering(1, 2)!.pos + 2);
+      final pasted = state.apply(ops.pasteSelectedTableCells(state,
+          source([['A', 'BBBB'], ['CCC', 'D']]))!);
+      expect(pasted.doc.child(1).textContent, 'r0c0ABBBBr1c0CCCDr2c0r2c1r2c2');
+      expect((pasted.selection as CellSelection).cellPositions.length, 4);
+    });
+    test('célula única mantém caminho de colagem aninhada do Word', () {
+      final doc = grid3x3();
+      final map = OfficeTableMap.of(doc, tablePositionOf(doc));
+      var state = stateOf(doc);
+      final pos = map.cells.first.pos + 2;
+      ops.selectCellRange(state, (tr) => state = state.apply(tr), pos, pos);
+      expect(ops.pasteSelectedTableCells(state, source([['A', 'B']])), isNull);
+    });
+  });
+
   group('clipboard de células', () {
     for (final column in [false, true]) {
       test('copia e recorta ${column ? 'coluna' : 'linha'} inteira', () {

@@ -125,6 +125,59 @@ Slice? selectedCellsSlice(EditorState state) {
       Fragment.from(rows))), 0, 0);
 }
 
+/// Paste a rectangular table into a structural cell selection. Word inserts
+/// rows before a full-row selection, but fills a matching selected column or
+/// interior rectangle cell by cell. A single-cell destination retains normal
+/// nested-table paste semantics.
+Transaction? pasteSelectedTableCells(EditorState state, Slice slice) {
+  final selection = state.selection;
+  if (selection is! CellSelection || selection.cellPositions.length < 2 ||
+      slice.content.childCount != 1 ||
+      slice.content.child(0).type.name != 'table') return null;
+  final scope = tableFormatScope(state);
+  if (scope == null || scope.cells.isEmpty) return null;
+  final table = scope.map;
+  final source = OfficeTableMap.of(state.schema.topNodeType.create(null,
+      Fragment.from(slice.content.child(0))), 0);
+  bool simple(OfficeTableCell c) => c.columnSpan == 1 && c.rowSpan == 1 &&
+      !c.isMergeContinuation;
+  if (source.cells.isEmpty || !source.cells.every(simple) ||
+      !scope.cells.every(simple)) return null;
+  final top = scope.cells.map((c) => c.row).reduce((a, b) => a < b ? a : b);
+  final bottom = scope.cells.map((c) => c.rowEnd).reduce((a, b) => a > b ? a : b);
+  final left = scope.cells.map((c) => c.column).reduce((a, b) => a < b ? a : b);
+  final right = scope.cells.map((c) => c.columnEnd).reduce((a, b) => a > b ? a : b);
+  if (scope.cells.length != (bottom - top) * (right - left) ||
+      source.cells.length != source.rows * source.columns) return null;
+  final tr = closeHistory(state.tr);
+  if (left == 0 && right == table.columns && source.columns == table.columns &&
+      table.cells.every(simple)) {
+    final at = tableRowPositions(table)[top];
+    tr.insert(at, source.table.content);
+    // Keep the inserted rows selected, with their new document positions.
+    final updated = OfficeTableMap.of(tr.doc, table.tablePos);
+    final inserted = updated.cellsIn(fromRow: top, toRow: top + source.rows - 1,
+        fromColumn: 0, toColumn: table.columns - 1);
+    tr.setSelection(CellSelection.create(tr.doc, inserted.first.pos,
+        inserted.last.pos, [for (final cell in inserted) cell.pos]));
+    return tr;
+  }
+  if (source.rows != bottom - top || source.columns != right - left) return null;
+  // Replacing only cell contents keeps the destination grid, borders, and
+  // dimensions intact. Paragraph/run formatting travels with the content.
+  for (final cell in scope.cells.reversed) {
+    final incoming = source.cellCovering(cell.row - top, cell.column - left)!;
+    tr.replaceWith(cell.pos + 1, cell.pos + cell.node.nodeSize - 1,
+        incoming.node.content);
+  }
+  final updated = OfficeTableMap.of(tr.doc, table.tablePos);
+  final filled = updated.cellsIn(fromRow: top, toRow: bottom - 1,
+      fromColumn: left, toColumn: right - 1);
+  tr.setSelection(CellSelection.create(tr.doc, filled.first.pos,
+      filled.last.pos, [for (final cell in filled) cell.pos]));
+  return tr;
+}
+
 /// Cut whole rows/columns structurally, as Word does. An interior rectangle
 /// clears all its cells; it must never silently cut only its first cell.
 Transaction cutSelectionTransaction(EditorState state) {
