@@ -2837,6 +2837,43 @@ A nova regressão falhou antes da correção pela presença da barra (`/tmp/dq95
 
 Continuam abertas a extensão sucessiva da seleção com Shift em orientações mistas, a aparência da seleção e as demais pendências das rodadas anteriores. Não foi certificada nesta rodada a digitação sobre células contendo imagens, tabelas aninhadas, composição IME ou mesclagens verticais.
 
+
+## Rodada 96 — extensão progressiva da seleção de células
+
+### UX-208 — Shift e setas deixavam de ampliar a seleção estrutural
+
+A primeira seleção com Shift+→ já criava duas células selecionadas, mas a continuação ficava entregue ao navegador. Na amostra a 90°, Shift+↓ não ampliava a seleção para a terceira coluna, ao contrário do Word. Confirmei o comportamento em amostras de uma e duas linhas, com células a 90°, 270° e texto horizontal misturados.
+
+![Word: Shift+↓ amplia a seleção de origem a 90°](screenshots/ux-2026-12-02/word-celulas-shift-baixo.png)
+![Word: Shift+↑ reduz para a célula de origem](screenshots/ux-2026-12-02/word-celulas-shift-cima.png)
+![Editor antes: seleção continuava nas duas primeiras células](screenshots/ux-2026-12-02/celulas-shift-extensao-antes.png)
+
+Nas seleções progressivas observadas, os eixos continuam os da célula de origem, mesmo quando a extremidade chega a outra orientação. Com origem a 90°, ↓/↑ avançam/recuam colunas e ←/→ avançam/recuam linhas. Com origem a 270°, essas relações se invertem. No documento de duas linhas, os movimentos produziram retângulos de quatro células, preservando a âncora.
+
+![Word: retângulo com origem a 90°](screenshots/ux-2026-12-02/word-celulas-shift-retangulo.png)
+![Word: retângulo com origem a 270°](screenshots/ux-2026-12-02/word-celulas-shift-retangulo-270.png)
+
+A view agora trata esses movimentos no modelo: identifica âncora e extremidade, converte a seta para os eixos da origem e usa o mapa da tabela para recalcular o retângulo. A operação muda somente a seleção e mantém foco e visibilidade da extremidade. Ela cobre destinos dentro da tabela que permanecem a partir da célula de origem na ordem do documento; sair desse domínio ainda requer o tratamento textual descrito abaixo.
+
+![Editor depois: extensão para três colunas](screenshots/ux-2026-12-02/celulas-shift-extensao-depois.png)
+![Editor depois: retângulo em duas linhas](screenshots/ux-2026-12-02/celulas-shift-retangulo-depois.png)
+
+### Diferença ainda aberta: retorno à seleção textual
+
+A comparação da sequência inversa mudou o diagnóstico anterior: partir do meio da célula a 270°, selecionar a célula anterior com Shift+← e então usar Shift+↓ fez o Word voltar a selecionar um trecho **dentro da célula de origem**. Na amostra, a acessibilidade informou “entido 27”. Isso exige preservar a posição textual original, além das posições das células. A CellSelection atual guarda apenas a âncora e a extremidade de células; a nova navegação retangular não resolve essa transição.
+
+![Word: seleção inversa retorna a um trecho de texto](screenshots/ux-2026-12-02/word-celulas-selecao-inversa-retorno-texto.png)
+
+Também permanece aberta a saída pelos limites da tabela. Na amostra de uma linha, Shift+← após a seleção progressiva alcançou a tabela inteira e a região após ela no Word. Essa transição não deve inserir parágrafos ou alterar o documento apenas para representar a seleção. Mesclagens, direção RTL e passagem entre tabelas também precisam de comparação específica.
+
+### Validação
+
+Repeti no editor a extensão para três colunas, a redução até uma célula e os retângulos com origem a 90° e 270°. As amostras temporárias no Word foram apenas selecionadas, sem alterações de conteúdo; a aba de teste do editor foi fechada.
+
+A nova regressão falhou antes da correção (/tmp/dq96_before.log) e passou depois. Ela verifica as sequências nos dois sentidos de rotação, posições de âncora/extremidade, todas as células de cada retângulo e preservação integral do documento. Os testes focados também mantêm a cobertura de Delete, Backspace, digitação e histórico (/tmp/dq96_focused.log).
+
+**836 testes passaram: 619 VM de interface, view e estado, mais 217 Chrome.** Análise estática de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq96_units.log`, `/tmp/dq96_browser.log` e `/tmp/dq96_analyze.log`.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

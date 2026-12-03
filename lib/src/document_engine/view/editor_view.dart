@@ -1014,7 +1014,7 @@ class OfficeEditorView {
       _deleteSelectedCells(backward: event.key == 'Backspace');
       return;
     }
-    if (_handleRotatedCellArrow(event) ||
+    if (_extendForwardCellSelection(event) || _handleRotatedCellArrow(event) ||
         _handleDocumentBoundaryKey(event) || _handleParagraphKey(event) ||
         _handlePageArrow(event) || _handlePageKey(event) ||
         _handleWordArrow(event)) {
@@ -1153,6 +1153,55 @@ class OfficeEditorView {
         : TextSelection.create(_state.doc, destination);
     _composeThroughPosition(destination);
     dispatch(_state.tr..setSelection(next));
+    focus();
+    _revealSelectionHead();
+    return true;
+  }
+
+  /// A forward cell rectangle follows the origin cell's text axes, even
+  /// when its moving end enters a cell with a different text direction.
+  /// Backward selections can return to the original partial text range in
+  /// Word; that transition needs a text anchor rather than a grid-only move.
+  bool _extendForwardCellSelection(DomKeyboardEvent event) {
+    final selection = _state.selection;
+    if (!event.shiftKey || event.ctrlKey || event.metaKey || event.altKey ||
+        selection is! CellSelection ||
+        selection.anchorCellPos > selection.headCellPos) return false;
+    final (dx, dy) = switch (event.key) {
+      'ArrowLeft' => (-1, 0),
+      'ArrowRight' => (1, 0),
+      'ArrowUp' => (0, -1),
+      'ArrowDown' => (0, 1),
+      _ => (0, 0),
+    };
+    if (dx == 0 && dy == 0) return false;
+    final map = OfficeTableMap.at(_state.doc, selection.anchorCellPos + 1);
+    final anchor = map?.cellAt(selection.anchorCellPos + 1);
+    final head = map?.cellAt(selection.headCellPos + 1);
+    if (map == null || anchor == null || head == null) return false;
+    final word = anchor.node.attrs['word'];
+    final direction = word is Map ? word['textDirection'] : null;
+    final (columnStep, rowStep) = switch (direction) {
+      'tbRl' => (dy, -dx),
+      'btLr' => (-dy, dx),
+      _ => (dx, dy),
+    };
+    final row = rowStep > 0 ? head.rowEnd :
+        rowStep < 0 ? head.row - 1 : head.row;
+    final column = columnStep > 0 ? head.columnEnd :
+        columnStep < 0 ? head.column - 1 : head.column;
+    OfficeTableCell? target;
+    for (final cell in map.cells) {
+      if (!cell.isMergeContinuation && cell.covers(row, column)) {
+        target = cell;
+        break;
+      }
+    }
+    // Crossing outside the table or back through the text origin is not
+    // a rectangular cell-selection operation.
+    if (target == null || target.pos < selection.anchorCellPos) return false;
+    if (!selectCellRange(_state, dispatch,
+        selection.anchorCellPos + 1, target.pos + 1)) return false;
     focus();
     _revealSelectionHead();
     return true;

@@ -1595,6 +1595,58 @@ void main() {
     }
   });
 
+  test('Shift extends and contracts forward cell rectangles on the origin cell axes', () {
+    mount(paragraphs: 1);
+    final doc = schema.node('doc', null, Fragment.from(schema.node('table',
+        {'colWidths': [1200, 1200, 3000]}, Fragment.from([
+      for (var row = 0; row < 2; row++)
+        schema.node('tableRow', {'word': {'heightTwips': 2400}}, Fragment.from([
+          for (final direction in ['tbRl', 'btLr', 'lrTb'])
+            schema.node('tableCell', {'word': {'textDirection': direction}}, Fragment.from(
+                schema.node('paragraph', null, Fragment.from(schema.text('Texto $row $direction'))))),
+        ])),
+    ]))));
+    editor.openDocument(doc);
+    final map = OfficeTableMap.of(doc, 0);
+    void expectCells(int anchor, int head, List<int> indices) {
+      final selection = editor.state.selection;
+      expect(selection, isA<CellSelection>());
+      selection as CellSelection;
+      expect(selection.anchorCellPos, map.cells[anchor].pos);
+      expect(selection.headCellPos, map.cells[head].pos);
+      expect(selection.cellPositions, [for (final i in indices) map.cells[i].pos]);
+      expect(editor.state.doc.eq(doc), isTrue, reason: 'extending selection must not change table contents');
+    }
+    void start(int index) {
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(doc, map.cells[index].pos + 5)));
+      editor.view.focus();
+      key('ArrowRight', shift: true);
+      expectCells(index, index + 1, [index, index + 1]);
+    }
+    start(0);
+    expect(key('ArrowDown', shift: true).defaultPrevented, isTrue);
+    expectCells(0, 2, [0, 1, 2]);
+    key('ArrowUp', shift: true);
+    expectCells(0, 1, [0, 1]);
+    key('ArrowUp', shift: true);
+    expectCells(0, 0, [0]);
+    key('ArrowDown', shift: true);
+    expectCells(0, 1, [0, 1]);
+    key('ArrowLeft', shift: true);
+    expectCells(0, 4, [0, 1, 3, 4]);
+    key('ArrowRight', shift: true);
+    expectCells(0, 1, [0, 1]);
+    start(1);
+    key('ArrowDown', shift: true);
+    expectCells(1, 1, [1]);
+    key('ArrowUp', shift: true);
+    expectCells(1, 2, [1, 2]);
+    key('ArrowRight', shift: true);
+    expectCells(1, 5, [1, 2, 4, 5]);
+    key('ArrowLeft', shift: true);
+    expectCells(1, 2, [1, 2]);
+  });
+
   test('typing over keyboard-selected cells replaces only the first cell without a text quickbar', () {
     mount(paragraphs: 1);
     final doc = schema.node('doc', null, Fragment.from(schema.node('table',
