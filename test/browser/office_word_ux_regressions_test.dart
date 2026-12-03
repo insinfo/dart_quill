@@ -5396,6 +5396,100 @@ void main() {
     expect(appearance('3'), page3);
   });
 
+  for (final level in [1, 2, 3]) {
+    test('Adicionar Texto level=$level updates TOC, undo and DOCX', () async {
+      mount(paragraphs: 1);
+      editor.openDocument(schema.node('doc', null, Fragment.from([
+        schema.node('paragraph'),
+        schema.node('paragraph', null, Fragment.from([
+          schema.text('Texto do sumário', [schema.marks['italic']!.create()]),
+        ])),
+      ])));
+      editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 3)));
+      final original = editor.state.doc;
+      final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+      (List.generate(tabs.length, (i) => tabs.item(i))
+          .firstWhere((e) => e!.textContent == 'Referências') as web.HTMLElement).click();
+      clickButton('Adicionar Texto');
+      expect(nativeHost.querySelector('.dq-office-menu-item-checked')!.getAttribute('aria-label'), 'Não Mostrar no Sumário');
+      for (var i = 0; i < level; i++) key('ArrowDown');
+      key('Enter');
+      final heading = editor.state.doc.child(1);
+      expect(heading.type.name, 'heading');
+      expect(heading.attrs['level'], level);
+      expect(heading.textContent, 'Texto do sumário');
+      expect(heading.firstChild!.marks.any((m) => m.type.name == 'italic'), isTrue);
+      final included = editor.state.doc;
+      editor.runCommand('undo');
+      expect(editor.state.doc.eq(original), isTrue);
+      editor.runCommand('redo');
+      expect(editor.state.doc.eq(included), isTrue);
+      final imported = OfficeDocxCodec(schema: schema).import(await editor.exportDocxAsync());
+      final reopened = PMNode.fromJSON(schema, imported.snapshot.body);
+      expect(reopened.child(1).type.name, 'heading');
+      expect(reopened.child(1).attrs['level'], level);
+      clickButton('Adicionar Texto');
+      expect(nativeHost.querySelector('.dq-office-menu-item-checked')!.getAttribute('aria-label'), 'Nível $level');
+      (nativeHost.querySelector('[aria-label="Não Mostrar no Sumário"]')! as web.HTMLElement).click();
+      expect(editor.state.doc.child(1).type.name, 'paragraph');
+      expect(editor.state.doc.child(1).textContent, 'Texto do sumário');
+      final removed = OfficeDocxCodec(schema: schema).import(await editor.exportDocxAsync());
+      expect(PMNode.fromJSON(schema, removed.snapshot.body).child(1).type.name, 'paragraph');
+      editor.runCommand('undo');
+      expect(editor.state.doc.eq(included), isTrue);
+      editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 1)));
+      insertOfficeToc(editor);
+      final range = officeTableOfContents(editor.state.doc).single;
+      expect(editor.state.doc.textBetween(range.from, range.to), contains('Texto do sumário'));
+    });
+  }
+
+  test('Adicionar Texto applies to a mixed paragraph selection in one undo', () {
+    mount(paragraphs: 2);
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('heading', {'level': 1}, Fragment.from([schema.text('Primeiro')])),
+      schema.node('paragraph', null, Fragment.from([schema.text('Segundo')])),
+    ])));
+    editor.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+    final original = editor.state.doc;
+    final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+    (List.generate(tabs.length, (i) => tabs.item(i))
+        .firstWhere((e) => e!.textContent == 'Referências') as web.HTMLElement).click();
+    clickButton('Adicionar Texto');
+    expect(nativeHost.querySelector('.dq-office-menu-item-checked'), isNull);
+    (nativeHost.querySelector('[aria-label="Nível 3"]')! as web.HTMLElement).click();
+    expect(editor.state.doc.child(0).attrs['level'], 3);
+    expect(editor.state.doc.child(1).attrs['level'], 3);
+    editor.runCommand('undo');
+    expect(editor.state.doc.eq(original), isTrue);
+  });
+
+  for (final missing in [false, true]) {
+    test('Adicionar Texto resolves localized or missing styles missing=$missing', () {
+      mount(paragraphs: 1);
+      final saved = OfficeStyleCatalog.newDocument().toHistoryJson();
+      final styles = (saved['styles'] as List).cast<Map>();
+      if (missing) {
+        styles.removeWhere((style) => style['id'] != 'Normal');
+      } else {
+        for (final style in styles) {
+          if (style['id'] == 'Heading2') style['id'] = 'Ttulo2';
+        }
+      }
+      saved['styles'] = styles;
+      editor.openDocument(editor.state.doc, styleCatalog: OfficeStyleCatalog.fromHistoryJson(saved));
+      final before = editor.state.doc;
+      ribbon_actions.applyTocHeadingLevel(editor, 2);
+      expect(editor.state.doc.firstChild!.attrs['word']['styleId'], missing ? 'Heading2' : 'Ttulo2');
+      expect(editor.state.doc.firstChild!.attrs['level'], 2);
+      editor.runCommand('undo');
+      expect(editor.state.doc.eq(before), isTrue);
+      if (missing) expect(editor.styleCatalog!['Heading2'], isNull);
+      editor.runCommand('redo');
+      expect(editor.state.doc.firstChild!.attrs['level'], 2);
+    });
+  }
+
   test('sumário na ribbon atualiza por F9 e desfaz em uma etapa', () {
     tocDocument();
     final original = editor.state.doc;

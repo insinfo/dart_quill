@@ -3,6 +3,7 @@ library;
 import '../../../platform/dom.dart';
 import '../menu.dart';
 import '../ribbon.dart';
+import '../ribbon_actions.dart' as actions;
 import '../table_of_contents.dart';
 
 List<DomElement> buildReferencesTab(RibbonContext ctx) {
@@ -31,11 +32,31 @@ List<DomElement> buildReferencesTab(RibbonContext ctx) {
       icon: 'contents',
       showLabel: true,
       extraClass: 'dq-office-menuwrap-big');
+  final addText = menuButton(c, 'Adicionar Texto', 'Adicionar Texto',
+      'references:addText', () {
+    final levels = <int>{};
+    final state = c.activeView.state;
+    state.doc.nodesBetween(state.selection.from, state.selection.to,
+        (node, pos, parent, index) {
+      if (!node.isTextblock) return true;
+      levels.add(node.type.name == 'heading'
+          ? (node.attrs['level'] as num? ?? 1).toInt() : 0);
+      return false;
+    });
+    return [
+      for (var level = 0; level <= 3; level++)
+        OfficeMenuEntry(
+            label: level == 0 ? 'Não Mostrar no Sumário' : 'Nível $level',
+            checked: levels.length == 1 && levels.contains(level),
+            onSelect: () => actions.applyTocHeadingLevel(c, level)),
+    ];
+  }, icon: 'contents', showLabel: true,
+      extraClass: 'dq-office-menuwrap-labeled');
   final insertButton = insert.querySelector('button')!;
   final update = kit.button(
       'Atualizar Tabela', 'Atualizar Sumário', () => openUpdateTocDialog(c),
       icon: 'contents-update',
-      extraClass: 'dq-office-btn-labeled dq-office-btn-big dq-office-btn-wide');
+      extraClass: 'dq-office-btn-labeled dq-office-btn-small');
   ctx.registerRefresh(() {
     if (c.headerFooter.isActive || c.textBoxSession.isActive) {
       insertButton.setAttribute('disabled', 'disabled');
@@ -55,7 +76,7 @@ List<DomElement> buildReferencesTab(RibbonContext ctx) {
     kit.group('Sumário', [
       kit.row([
         insert,
-        update,
+        kit.el('div', 'dq-office-btn-col')..append(addText)..append(update),
       ])
     ])
   ];

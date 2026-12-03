@@ -3902,6 +3902,26 @@ Oito regressões Chrome cobrem Aa e realce nas transições 1.500→1.600, 1.500
 
 Esta rodada corrige os submenus reproduzidos no editor. Não certifica o destino exato do foco do Word em todas as transições de janela; diálogos modais, todos os menus de abas contextuais e o comportamento completo da faixa continuam exigindo auditoria.
 
+## Rodada 132 — Referências → Adicionar Texto
+
+### UX-262 — faltava definir o nível do texto pelo menu de Referências — implementado
+
+Comparei com o Word para macOS em um documento descartável, preservando “Documento1 - Recuperado”. O menu Adicionar Texto contém Não Mostrar no Sumário e Nível 1, 2 e 3, com marca na opção atual. Escolher Nível 2 sobre texto normal aplicou o estilo `Ttulo2`, confirmado em `word/document.xml`. Não Mostrar no Sumário removeu o estilo do parágrafo, que voltou ao Normal; o texto permaneceu. A referência foi salva em `/Users/isaque/Downloads/dq132-adicionar-texto.docx` e fechada. Foi necessário aguardar a gravação do Word antes de ler o XML; a primeira leitura imediata ainda mostrava a versão anterior.
+
+A faixa Referências agora oferece Adicionar Texto ao lado de Sumário e acima de Atualizar Tabela. Os três níveis aplicam os estilos de título do documento, reconhecendo os IDs localizados, e a remoção aplica Normal. Se o estilo necessário não estiver definido, ele é criado no catálogo e incluído no histórico. O menu reflete o nível da seleção; seleções mistas não exibem uma marca única. A operação usa a infraestrutura de estilos e preserva o texto e suas marcas diretas. Sumários passam a reconhecer esses parágrafos por seus níveis.
+
+### Verificação real e evidência
+
+No editor, substituí o corpo de uma aba descartável por “Texto para incluir no sumário”. Abri Referências → Adicionar Texto e escolhi Nível 2 com duas setas para baixo e Enter. O menu reaberto marcou Nível 2. Não Mostrar no Sumário retornou a 16 px/peso 400, preservando todas as palavras; Cmd+Z recuperou Nível 2. A aba de teste foi fechada e o tamanho do navegador foi restaurado.
+
+![Adicionar Texto com Nível 2 marcado](screenshots/ux-2026-12-02/editor-adicionar-texto-nivel-2.png)
+
+Seis regressões Chrome cobrem os três níveis, inclusão no sumário gerado, texto e itálico preservados, remoção, desfazer/refazer, DOCX após incluir e remover, estilos localizados/ausentes e seleção mista de vários parágrafos em um único desfazer.
+
+**1.485 testes distintos passaram: 1.186 VM e 299 Chrome**, com as suítes Chrome em série. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq132_units.log`, `/tmp/dq132_browser.log`, `/tmp/dq132_analyze.log`.
+
+O botão usa o pictograma de sumário já presente no conjunto do editor; a ilustração específica de página com sinal de adição do Word ainda não foi reproduzida. A aplicação a estilos personalizados com níveis de estrutura definidos diretamente, listas multinível e todas as regiões/seleções complexas ainda precisa de comparação dedicada. Notas de rodapé/fim e os demais comandos ausentes de Referências continuam pendentes.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

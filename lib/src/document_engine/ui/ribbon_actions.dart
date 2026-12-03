@@ -1321,6 +1321,42 @@ Object? _currentListStyleKey(OfficeWordController c, String key) {
   return style is Map ? style[key] : null;
 }
 
+/// References > Add Text uses the document's built-in Heading 1–3 styles;
+/// removing a level returns to Normal, as observed in Word for macOS.
+void applyTocHeadingLevel(OfficeWordController c, int level) {
+  if (level < 0 || level > 3 || !c.viewReady) return;
+  c.syncSelection();
+  c.dispatch(closeHistory(c.activeView.state.tr));
+  final catalog = c.styleCatalog;
+  if (catalog == null) {
+    applyNamedStyle(c, level == 0 ? 'Normal' : 'Título $level');
+    return;
+  }
+  if (level == 0) {
+    final normal = catalog['Normal'] ?? catalog.defaultParagraphStyle;
+    if (normal != null) {
+      applyCatalogStyle(c, normal.id);
+    } else {
+      applyStyleDefinition(c, OfficeStyleCatalog.newDocument()['Normal']!,
+          applyToSelection: true);
+    }
+    return;
+  }
+  // Do not choose a custom style merely because it inherits Heading 2.
+  final builtIn = RegExp(r'^(heading|titulo|ttulo)\s*' + '$level' + r'$',
+      caseSensitive: false);
+  for (final definition in catalog.paragraphStyles) {
+    if (builtIn.hasMatch(definition.id)) {
+      applyCatalogStyle(c, definition.id);
+      return;
+    }
+  }
+  final definition = OfficeStyleCatalog.newDocument()['Heading$level']!;
+  applyStyleDefinition(c,
+      definition.copyWith(basedOn: catalog.defaultParagraphStyle?.id),
+      applyToSelection: true);
+}
+
 void applyNamedStyle(OfficeWordController c, String name) {
   c.syncSelection();
   final level = switch (name) {
