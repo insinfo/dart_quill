@@ -88,6 +88,7 @@
 .dq-icon-columns-two::before { content: "\e041"; }
 .dq-icon-comment::before { content: "\e043"; }
 .dq-icon-contents::before { content: "\e04e"; }
+.dq-icon-contents-add::before { content: "\e163"; }
 .dq-icon-contents-update::before { content: "\e04f"; }
 .dq-icon-copy::before { content: "\e050"; }
 .dq-icon-copystyle::before { content: "\e051"; }

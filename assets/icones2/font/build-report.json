@@ -1,7 +1,7 @@
 {
-  "icons": 355,
-  "glyphs": 812,
-  "bytes": 1377060,
+  "icons": 356,
+  "glyphs": 818,
+  "bytes": 1380896,
   "unitsPerEm": 8192,
   "svgTolerance": 0.002,
   "samples": 16,
@@ -21,5 +21,5 @@
   "palettes": 2,
   "checksums": true,
   "tables": "TrueType + COLR v0 / CPAL v0",
-  "seconds": 22.353
+  "seconds": 21.142
 }

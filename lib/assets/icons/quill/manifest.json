@@ -1,6 +1,6 @@
 {
   "viewBox": "0 0 24 24",
-  "count": 355,
+  "count": 356,
   "locale": "pt-BR",
   "icons": [
     {
@@ -2505,6 +2505,13 @@
       "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
       "label": "Campo de texto",
       "category": "Formulários"
+    },
+    {
+      "id": "contents-add",
+      "file": "contents-add.svg",
+      "source": "Desenho vetorial original dart_quill; página e sinal de adição inspirados no comando do Word; 2026-12-03",
+      "label": "Adicionar Texto",
+      "category": "Referências"
     }
   ]
 }

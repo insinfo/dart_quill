@@ -56,6 +56,7 @@ const icons = <String>[
   'columns-two',
   'comment',
   'contents',
+  'contents-add',
   'contents-update',
   'copy',
   'copystyle',

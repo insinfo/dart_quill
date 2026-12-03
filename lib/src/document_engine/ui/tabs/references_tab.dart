@@ -50,7 +50,7 @@ List<DomElement> buildReferencesTab(RibbonContext ctx) {
             checked: levels.length == 1 && levels.contains(level),
             onSelect: () => actions.applyTocHeadingLevel(c, level)),
     ];
-  }, icon: 'contents', showLabel: true,
+  }, icon: 'contents-add', showLabel: true,
       extraClass: 'dq-office-menuwrap-labeled');
   final insertButton = insert.querySelector('button')!;
   final update = kit.button(

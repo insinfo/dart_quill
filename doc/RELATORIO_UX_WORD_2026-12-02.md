@@ -3922,6 +3922,28 @@ Seis regressões Chrome cobrem os três níveis, inclusão no sumário gerado, t
 
 O botão usa o pictograma de sumário já presente no conjunto do editor; a ilustração específica de página com sinal de adição do Word ainda não foi reproduzida. A aplicação a estilos personalizados com níveis de estrutura definidos diretamente, listas multinível e todas as regiões/seleções complexas ainda precisa de comparação dedicada. Notas de rodapé/fim e os demais comandos ausentes de Referências continuam pendentes.
 
+## Rodada 133 — ícone próprio de Adicionar Texto
+
+### UX-263 — Adicionar Texto reutilizava o pictograma de Sumário — corrigido
+
+A pendência visual da rodada 132 foi tratada com um SVG original: folha com dobra, linhas de texto e sinal verde de adição. O desenho distingue Adicionar Texto de Sumário e Atualizar Tabela. Segui a skill local `assets/icones2/quill-svg-icons/SKILL.md`, preservando a grade 24 × 24, o SVG editável, a proveniência e as paletas existentes. A nova entrada é `contents-add`, código `U+E163`, adicionada ao final das alocações. Nenhum vetor da Microsoft foi extraído para esse desenho.
+
+A biblioteca canônica e os catálogos agora têm 356 ícones. As fontes colorida e monocromática e o pacote CSS/fontes usado pelo editor foram reconstruídos. As 355 entradas anteriores da biblioteca foram comparadas integralmente e permaneceram idênticas, incluindo SVG, hash, metadados e variantes monocromáticas. Seus códigos também permaneceram iguais. Uma comparação do rasterizador antes/depois em 24 px cobriu os 355 ícones × dois temas × cor/monocromático: **1.420 renderizações com pixels idênticos**. Esse resultado comprova preservação dos desenhos anteriores, não identidade visual com o Word.
+
+### Verificação visual e no navegador
+
+Inspecionei o novo ícone junto de Sumário e Atualizar Sumário em 16, 20, 24, 32 e 48 px, nos temas claro e escuro. Na aplicação real, conferi Referências em 1.100 e 420 px; a fonte Quill Icons estava carregada e o comando exibia `U+E163`. O menu abriu e Escape o fechou. A aba temporária foi fechada e o tamanho do navegador restaurado.
+
+![Ícones de Sumário nos cinco tamanhos, tema claro](screenshots/ux-2026-12-02/icones-sumario-light.png)
+
+![Ícones de Sumário nos cinco tamanhos, tema escuro](screenshots/ux-2026-12-02/icones-sumario-dark.png)
+
+![Novo ícone de Adicionar Texto no editor](screenshots/ux-2026-12-02/editor-adicionar-texto-icone.png)
+
+O validador canônico confirmou estrutura, hashes e identidade dos 356 SVGs com a fonte; o empacotador verificou as 132 classes públicas do editor. Passaram **321 testes distintos: 22 de conversão/rasterização de fontes e 299 em Chrome**, executados em série. A análise de `lib`, `test`, `example/office_editor` e `tool/build_icon_css.dart` terminou sem problemas. Logs: `/tmp/dq133_font.log`, `/tmp/dq133_font_tests.log`, `/tmp/dq133_compare.log`, `/tmp/dq133_browser.log`, `/tmp/dq133_analyze.log`.
+
+A semântica de folha com adição acompanha a referência do Word, mas não foi medida equivalência pixel a pixel com seu ícone proprietário. As funcionalidades e demais divergências do editor continuam em auditoria.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

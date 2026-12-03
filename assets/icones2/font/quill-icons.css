@@ -85,6 +85,7 @@
 .qi-comment-show::before{content:"\e04c"}
 .qi-compare::before{content:"\e04d"}
 .qi-contents::before{content:"\e04e"}
+.qi-contents-add::before{content:"\e163"}
 .qi-contents-update::before{content:"\e04f"}
 .qi-copy::before{content:"\e050"}
 .qi-copystyle::before{content:"\e051"}

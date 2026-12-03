@@ -355,7 +355,8 @@
     "zoom-fit": 57695,
     "zoom-in": 57696,
     "zoom-out": 57697,
-    "zoom-width": 57698
+    "zoom-width": 57698,
+    "contents-add": 57699
   },
   "active": [
     "accessibility",
@@ -437,6 +438,7 @@
     "comment-show",
     "compare",
     "contents",
+    "contents-add",
     "contents-update",
     "copy",
     "copystyle",
