@@ -1087,6 +1087,70 @@ void main() {
   });
 
 
+  for (final mode in ['textTabs', 'textParagraphs', 'textCommas', 'textOther']) {
+    test('Convert Text to Table dialog $mode keeps styles, undo, widths and DOCX', () async {
+      mount(paragraphs: 1);
+      final delimiter = mode == 'textCommas' ? ';' : mode == 'textOther' ? '|' : '\t';
+      final original = schema.node('doc', null, Fragment.from([
+        schema.node('paragraph', null, Fragment.from(schema.text('Alfa${delimiter}Beta', [schema.mark('bold')]))),
+        schema.node('paragraph', null, Fragment.from(schema.text('Gama${delimiter}Delta'))),
+      ]));
+      editor.openDocument(original);
+      editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+      editor.view.focus();
+      void open() {
+        final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+        for (var i = 0; i < tabs.length; i++) {
+          final tab = tabs.item(i)! as web.HTMLElement;
+          if (tab.textContent == 'Inserir') tab.click();
+        }
+        (nativeHost.querySelector('[title="Tabela"]')! as web.HTMLElement).click();
+        (nativeHost.querySelector('[title="Converter texto em tabela"]')! as web.HTMLElement).click();
+      }
+      open();
+      expect(field('textRows').disabled, isTrue);
+      key('Escape');
+      expect(editor.state.doc.eq(original), isTrue);
+      open();
+      if (mode == 'textOther') {
+        input(field('textOtherCharacter'), '||');
+        key('Enter');
+        expect(nativeHost.querySelector('[role="alert"]')!.textContent, contains('único caractere'));
+        input(field('textOtherCharacter'), '|');
+      } else {
+        field(mode).click();
+      }
+      field('textColumns').value = '3';
+      field('textColumns').dispatchEvent(web.Event('input', web.EventInit(bubbles: true)));
+      expect(field('textRows').value, mode == 'textParagraphs' ? '1' : '2');
+      final fit = mode == 'textOther' ? 'textContent' : mode == 'textCommas' ? 'textWindow' : 'textFixed';
+      field(fit).click();
+      expect(field('textColumnWidth').disabled, fit != 'textFixed');
+      if (fit == 'textFixed') input(field('textColumnWidth'), '2,5');
+      key('Enter');
+      expect(nativeHost.querySelector('[role="dialog"]'), isNull);
+      final result = editor.state.doc;
+      final table = result.firstChild!;
+      expect(table.type.name, 'table');
+      expect(table.childCount, mode == 'textParagraphs' ? 1 : 2);
+      expect(table.child(0).childCount, 3);
+      expect(table.child(0).child(0).textContent, mode == 'textParagraphs' ? 'Alfa\tBeta' : 'Alfa');
+      expect(table.child(0).child(0).firstChild!.firstChild!.marks.any((m) => m.type.name == 'bold'), isTrue);
+      expect(editor.state.selection, isA<CellSelection>());
+      key('z', ctrl: true);
+      expect(editor.state.doc.eq(original), isTrue);
+      key('y', ctrl: true);
+      expect(editor.state.doc.eq(result), isTrue);
+      final loaded = PMNode.fromJSON(schema,
+          OfficeDocxCodec(schema: schema).import(await editor.exportDocxAsync()).snapshot.body).firstChild!;
+      expect(loaded.textContent, table.textContent);
+      expect(loaded.childCount, table.childCount);
+      final word = loaded.attrs['word'] as Map;
+      expect((word['width'] as Map)['type'], fit == 'textContent' ? 'auto' : fit == 'textWindow' ? 'pct' : 'dxa');
+      if (fit == 'textFixed') expect((word['width'] as Map)['value'], 4251);
+    });
+  }
+
   for (final mode in ['convertTabs', 'convertParagraphs', 'convertCommas', 'convertOther']) {
     test('Convert Table to Text dialog $mode preserves marks, selection and DOCX', () async {
       mount(paragraphs: 1);

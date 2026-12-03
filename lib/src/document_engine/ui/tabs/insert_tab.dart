@@ -19,6 +19,8 @@ import '../../model/index.dart';
 import '../controller.dart';
 import '../cover_page.dart';
 import '../dialogs/link_dialog.dart';
+import '../dialogs/text_to_table_dialog.dart';
+import '../text_to_table.dart';
 import '../header_footer.dart';
 import '../image_insert.dart';
 import '../menu.dart';
@@ -236,14 +238,21 @@ DomElement _tableGridButton(RibbonContext ctx) {
   const group = 'insert:table';
   wrap.append(kit.button('Tabela', 'Tabela', () {
     if (c.overlay.closeGroup(group)) return;
-    c.overlay.open(
-        group,
-        buildTableGridPicker(ctx, (rows, columns) {
-          c.overlay.closeGroup(group);
-          c.syncSelection();
-          actions.insertTable(c, rows, columns);
-        }),
-        anchor: wrap);
+    final picker = buildTableGridPicker(ctx, (rows, columns) {
+      c.overlay.closeGroup(group);
+      c.syncSelection();
+      actions.insertTable(c, rows, columns);
+    });
+    final convert = kit.button('Converter Texto em Tabela…',
+        'Converter texto em tabela', () {
+      c.overlay.closeGroup(group);
+      openTextToTableDialog(c);
+    }, icon: 'inserttable', extraClass: 'dq-office-btn-labeled');
+    if (textToTableBlocks(c.activeView.state) == null) {
+      convert.setAttribute('disabled', 'disabled');
+    }
+    picker.append(convert);
+    c.overlay.open(group, picker, anchor: wrap);
   },
       icon: 'inserttable',
       extraClass:

@@ -2376,6 +2376,34 @@ Três regressões VM cobrem importação automática, percentuais válidos/invá
 
 Ainda precisam de comparação as combinações de largura parcial em apenas algumas células, restrições CSS `min-width`/`max-width`, percentuais de células sem largura da tabela e os algoritmos completos de distribuição do Word para conteúdo longo e mesclagens. A validação de percentuais desta rodada cobre o modelo e o HTML externo; não certifica todas as combinações visuais de percentuais em tabelas aninhadas. A correção resolve o caso de largura automática observado nas rodadas 78 e 79, sem declarar equivalência total de layout HTML.
 
+## Rodada 80 — Converter Texto em Tabela (03/12/2026)
+
+### UX-189 — faltava a conversão inversa no menu Tabela
+
+Depois da conversão de tabela em texto da rodada 78, ainda faltava selecionar texto e transformá-lo em tabela. O menu **Inserir → Tabela** agora oferece **Converter Texto em Tabela…**, habilitado para uma seleção de parágrafos compatível. O diálogo oferece número de colunas, número de linhas calculado, largura inicial automática ou em centímetros, AutoAjuste ao Conteúdo, AutoAjuste à Janela e separadores por parágrafo, tabulação, separador regional ou caractere personalizado.
+
+A comparação foi feita no Word para Mac, em `Documento16`, com `Alfa<TAB>Beta` e `Gama<TAB>Delta`. O Word sugeriu duas colunas e duas linhas, selecionou tabulações e largura inicial automática. Alterar para três colunas criou duas linhas, com a terceira célula vazia em cada linha. Alterar para uma coluna recalculou quatro linhas e produziu Alfa, Beta, Gama e Delta em sequência. A implementação reproduz essas duas distribuições: cada parágrafo inicia uma linha nos modos de separador por caractere; no modo parágrafos, os parágrafos são distribuídos sucessivamente pelas colunas.
+
+A transformação preserva fragmentos ricos, inclusive negrito e formatação de parágrafo, e remove somente os separadores. Uma seleção parcial deixa o texto anterior e posterior fora da tabela. Selecionar texto dentro de uma célula permite criar uma tabela aninhada; seleções que atravessam células ou abrangem uma tabela inteira não são convertidas por esse comando. A tabela resultante fica selecionada, a faixa ativa Design da Tabela, e a operação pode ser desfeita/refeita de uma vez. Largura fixa aceita vírgula decimal; valores inválidos e separadores personalizados com mais de um caractere mantêm o diálogo aberto com mensagem de erro. Cancelar/Escape preservam o documento.
+
+A largura disponível vem da seção da página ou do conteúdo da célula envolvente. O DOCX grava largura fixa, automática ou percentual conforme o modo escolhido, além das bordas e margens das células. A opção **Vírgulas** usa `;`, seguindo o separador regional observado na conversão inversa da instalação pt-BR; o caractere efetivo pode ser escolhido em **Outro**.
+
+![Word: diálogo Converter texto em tabela](screenshots/ux-2026-12-02/word-converter-texto-tabela-dialogo.png)
+![Word: resultado com uma coluna e quatro linhas](screenshots/ux-2026-12-02/word-converter-texto-tabela-resultado.png)
+![Editor: diálogo de conversão](screenshots/ux-2026-12-02/converter-texto-tabela-dialogo.png)
+![Editor: três colunas com AutoAjuste ao Conteúdo](screenshots/ux-2026-12-02/converter-texto-tabela-resultado.png)
+![DOCX convertido aberto no Word](screenshots/ux-2026-12-02/word-converter-texto-tabela-docx.png)
+
+### Validação e limites
+
+**1.185 testes passaram: 989 VM e 196 Chrome.** Análise estática sem problemas. Logs: `/tmp/dq80_units.log`, `/tmp/dq80_browser.log`, `/tmp/dq80_analyze.log` e `/tmp/dq80_focused.log`.
+
+Doze regressões VM cobrem distribuição em uma/duas/três colunas, separadores, campos vazios, marcas em runs diferentes, seleção parcial, tabela aninhada, rejeição de seleção entre células, desfazer/refazer e exportação DOCX comum e por mapa de origem. Quatro regressões Chrome exercitam o menu e diálogo, os quatro separadores, validação, cancelamento, recálculo de linhas, três modos de largura, medidas com vírgula decimal, desfazer/refazer e exportação cooperativa/reimportação.
+
+Na comparação manual, a amostra convertida no navegador com três colunas e AutoAjuste ao Conteúdo foi exportada e aberta no Word: manteve duas linhas, terceira coluna vazia, largura compacta, bordas e negrito na primeira linha. `Documento16` foi descartado, o DOCX exportado foi fechado sem alterações e a aba local encerrada. O documento recuperado do usuário permaneceu intacto.
+
+Continuam pendentes a comparação nativa de todos os separadores e sua detecção automática, preferências de locale, opções persistidas entre aberturas, seleção envolvendo listas/estruturas heterogêneas, caixas de texto e objetos flutuantes, bem como a paridade visual exata da disposição dos campos do diálogo. Os testes de tabela aninhada desta rodada validam o modelo; não certificam todas as combinações de mesclagem, seções e paginação no Word.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
