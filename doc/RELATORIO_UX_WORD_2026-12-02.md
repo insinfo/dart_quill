@@ -3203,6 +3203,32 @@ Quatro regressões cobrem configuração ausente e modos 12, 14 e 15, importaç�
 
 **1.341 testes distintos passaram: 1.105 VM e 236 Chrome**, com as suítes de navegador executadas serialmente. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs finais: `/tmp/dq108_units.log`, `/tmp/dq108_browser.log`, `/tmp/dq108_analyze.log`.
 
+## Rodada 109 — tabelas novas herdam a compatibilidade do documento
+
+### UX-226 — primeira tabela inserida em DOCX antigo usava alinhamento moderno — corrigido
+
+Na rodada anterior, o modo estava disponível nas tabelas importadas, mas não no documento. Assim, inserir a primeira tabela em um DOCX antigo não tinha de onde obter a regra de alinhamento. O corpo agora carrega `compatibilityMode`, preenchido pelas importações síncrona e assíncrona, inclusive quando os recursos do pacote não são incluídos no snapshot. Documentos novos do editor usam 15 por padrão.
+
+A inserção consulta o modo no corpo do documento, também quando a edição acontece em cabeçalho ou caixa de texto. A tabela recebe o modo antes da primeira composição. Desfazer/refazer mantém esse dado. Abrir um documento novo depois de um arquivo antigo restaura o padrão moderno, sem herdar a configuração anterior.
+
+### Verificação no navegador e no Word
+
+Abri `/tmp/dq109-legado-sem-tabela.docx`, um documento de modo 12 sem tabelas. Inseri uma tabela 2 × 2 pela faixa, digitei **Primeira** e **Segunda** navegando com Tab e exportei pelo botão DOCX. No editor, o texto da primeira célula acompanha o parágrafo externo e a borda fica uma margem interna à esquerda. Abri a exportação no Word: o mesmo alinhamento foi preservado e o título continuou indicando **Modo de Compatibilidade**, como esperado para esse arquivo. Fechei a amostra e a aba temporária.
+
+![Tabela nova em documento antigo no editor](screenshots/ux-2026-12-02/editor-tabela-nova-documento-legado.png)
+
+![Tabela exportada mantendo o modo antigo no Word](screenshots/ux-2026-12-02/word-tabela-nova-documento-legado.png)
+
+### Validação
+
+**1.348 testes distintos passaram: 1.106 VM e 242 Chrome**, com as suítes de navegador executadas serialmente. Seis novas regressões Chrome cobrem documentos sem tabelas em modo legado implícito ou modo 15, inserção no corpo/cabeçalho/caixa, posição da grade, desfazer/refazer, exportação e abertura posterior de documento novo.
+
+A primeira execução de unidade identificou que a adição do atributo padrão alterava a amostra usada por um teste de assinatura com hash fixo. O teste agora reconstrói explicitamente o documento histórico sem atributos, conservando o hash esperado e o algoritmo. Uma regressão adicional comprova que o atributo de compatibilidade participa da assinatura atual. A suíte completa passou após esse ajuste; não houve mudança no algoritmo de assinatura.
+
+Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs finais: `/tmp/dq109_units.log`, `/tmp/dq109_browser.log`, `/tmp/dq109_analyze.log`. Testes focados de inserção: `/tmp/dq109_focused.log`.
+
+A pendência de herança citada na rodada 108 está corrigida. O ajuste automático de largura das tabelas aninhadas e as demais limitações de composição registradas continuam abertos.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

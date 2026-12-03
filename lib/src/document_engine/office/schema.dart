@@ -34,7 +34,11 @@ AttributeSpec _opt() => AttributeSpec(defaultValue: null, hasDefault: true);
 Schema officeQuillSchema() {
   return Schema(SchemaSpec(
     nodes: {
-      'doc': NodeSpec(content: 'block+'),
+      'doc': NodeSpec(content: 'block+', attrs: {
+        // Document-wide setting, needed even when an imported document has
+        // no tables yet. New Quill documents use current Word layout.
+        'compatibilityMode': AttributeSpec(defaultValue: 15, hasDefault: true),
+      }),
       'paragraph': NodeSpec(
         content: 'inline*',
         group: 'block',

@@ -218,7 +218,7 @@ void main() {
 
   group('assinatura DOCX conservadora', () {
     test('preserva o stream legado com mapas, marcas e Unicode longo', () {
-      final fixture = _signatureFixture(schema, {
+      final current = _signatureFixture(schema, {
         'third': {
           'b': 2,
           'a': 1,
@@ -226,6 +226,9 @@ void main() {
         'first': 'valor',
         'second': [true, null, 9.5],
       });
+      // Freeze the historical document, before doc acquired a default
+      // compatibilityMode. The golden hash must keep testing the same input.
+      final fixture = PMNode(current.type, const {}, current.content);
 
       expect(
         OfficeDocxCodec.nodeSignature(fixture),
@@ -239,6 +242,16 @@ void main() {
         OfficeDocxCodec.nodeSignature(fixture),
         '32b06e2289132492:1537',
       );
+    });
+
+    test('document compatibility participates in the current signature', () {
+      final current = _signatureFixture(schema, {'value': 'conteúdo'});
+      final legacy = PMNode(current.type, {'compatibilityMode': 12}, current.content);
+      expect(current.attrs['compatibilityMode'], 15);
+      expect(OfficeDocxCodec.nodeSignature(current), _legacyNodeSignature(current));
+      expect(OfficeDocxCodec.nodeSignature(legacy), _legacyNodeSignature(legacy));
+      expect(OfficeDocxCodec.nodeSignature(current),
+          isNot(OfficeDocxCodec.nodeSignature(legacy)));
     });
 
     test('a ordem de inserção dos mapas não altera a assinatura', () {

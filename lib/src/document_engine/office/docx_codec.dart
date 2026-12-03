@@ -885,7 +885,8 @@ class OfficeDocxCodec {
     }
 
     _appendFidelityNotes(docx, report);
-    final doc = schema.node('doc', null, Fragment.from(blocks));
+    final doc = schema.node('doc',
+        {'compatibilityMode': docx.settings.compatibilityMode}, Fragment.from(blocks));
     final headers = _regionsOf(docx.headersByType, report);
     final footers = _regionsOf(docx.footersByType, report);
     return _completeImport(
@@ -971,7 +972,8 @@ class OfficeDocxCodec {
     }
 
     _appendFidelityNotes(docx, report);
-    final doc = schema.node('doc', null, Fragment.from(blocks));
+    final doc = schema.node('doc',
+        {'compatibilityMode': docx.settings.compatibilityMode}, Fragment.from(blocks));
     final headers = await _regionsOfAsync(docx.headersByType, report, clock);
     final footers = await _regionsOfAsync(docx.footersByType, report, clock);
 

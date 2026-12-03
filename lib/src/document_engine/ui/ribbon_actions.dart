@@ -1591,6 +1591,9 @@ void insertTable(OfficeWordController c, int rows, int cols) {
   final table = c.schema.node('table', {
     'colWidths': widths,
     'word': {
+      // The body owns document settings, including while editing a header or
+      // text box. Do not infer the mode from another table or active region.
+      'compatibilityMode': c.view.state.doc.attrs['compatibilityMode'] ?? 15,
       'width': {'type': 'auto', 'value': 0},
       // Word's new-table defaults. Appearance options are not print headers.
       'tableLookXml': '<w:tblLook w:val="04A0"/>',

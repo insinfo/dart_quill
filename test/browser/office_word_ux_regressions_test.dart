@@ -23,6 +23,7 @@ import 'package:dart_quill/src/office/document/fonts/font_registry.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 import '../support/conditional_table_fixture.dart';
+import '../support/table_compatibility_fixture.dart';
 import '../support/test_helpers.dart' show tocContentControlFixture, paragraphIndentOverrideFixture;
 
 /// Regressões descobertas usando a interface real em 02/12/2026.
@@ -630,6 +631,45 @@ void main() {
     expect(firstStyle().fontFamily, contains('Courier New'));
     expect(firstStyle().fontSize, '24px');
   });
+
+  for (final mode in [null, 15]) {
+    for (final context in ['corpo', 'cabeçalho', 'caixa']) {
+      test('new table inherits document compatibility $mode in $context', () async {
+        mount(paragraphs: 1);
+        final codec = OfficeDocxCodec(schema: schema);
+        final bytes = tableCompatibilityFixture(mode);
+        final imported = await codec.importAsync(bytes, includePackageResources: false);
+        final doc = PMNode.fromJSON(schema, imported.snapshot.body);
+        expect(doc.attrs['compatibilityMode'], mode ?? 12);
+        editor.openDocument(doc, sourceDocxBytes: bytes,
+            sourceMap: imported.snapshot.sourceMap, styleCatalog: imported.styleCatalog);
+        if (context == 'cabeçalho') editor.headerFooter.enter(header: true, pageIndex: 0);
+        if (context == 'caixa') insertTextBox(editor);
+        final before = editor.activeView.state.doc;
+        ribbon_actions.insertTable(editor, 2, 2);
+        PMNode selectedTable() => OfficeTableMap.at(editor.activeView.state.doc,
+            editor.activeView.state.selection.from)!.table;
+        expect(selectedTable().attrs['word']['compatibilityMode'], mode ?? 12);
+        final table = editor.activeView.pageGraph.pages.first.fragments
+            .whereType<TableFragment>().single;
+        expect(table.rows.first.cells.first.xTwips, mode == 15 ? 0 : -108);
+        editor.runCommand('undo');
+        expect(editor.activeView.state.doc.toJSON(), before.toJSON());
+        editor.runCommand('redo');
+        expect(selectedTable().attrs['word']['compatibilityMode'], mode ?? 12);
+        if (context == 'cabeçalho') editor.headerFooter.exit();
+        if (context == 'caixa') editor.textBoxSession.exit();
+        final saved = await editor.exportDocxAsync();
+        final reopened = codec.import(saved).snapshot;
+        expect(PMNode.fromJSON(schema, reopened.body).attrs['compatibilityMode'], mode ?? 12);
+        // Opening a body-only document resets the mode, including after a
+        // header or text-box session in a legacy DOCX.
+        editor.openDocument(schema.node('doc', null, Fragment.from([schema.node('paragraph')])));
+        ribbon_actions.insertTable(editor, 1, 1);
+        expect(selectedTable().attrs['word']['compatibilityMode'], 15);
+      });
+    }
+  }
 
   for(final context in ['colunas','caixa','célula']) {
     test('largura da tabela nova respeita o contexto de $context', () {
