@@ -197,6 +197,56 @@ void main() {
     }
   });
 
+  for (final region in [false, true]) {
+    test('limpar formatação mantém realce e distingue trecho no ${region ? 'cabeçalho' : 'corpo'}', () {
+      mount(paragraphs: 1);
+      final content = schema.node('doc', null, Fragment.from([
+        schema.node('heading', {'level': 1}, Fragment.from([
+          schema.text('alfa beta', [
+            schema.marks['size']!.create({'value': '30pt'}),
+            schema.marks['italic']!.create(),
+            schema.marks['color']!.create({'value': '#ff0000'}),
+            schema.marks['background']!.create({'value': '#ffff00'}),
+          ])
+        ]))
+      ]));
+      if (region) {
+        editor.headerFooter.enter(header: true, pageIndex: 0);
+        final view = editor.activeView;
+        view.dispatch(view.state.tr..replaceWith(0, view.state.doc.content.size, content.content));
+      } else {
+        editor.openDocument(content);
+      }
+      final view = editor.activeView;
+      final body = editor.state.doc;
+      final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+      for (var i = 0; i < tabs.length; i++) {
+        final tab = tabs.item(i) as web.HTMLElement;
+        if (tab.textContent == 'Página Inicial') tab.click();
+      }
+      view.dispatch(view.state.tr..setSelection(TextSelection.create(view.state.doc, 1, 5)));
+      clickButton('Limpar Toda a Formatação');
+      web.Element run() => nativeHost.querySelector(
+          '${region ? '.dq-office-hf-surface' : '.dq-office-pages'} .dq-office-run')!;
+      expect(view.state.doc.firstChild!.type.name, 'heading');
+      var style = web.window.getComputedStyle(run());
+      expect(style.fontSize, '32px');
+      expect(style.fontWeight, '700');
+      expect(style.fontStyle, 'normal');
+      expect(style.backgroundColor, 'rgb(255, 255, 0)');
+      expect(style.color, 'rgb(0, 0, 0)');
+      view.dispatch(view.state.tr..setSelection(TextSelection.create(view.state.doc, 1, 10)));
+      clickButton('Limpar Toda a Formatação');
+      expect(view.state.doc.firstChild!.type.name, 'paragraph');
+      style = web.window.getComputedStyle(run());
+      expect(style.fontSize, '16px');
+      expect(style.fontWeight, '400');
+      expect(style.backgroundColor, 'rgb(255, 255, 0)');
+      expect(view.state.doc.textContent, 'alfa beta');
+      if (region) expect(editor.state.doc, same(body));
+    });
+  }
+
   test('desligar negrito herdado muda DOM e permanece desligado no DOCX', () async {
     mount(paragraphs: 1);
     editor.openDocument(schema.node('doc', null, Fragment.from([

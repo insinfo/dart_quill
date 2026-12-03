@@ -11,6 +11,7 @@
 library;
 
 import 'package:test/test.dart';
+import 'package:dart_quill/src/office/document/docx/reader.dart' show DocxReader;
 
 import 'package:dart_quill/dart_quill_office.dart';
 import 'package:dart_quill/src/document_engine/ui/dialogs/style_dialog.dart';
@@ -868,4 +869,103 @@ void main() {
       expect(actions.currentStyleId(editor), 'Normal');
     });
   });
+  group('Limpar Toda a Formatação', () {
+    test('trecho herda estilo e preserva realce e link', () {
+      final editor = mount();
+      editor.view.dispatch(editor.state.tr
+        ..setSelection(TextSelection.create(editor.state.doc, 1, 3))
+        ..addMark(1, 3, schema.marks['italic']!.create())
+        ..addMark(1, 3, schema.marks['size']!.create({'value': '30pt'}))
+        ..addMark(1, 3, schema.marks['background']!.create({'value': '#ffff00'}))
+        ..addMark(1, 3, schema.marks['link']!.create({'href': 'https://example.com'})));
+      actions.clearFormatting(editor);
+      final first = editor.state.doc.firstChild!;
+      expect(first.type.name, 'heading');
+      expect(first.attrs['word']['styleId'], 'Nivel01');
+      final marks = first.firstChild!.marks;
+      expect(schema.marks['italic']!.isInSet(marks), isNull);
+      expect(schema.marks['bold']!.isInSet(marks), isNotNull);
+      expect(schema.marks['size']!.isInSet(marks)!.attrs['value'], '14pt');
+      expect(schema.marks['color']!.isInSet(marks)!.attrs['value'], '#C00000');
+      expect(schema.marks['background']!.isInSet(marks)!.attrs['value'], '#ffff00');
+      expect(schema.marks['link']!.isInSet(marks)!.attrs['href'], 'https://example.com');
+      expect(editor.state.selection.from, 1);
+      expect(editor.state.selection.to, 3);
+    });
+
+    test('parágrafo inteiro volta a Normal sem apagar seção e desfaz junto', () async {
+      final editor = mount();
+      const section = '<w:sectPr><w:type w:val="continuous"/></w:sectPr>';
+      final first = editor.state.doc.firstChild!;
+      editor.view.dispatch(editor.state.tr
+        ..setSelection(TextSelection.create(editor.state.doc, 1, first.nodeSize - 1))
+        ..setNodeMarkup(0, null, {
+          ...first.attrs,
+          'style': {...first.attrs['style'] as Map, 'sectionBreak': true, 'indentTwips': 999},
+          'word': {'styleId': 'Nivel01', 'sectionBreakXml': section,
+            'jc': 'center', 'keepNext': true, 'outlineLvl': 0},
+        })
+        ..addMark(1, 3, schema.marks['background']!.create({'value': '#ffff00'})));
+      // Exercita o caminho de edição sobre um DOCX importado, inclusive
+      // a remoção das propriedades antigas do XML do parágrafo.
+      final codec = OfficeDocxCodec(schema: schema);
+      final package = DocxReader.read(editor.exportDocx()).package;
+      package.setPartString('word/styles.xml', _stylesXml);
+      final source = package.save();
+      final sourceSnapshot = codec.import(source).snapshot;
+      editor.openDocument(PMNode.fromJSON(schema, sourceSnapshot.body),
+          sourceDocxBytes: source, sourceMap: sourceSnapshot.sourceMap,
+          styleCatalog: OfficeStyleCatalog.fromSnapshot(sourceSnapshot));
+      editor.view.dispatch(editor.state.tr..setSelection(
+          TextSelection.create(editor.state.doc, 1, first.nodeSize - 1)));
+      final before = editor.state.doc;
+      actions.clearFormatting(editor);
+      final cleared = editor.state.doc.firstChild!;
+      expect(cleared.type.name, 'paragraph');
+      expect(cleared.attrs['word'], {'styleId': 'Normal', 'sectionBreakXml': section});
+      expect(cleared.attrs['style']['sectionBreak'], isTrue);
+      expect(cleared.attrs['style']['indentTwips'], isNull);
+      expect(cleared.attrs['style']['family'], 'Times New Roman');
+      expect(cleared.attrs['style']['sizePt'], 12);
+      expect(cleared.textContent, first.textContent);
+      final imported = OfficeDocxCodec(schema: schema).import(editor.exportDocx());
+      final reopened = PMNode.fromJSON(schema, imported.snapshot.body).firstChild!;
+      expect(reopened.type.name, 'paragraph');
+      expect(reopened.attrs['word']['styleId'], 'Normal');
+      expect(reopened.attrs['word']['sectionBreakXml'], contains('continuous'));
+      expect(schema.marks['background']!.isInSet(reopened.firstChild!.marks), isNotNull);
+      final asyncSnapshot = codec.import(await editor.exportDocxAsync()).snapshot;
+      expect(PMNode.fromJSON(schema, asyncSnapshot.body).firstChild!.type.name, 'paragraph');
+      editor.runCommand('undo');
+      expect(editor.state.doc.eq(before), isTrue);
+    });
+
+    test('cursor limpa palavra e estilo, conserva formatação direta vizinha', () {
+      final editor = mount();
+      final catalog = OfficeStyleCatalog.fromStylesXml(_stylesXml.replaceAll('<w:b/>', '<w:b w:val="0"/>'));
+      editor.openDocument(schema.node('doc', null, Fragment.from([
+        schema.node('heading', {'level': 1, 'word': {'styleId': 'Nivel01'},
+          'style': catalog.blockStyleOf('Nivel01')}, Fragment.from([
+          schema.text('alfa ', [schema.marks['bold']!.create(),
+            schema.marks['font']!.create({'value': 'Arial'}),
+            schema.marks['color']!.create({'value': '#C00000'})]),
+          schema.text('beta', [schema.marks['italic']!.create(),
+            schema.marks['background']!.create({'value': '#ffff00'})]),
+        ]))
+      ])), styleCatalog: catalog);
+      editor.view.dispatch(editor.state.tr
+        ..setSelection(TextSelection.create(editor.state.doc, 8)));
+      actions.clearFormatting(editor);
+      final first = editor.state.doc.firstChild!;
+      expect(first.type.name, 'paragraph');
+      expect(schema.marks['bold']!.isInSet(first.firstChild!.marks), isNotNull);
+      expect(schema.marks['color']!.isInSet(first.firstChild!.marks), isNull);
+      expect(schema.marks['font']!.isInSet(first.firstChild!.marks)!.attrs['value'], 'Times New Roman');
+      expect(schema.marks['italic']!.isInSet(first.lastChild!.marks), isNull);
+      expect(schema.marks['background']!.isInSet(first.lastChild!.marks), isNotNull);
+      expect(editor.state.selection.from, 8);
+      expect(editor.state.selection.empty, isTrue);
+    });
+  });
+
 }

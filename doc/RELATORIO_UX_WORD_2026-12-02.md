@@ -1389,7 +1389,7 @@ A seleção de fontes considera as variantes necessárias para trechos com negri
 
 No Word nativo, foram comparados `alfa beta` com apenas o primeiro trecho em negrito e com apenas o segundo. O botão fica desativado na seleção mista, e o comando usa o primeiro trecho: primeiro trecho em negrito desliga todos; primeiro trecho normal liga todos. Esse comportamento foi implementado e testado no navegador, junto com a desativação do negrito herdado e sua reabertura em DOCX.
 
-**Pendência observada:** “Limpar Toda a Formatação” ainda precisa reproduzir a distinção do Word entre seleção de parágrafo inteiro (retorna ao estilo Normal) e seleção parcial (mantém o estilo do parágrafo). Não foi considerada corrigida nesta rodada.
+**Pendência observada (tratada na rodada 47 nos cenários comparados):** “Limpar Toda a Formatação” precisava reproduzir a distinção do Word entre seleção de parágrafo inteiro (retorna ao estilo Normal) e seleção parcial (mantém o estilo do parágrafo). Não foi considerada corrigida nesta rodada.
 
 ## Rodada 46 — guia da coluna e faixa contextual de tabela (03/12/2026)
 
@@ -1412,6 +1412,30 @@ A faixa agora ativa **Design da Tabela** na transição de fora para dentro da t
 **1.065 testes passaram: 942 VM e 123 Chrome.** Incluem layout, interface, comandos, clipboard, fontes, assinatura, quebra de texto e caminhos de importação/exportação DOCX. `dart analyze lib test example/office_editor` não apontou problemas. A verificação de ícones validou 129 classes; `git diff --check` limpo. Logs: `/tmp/dq46_units.log`, `/tmp/dq46_browser.log`, `/tmp/dq46_extra.log`, `/tmp/dq46_analyze.log`.
 
 O documento aberto foi exportado antes da recarga e restaurado de `/Users/isaque/Downloads/dq41_paragraph_fonts (1) (1).docx`. Esta rodada não representa paridade completa com o Word: permanecem as pendências de recursos e fidelidade descritas acima, incluindo a galeria completa de estilos de tabela.
+
+## Rodada 47 — Limpar Toda a Formatação (03/12/2026)
+
+### UX-120 — limpar removia marcas, mas não restaurava o estilo correto: corrigido nos cenários comparados
+
+A comparação foi feita no Word nativo com `alfa beta`, estilo Título 1, seleção parcial, seleção do texto inteiro sem a marca de parágrafo e cursor dentro/final da palavra. O Word mantém o estilo do parágrafo na seleção parcial; ao limpar o parágrafo inteiro ou com apenas o cursor, retorna a Normal. No cursor, limpa a palavra corrente e mantém diferenças de formatação direta nas palavras vizinhas.
+
+O editor agora segue esses casos. Na seleção parcial, restaura fonte, tamanho, negrito, itálico, sublinhado e cor herdados do estilo, em vez de simplesmente apagar as marcas achatadas da importação. Na limpeza integral, remove formatação direta de parágrafo, retorna ao estilo Normal do próprio documento e conserva a quebra de seção. O texto e os objetos inline não são substituídos. Links continuam presentes. Desfazer restaura a operação inteira.
+
+Foram testadas limpeza no corpo e no cabeçalho, preservação da seleção, restauração de estilo com cor, formatação direta vizinha ao cursor e salvamento síncrono/assíncrono sobre um DOCX importado. A comparação manual no navegador confirmou que limpar apenas `beta` mantém o título e limpar `alfa beta` inteiro retorna a Normal.
+
+### UX-121 — limpar apagava realce que o Word conserva: corrigido
+
+No Word nativo, aplicar realce amarelo e clicar em Limpar Formatação mantém o realce. A implementação anterior removia indiscriminadamente todas as marcas. Agora preserva `background` e a propriedade Word de realce, inclusive ao salvar e reabrir DOCX.
+
+![Word mantém realce após limpar](screenshots/ux-2026-12-02/limpar-formatacao-word-realce.png)
+
+![Editor mantém realce e retorna ao estilo Normal](screenshots/ux-2026-12-02/limpar-formatacao-editor-realce.png)
+
+### Validação e pendências
+
+**795 testes passaram: 670 VM e 125 Chrome.** A suíte de estilos foi repetida após fortalecer o teste de edição sobre DOCX importado; todos passaram. Análise estática sem problemas e `diff --check` limpo. Logs: `/tmp/dq47_units.log`, `/tmp/dq47_browser_final.log`, `/tmp/dq47_styles_final.log`, `/tmp/dq47_analyze_final.log`.
+
+Ainda requerem comparação adicional: seleções que começam/terminam parcialmente em vários parágrafos, listas multinível, estilos de caractere complexos e efeitos herdados que o catálogo ainda não representa. A distinção entre propriedade herdada e formatação direta de valor idêntico continua limitada pelo achatamento feito na importação. A galeria de estilos comprimida em janelas estreitas também continua pendente. Os testes manuais desta rodada usaram uma aba separada; o documento do usuário na aba original foi preservado.
 
 ## Validação automatizada
 

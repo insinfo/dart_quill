@@ -210,17 +210,175 @@ void toggleScript(OfficeWordController c, String value) {
   c.dispatch(tr);
 }
 
-/// A borracha do Word: remove TODAS as marcas da seleção.
+/// Limpa formatação direta sem apagar realce, links ou conteúdo estrutural.
+/// Um trecho parcial continua herdando o estilo do parágrafo; o parágrafo
+/// inteiro (ou o parágrafo do cursor) volta ao estilo Normal do documento.
 void clearFormatting(OfficeWordController c) {
   c.syncSelection();
-  final selection = c.activeView.state.selection;
-  final tr = c.activeView.state.tr;
-  if (selection.empty) {
-    tr.setStoredMarks([]);
-  } else {
-    tr.removeMark(selection.from, selection.to);
+  final state = c.activeView.state;
+  final selection = state.selection;
+  if (selection is NodeSelection) return;
+  final tr = closeHistory(state.tr);
+  final normal = c.styleCatalog?.defaultParagraphStyle;
+  final blocks = <int, PMNode>{};
+  for (final range in selection.ranges) {
+    state.doc.nodesBetween(range.fromRes.pos, range.toRes.pos,
+        (node, pos, parent, index) {
+      if (!node.isTextblock) return true;
+      blocks[pos] = node;
+      return false;
+    });
   }
-  c.dispatch(tr);
+  for (final entry in blocks.entries) {
+    final pos = entry.key;
+    final block = entry.value;
+    final start = pos + 1;
+    final end = start + block.content.size;
+    final whole = selection.empty ||
+        selection.ranges.any(
+            (range) => range.fromRes.pos <= start && range.toRes.pos >= end);
+    final previous = c.styleCatalog?[blockStyleId(block)];
+    final definition = whole ? normal : previous ?? normal;
+    if (whole) {
+      final word = block.attrs['word'];
+      final style = block.attrs['style'];
+      tr.setNodeMarkup(pos, c.schema.nodes['paragraph'], {
+        ...block.attrs,
+        'align': null,
+        'indent': null,
+        'direction': null,
+        'word': {
+          'styleId': normal?.id ?? 'Normal',
+          if (word is Map && word['sectionBreakXml'] != null)
+            'sectionBreakXml': word['sectionBreakXml'],
+        },
+        'style': {
+          ...?normal?.formatting.toBlockStyle(),
+          'wordStyleId': normal?.id ?? 'Normal',
+          if (style is Map && style['sectionBreak'] == true)
+            'sectionBreak': true,
+        },
+      });
+      // Fora da palavra do cursor, preserve diferenças aplicadas diretamente.
+      // Runs importados que ainda repetem o estilo antigo acompanham Normal.
+      if (selection.empty && normal != null) {
+        _retargetRunMarks(
+            c, tr, block, pos, previous?.formatting, normal.formatting);
+        _retargetClearedStylePreview(c, tr, block, pos, previous, normal);
+      }
+    }
+    var ranges = <({int from, int to})>[
+      for (final range in selection.ranges)
+        (
+          from: range.fromRes.pos.clamp(start, end),
+          to: range.toRes.pos.clamp(start, end)
+        ),
+    ];
+    if (selection.empty) {
+      final text =
+          block.textBetween(0, block.content.size, leafText: (_) => '\uFFFC');
+      var left = selection.from - start;
+      var right = left;
+      while (left > 0 && _isCaseWordCharacter(text[left - 1])) {
+        left--;
+      }
+      while (right < text.length && _isCaseWordCharacter(text[right])) {
+        right++;
+      }
+      ranges = [(from: start + left, to: start + right)];
+    }
+    for (final range in ranges) {
+      if (range.from == range.to) continue;
+      block.nodesBetween(range.from - start, range.to - start,
+          (node, offset, parent, index) {
+        if (!node.isText) return true;
+        final from = (start + offset).clamp(range.from, range.to);
+        final to = (start + offset + node.nodeSize).clamp(range.from, range.to);
+        tr.removeMark(from, to);
+        for (final mark in _clearedRunMarks(c, node.marks, definition)) {
+          tr.addMark(from, to, mark);
+        }
+        return false;
+      });
+    }
+    if (selection.empty) {
+      tr.setStoredMarks(_clearedRunMarks(
+          c, state.storedMarks ?? selection.fromRes.marks(), definition));
+    }
+  }
+  if (tr.steps.isNotEmpty || selection.empty) c.dispatch(tr);
+  unawaited(c.loadDocumentFonts());
+}
+
+List<Mark> _clearedRunMarks(OfficeWordController c, List<Mark> before,
+    OfficeStyleDefinition? definition) {
+  final marks = <Mark>[];
+  for (final mark in before) {
+    if (mark.type.name == 'background' || mark.type.name == 'link')
+      marks.add(mark);
+    final attrs = mark.attrs['attrs'];
+    if (mark.type.name == 'opaqueAttrs' &&
+        attrs is Map &&
+        attrs['wordHighlight'] != null) {
+      marks.add(mark.type.create({
+        'attrs': {'wordHighlight': attrs['wordHighlight']}
+      }));
+    }
+  }
+  void add(String name, [String? value]) {
+    final type = c.schema.marks[name];
+    if (type != null)
+      marks.add(type.create(value == null ? null : {'value': value}));
+  }
+
+  final format = definition?.formatting;
+  final preview = definition?.preview;
+  if (format?.family != null) add('font', format!.family);
+  if (format?.sizePt != null) add('size', officeSizeMarkValue(format!.sizePt!));
+  if (preview?.bold == true) add('bold');
+  if (preview?.italic == true) add('italic');
+  if (preview?.underline == true) add('underline');
+  if (preview?.color != null) add('color', preview!.color);
+  // Um bloco pode conter negrito direto além do estilo; a limpeza parcial
+  // deve herdar o catálogo, não esse override achatado.
+  return officeSetRunFlag(c.schema, marks, 'bold', preview?.bold ?? false);
+}
+
+void _retargetClearedStylePreview(
+    OfficeWordController c,
+    Transaction tr,
+    PMNode block,
+    int pos,
+    OfficeStyleDefinition? previous,
+    OfficeStyleDefinition next) {
+  block.forEach((node, offset, index) {
+    if (!node.isText) return;
+    final from = pos + 1 + offset;
+    final to = from + node.nodeSize;
+    for (final name in ['italic', 'underline', 'color']) {
+      final type = c.schema.marks[name];
+      if (type == null) continue;
+      final old = switch (name) {
+        'italic' => previous?.preview.italic ?? false,
+        'underline' => previous?.preview.underline ?? false,
+        _ => previous?.preview.color,
+      };
+      final replacement = switch (name) {
+        'italic' => next.preview.italic,
+        'underline' => next.preview.underline,
+        _ => next.preview.color,
+      };
+      final mark = type.isInSet(node.marks);
+      final Object? current =
+          name == 'color' ? mark?.attrs['value'] : mark != null;
+      if (current != old || old == replacement) continue;
+      tr.removeMark(from, to, type);
+      if (replacement == true || replacement is String) {
+        tr.addMark(from, to,
+            type.create(replacement is String ? {'value': replacement} : null));
+      }
+    }
+  });
 }
 
 /// Cor da fonte / realce: aplica a marca, ou a remove com [color] null.
