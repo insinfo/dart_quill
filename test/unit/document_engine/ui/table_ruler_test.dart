@@ -345,8 +345,8 @@ void main() {
       final items = host.querySelectorAll('.dq-office-menu-item').toList();
       expect(items, hasLength(3));
       expect(
-          items.last.classes.contains('dq-office-menu-item-disabled'), isTrue,
-          reason: '"ao conteúdo" depende de medir o texto no compositor');
+          items.last.classes.contains('dq-office-menu-item-disabled'), isFalse,
+          reason: '"ao conteúdo" mede a grade no compositor');
       click(items.first);
 
       expect(composedWidths(target).fold<int>(0, (sum, w) => sum + w),

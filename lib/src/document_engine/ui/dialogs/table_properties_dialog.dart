@@ -212,7 +212,10 @@ void openTablePropertiesDialog(
         repeatHeaderRows: values.containsKey('repeatHeader')
             ? values['repeatHeader'] == 'true'
             : null,
-        columnWidthTwips: twips('columnWidth'),
+        columnWidthTwips:
+            values['columnWidth'] == (columnWidth > 0 ? _cm(columnWidth) : '')
+                ? null
+                : twips('columnWidth'),
         cellWidthTwips: twips('cellWidth'),
         cellVerticalAlign: switch (values['cellVerticalAlign']) {
           'Centro' => 'center',

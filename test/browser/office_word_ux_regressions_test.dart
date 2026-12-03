@@ -695,6 +695,85 @@ void main() {
     expect(editor.state.doc.toJSON(), before);
   });
 
+  for (final nested in [false, true]) {
+    test('content auto-fit remains dynamic and round-trips ${nested ? 'nested' : 'body'} table', () {
+      mount(paragraphs: 1);
+      PMNode p(String value) => schema.node('paragraph', null, Fragment.from([schema.text(value)]));
+      PMNode cell(PMNode value) => schema.node('tableCell', null, Fragment.from([value]));
+      final table = schema.node('table', {'colWidths': [3000, 3000]}, Fragment.from([
+        schema.node('tableRow', null, Fragment.from([cell(p('A')), cell(p('Texto de exemplo'))]))
+      ]));
+      final outer = nested ? schema.node('table', {'colWidths': [2000, 7000]}, Fragment.from([
+        schema.node('tableRow', null, Fragment.from([cell(p('Fora')), cell(table)]))
+      ])) : table;
+      editor.openDocument(schema.node('doc', null, Fragment.from([outer, schema.node('paragraph')])));
+      int textPosition() {
+        var found = 0;
+        editor.state.doc.descendants((node, pos, parent, index) {
+          if (node.isText && node.text!.startsWith('A')) found = pos;
+          return true;
+        });
+        return found;
+      }
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, textPosition())));
+      editor.view.focus();
+      void layoutTab() {
+        final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+        for (var i = 0; i < tabs.length; i++) {
+          final tab = tabs.item(i)! as web.HTMLElement;
+          if (tab.textContent == 'Tabela Layout') tab.click();
+        }
+      }
+      void fit(String label) {
+        layoutTab();
+        (nativeHost.querySelector('[title="AutoAjuste"]')! as web.HTMLElement).click();
+        final labels = nativeHost.querySelectorAll('.dq-office-menu-label');
+        for (var i = 0; i < labels.length; i++) {
+          final item = labels.item(i)! as web.HTMLElement;
+          if (item.textContent == label) {
+            (item.parentElement!.parentElement! as web.HTMLElement).click();
+            return;
+          }
+        }
+        fail('Missing menu entry $label');
+      }
+      double width() {
+        final tables = nativeHost.querySelectorAll('[role="table"]');
+        return (tables.item(nested ? 1 : 0)! as web.Element).getBoundingClientRect().width;
+      }
+      final original = editor.state.doc;
+      final originalWidth = width();
+      fit('AutoAjuste ao Conteúdo');
+      final fitted = editor.state.doc;
+      final compactWidth = width();
+      expect(compactWidth, lessThan(originalWidth));
+      editor.view.dispatch(editor.state.tr..insertText(' palavra maior', textPosition() + 1));
+      expect(width(), greaterThan(compactWidth));
+      key('z', ctrl: true);
+      expect(editor.state.doc.eq(fitted), isTrue);
+      key('z', ctrl: true);
+      expect(editor.state.doc.eq(original), isTrue);
+      key('y', ctrl: true);
+      key('y', ctrl: true);
+      final grown = width();
+      final loaded = OfficeDocxCodec(schema: schema).import(editor.exportDocx());
+      editor.openDocument(PMNode.fromJSON(schema, loaded.snapshot.body));
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, textPosition())));
+      editor.view.focus();
+      expect(width(), closeTo(grown, 1));
+      layoutTab();
+      (nativeHost.querySelector('[title="Propriedades da Tabela"]')! as web.HTMLElement).click();
+      (nativeHost.querySelector('.dq-office-dialog-primary')! as web.HTMLElement).click();
+      expect(OfficeTableMap.at(editor.state.doc, textPosition())!.table.attrs['word']['layout'], 'autofit',
+          reason: 'confirming unchanged column width must not turn off content fitting');
+      fit('Largura Fixa da Coluna');
+      final frozen = width();
+      editor.view.dispatch(editor.state.tr..insertText(' muito mais conteúdo', textPosition() + 1));
+      expect(width(), closeTo(frozen, 0.1));
+      if (nested) expect(editor.state.doc.child(0).attrs['colWidths'], [2000, 7000]);
+    });
+  }
+
   for (final inHeader in [false, true]) {
     test('table measurements use containing cell in ${inHeader ? 'header' : 'body'}', () {
       mount(paragraphs: 1);

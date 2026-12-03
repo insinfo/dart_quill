@@ -3954,6 +3954,115 @@ extension _TableComposition on LayoutComposer {
     return build.result!;
   }
 
+  List<int> _contentTableWidths(List<_TableRowSpec> rows, int columns,
+      int available, LayoutDiagnostics diagnostics) {
+    final minimum = List<int>.filled(columns, 1);
+    final preferred = List<int>.filled(columns, 1);
+    void require(List<int> widths, int start, int span, int value) {
+      final end = math.min(start + span, columns);
+      if (end <= start) return;
+      var current = 0;
+      for (var i = start; i < end; i++) current += widths[i];
+      if (value <= current) return;
+      final extra = value - current;
+      final count = end - start;
+      for (var i = 0; i < count; i++) {
+        widths[start + i] +=
+            ((i + 1) * extra / count).round() - (i * extra / count).round();
+      }
+    }
+
+    // Resolve simple cells first; merged-cell constraints then add only the
+    // missing extent to their span, rather than replacing individual widths.
+    final cells = [for (final row in rows) ...row.cells]
+      ..sort((a, b) => a.columnSpan.compareTo(b.columnSpan));
+    for (final cell in cells) {
+      if (cell.isMergeContinuation) continue;
+      final padding = cell.marginLeftTwips + cell.marginRightTwips;
+      var minContent = 20;
+      var maxContent = 20;
+      final numbering = OfficeListCounter();
+      cell.node.content.forEach((block, offset, index) {
+        if (block.type.name == 'table') {
+          final nested = _composeTableRows(block, diagnostics,
+              tableDocPos: cell.docPos + offset + 1,
+              availableTwips: math.max(1, available - padding),
+              honorRenderedPageBreaks: false);
+          var width = 0;
+          for (final row in nested) {
+            for (final box in row.cells)
+              width = math.max(width, box.xTwips + box.widthTwips);
+          }
+          minContent = math.max(minContent, width);
+          maxContent = math.max(maxContent, width);
+          return;
+        }
+        if (LayoutComposer._isZeroLayoutOpaqueBlock(block)) return;
+        final style = _blockStyleOf(block, numbering.next(block));
+        final flow = _paragraphFlow(style);
+        final indent =
+            (math.max(0, flow.textIndentTwips + style.rightIndentTwips) +
+                    math.max(0, style.firstLineIndentTwips))
+                .toInt();
+        final lines = _breakTableLines(block, 1 << 26, style, diagnostics,
+            honorRenderedPageBreaks: false);
+        for (final line in lines) {
+          maxContent = math.max(maxContent, line.widthTwips + indent);
+          var wordWidth = 0;
+          void flushWord() {
+            minContent = math.max(minContent, wordWidth + indent);
+            wordWidth = 0;
+          }
+
+          for (final run in line.segments) {
+            if (run.imageSrc != null || run.textBox != null || run.isTab) {
+              flushWord();
+              minContent = math.max(minContent, run.widthTwips + indent);
+              continue;
+            }
+            // A word can cross style runs. Measuring each run with its resolved
+            // face preserves font family, size, bold/italic and script metrics.
+            for (final token in RegExp(r'\s+|\S+').allMatches(run.text)) {
+              final text = token.group(0)!;
+              if (text.trim().isEmpty) {
+                flushWord();
+              } else {
+                wordWidth += _ptToTwips(_measurePt(run.style, text));
+              }
+            }
+          }
+          flushWord();
+        }
+      });
+      require(minimum, cell.columnIndex, cell.columnSpan, minContent + padding);
+      require(
+          preferred, cell.columnIndex, cell.columnSpan, maxContent + padding);
+    }
+    for (var i = 0; i < columns; i++)
+      preferred[i] = math.max(preferred[i], minimum[i]);
+    final maxTotal = preferred.fold<int>(0, (sum, width) => sum + width);
+    if (maxTotal <= available) return preferred;
+    final minTotal = minimum.fold<int>(0, (sum, width) => sum + width);
+    final widths = <int>[];
+    var allocated = 0;
+    var cumulative = 0;
+    for (var i = 0; i < columns; i++) {
+      // Between the unbroken-word and natural-line widths, allocate remaining
+      // space proportionally. If even words cannot fit, the existing text
+      // breaker handles the constrained widths without overflowing the page.
+      cumulative +=
+          minTotal >= available ? minimum[i] : preferred[i] - minimum[i];
+      final target = minTotal >= available
+          ? (cumulative * available / minTotal).round()
+          : (cumulative * (available - minTotal) / (maxTotal - minTotal))
+              .round();
+      widths.add(math.max(
+          1, (minTotal >= available ? 0 : minimum[i]) + target - allocated));
+      allocated = target;
+    }
+    return widths;
+  }
+
   Iterable<bool> _composeTableRowsSteps(_TableRowsBuild build) sync* {
     final table = build.table;
     final diagnostics = build.diagnostics;
@@ -4081,8 +4190,13 @@ extension _TableComposition on LayoutComposer {
       }
     }
 
-    final columnWidths =
-        _tableColumnWidths(table, availableTwips, minimumColumns: columnCount);
+    final contentFit = tableWord?['layout'] == 'autofit' &&
+        _map(tableWord?['width'])?['type'] == 'auto';
+    final columnWidths = contentFit
+        ? _contentTableWidths(
+            rowSpecs, columnCount, availableTwips, diagnostics)
+        : _tableColumnWidths(table, availableTwips,
+            minimumColumns: columnCount);
     final gridWidthTwips =
         columnWidths.fold<int>(0, (sum, width) => sum + width);
     final remainingWidthTwips = availableTwips - gridWidthTwips;

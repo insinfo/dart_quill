@@ -2121,6 +2121,37 @@ Permanecem pendentes AutoAjuste **ao Conteúdo**, a atualização automática de
 
 O documento temporário `Documento3` do Word foi descartado; o documento recuperado original permaneceu intacto. A aba isolada do navegador foi encerrada.
 
+## Rodada 71 — AutoAjuste ao Conteúdo funcional e contínuo (03/12/2026)
+
+### UX-174 — comando permanecia desabilitado
+
+No Word para macOS, colei uma tabela de 500 px com `A`/`B` na primeira coluna e `Texto de exemplo`/`Outra frase` na segunda. **AutoAjuste de Conteúdo** compactou a tabela e manteve a segunda coluna mais larga. Depois de acrescentar `palavra maior` à primeira célula, a primeira coluna cresceu sem reaplicar o comando.
+
+O item **AutoAjuste ao Conteúdo** foi habilitado. O compositor calcula as larguras naturais das linhas e das palavras com as fontes e tamanhos resolvidos, acrescentando margens internas e recuos. Células mescladas impõem uma largura sobre o conjunto de colunas que ocupam. Quando o conteúdo excede a área disponível, a grade usa o espaço entre as medidas mínimas e preferidas, e o texto quebra dentro das células. O cálculo participa da composição normal e dos caches existentes: digitar recompõe a grade, sem uma segunda medição de texto na interface.
+
+No navegador, a tabela de 500 px compactou para cerca de 154 px, com primeira coluna de 18,66 px e segunda de 135,19 px. Acrescentar `palavra maior` ampliou a primeira coluna para cerca de 120,06 px. Os dois aplicativos usaram fontes diferentes na colagem (Times New Roman no Word e Arial no exemplo); esses números não constituem uma comparação de igualdade de métricas entre eles.
+
+![AutoAjuste contínuo no Word](screenshots/ux-2026-12-02/word-autoajuste-conteudo.png)
+![AutoAjuste contínuo no editor](screenshots/ux-2026-12-02/autoajuste-conteudo-dinamico.png)
+
+### UX-175 — modo persistente, largura fixa e diálogo de propriedades
+
+O modo é representado por propriedades OOXML já suportadas pelo codec: `w:tblLayout=autofit` e largura preferida automática. Exportar/reimportar DOCX mantém o ajuste dinâmico. As regressões Chrome cobrem tabela no corpo e tabela aninhada, incluindo as larguras depois da reabertura e a preservação da grade externa.
+
+**Largura Fixa da Coluna**, largura explícita pela régua/spinner e distribuição da grade congelam as medidas projetadas, encerrando o modo ao conteúdo. A alteração de largura em Propriedades da Tabela também usa a grade projetada, preservando as demais colunas. Confirmar o diálogo sem alterar a largura não desliga o AutoAjuste.
+
+Verificação manual no navegador: Cmd+Z desfez somente a digitação; o segundo Cmd+Z desfez o AutoAjuste, restaurando a tabela de 500 px. Cmd+Shift+Z refez as duas operações. Depois de escolher Largura Fixa, acrescentar `com mais texto` produziu uma segunda linha, mantendo a primeira coluna em aproximadamente 120,06 px.
+
+### Validação e limites
+
+**1.112 testes distintos passaram: 941 VM e 171 Chrome.** A execução ampla VM passou com 940 testes; a regressão adicional de largura explícita foi validada junto da suíte de propriedades (25 testes). A suíte Chrome completa passou; após o ajuste do diálogo, as duas regressões de AutoAjuste passaram novamente. Análise estática sem problemas. Logs: `/tmp/dq71_tables.log`, `/tmp/dq71_properties.log`, `/tmp/dq71_units.log`, `/tmp/dq71_focus.log`, `/tmp/dq71_browser.log` e `/tmp/dq71_analyze.log`.
+
+Além do teste manual, as regressões verificam crescimento após edição, congelamento de largura, quebra sob área limitada, fonte de 10 versus 24 pontos e célula abrangendo duas colunas. O PDF consome o mesmo grafo; não foi realizada inspeção visual específica de PDF nesta rodada.
+
+A habilitação do comando resolve a ausência registrada nas rodadas anteriores. **Não comprova equivalência integral do algoritmo de AutoAjuste do Word.** Continuam pendentes a negociação da largura mínima com tabelas externas, ajustes automáticos de importação sem um modo explícito, combinações complexas de percentuais e restrições conflitantes, objetos flutuantes, comparação do encolhimento após exclusão de texto e paginação de tabelas aninhadas longas. A tabela interna mantém suas próprias regras de largura quando a tabela externa é ajustada; ainda não existe uma negociação conjunta completa entre níveis.
+
+O documento temporário `Documento4` do Word foi descartado, sem alterar o documento recuperado original. A aba isolada do navegador foi encerrada.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

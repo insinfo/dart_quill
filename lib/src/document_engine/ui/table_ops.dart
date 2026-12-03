@@ -437,6 +437,7 @@ bool setTableColumnWidth(
   tr.setNodeMarkup(tablePos, null, {
     ...map.table.attrs,
     'colWidths': widths,
+    ..._fixedAutoFitAttrs(map.table, widths),
   });
   dispatch(tr);
   return true;
@@ -467,14 +468,39 @@ bool applyTableColumnWidths(
   tr.setNodeMarkup(map.tablePos, null, {
     ...map.table.attrs,
     'colWidths': widths,
+    ..._fixedAutoFitAttrs(map.table, widths),
   });
   dispatch(tr);
   return true;
 }
 
-/// O que o botão AutoAjuste do Word oferece — menos "ao conteúdo", que este
-/// motor não sabe fazer (ver `tabs/table_layout_tab.dart`).
+bool _contentAutoFit(PMNode table) {
+  final word = table.attrs['word'];
+  return word is Map &&
+      word['layout'] == 'autofit' &&
+      word['width'] is Map &&
+      word['width']['type'] == 'auto';
+}
+
+Map<String, dynamic> _fixedAutoFitAttrs(PMNode table, List<int> widths) {
+  if (!_contentAutoFit(table)) return const {};
+  return {
+    'word': {
+      ...Map<String, dynamic>.from(table.attrs['word']),
+      'layout': 'fixed',
+      'width': {
+        'type': 'dxa',
+        'value': widths.fold<int>(0, (sum, width) => sum + width)
+      },
+    }
+  };
+}
+
+/// Modos de ajuste da grade da tabela.
 enum OfficeTableAutoFit {
+  /// Recompõe a grade a partir das medidas do conteúdo a cada edição.
+  content,
+
   /// Estica a grade até ocupar a largura útil, preservando a PROPORÇÃO entre
   /// as colunas — o "AutoAjuste à Janela".
   window,
@@ -502,6 +528,24 @@ bool setTableAutoFit(
   if (map == null || map.columns == 0) return false;
   if (currentWidths.length != map.columns) return false;
   if (currentWidths.any((width) => width <= 0)) return false;
+
+  if (mode == OfficeTableAutoFit.content) {
+    final existing = map.table.attrs['word'];
+    final word = existing is Map
+        ? Map<String, dynamic>.from(existing)
+        : <String, dynamic>{};
+    if (existing is! Map) {
+      word['cellMargins'] = {
+        for (final side in ['top', 'right', 'bottom', 'left'])
+          side: {'type': 'dxa', 'value': 60},
+      };
+    }
+    word['layout'] = 'autofit';
+    word['width'] = {'type': 'auto', 'value': 0};
+    dispatch(state.tr
+      ..setNodeMarkup(map.tablePos, null, {...map.table.attrs, 'word': word}));
+    return true;
+  }
 
   if (mode == OfficeTableAutoFit.fixed) {
     return applyTableColumnWidths(state, dispatch, map, currentWidths);
@@ -815,6 +859,15 @@ bool applyTableProperties(
     final widths = _declaredColumnWidths(map, projectedColumnWidths);
     widths[columnIndex] = columnWidthTwips;
     patch.attrsOf(map.tablePos, map.table)['colWidths'] = widths;
+    if (_contentAutoFit(map.table)) {
+      patch.mapOf(map.tablePos, map.table, 'word').addAll({
+        'layout': 'fixed',
+        'width': {
+          'type': 'dxa',
+          'value': widths.fold<int>(0, (sum, width) => sum + width)
+        },
+      });
+    }
     // Só as células DAQUELA coluna: reescrever o `w:tcW` das outras
     // inventaria uma largura declarada onde a tabela não tinha nenhuma.
     for (final cell in map.cells) {
@@ -880,6 +933,9 @@ bool applyTableProperties(
 /// número honesto para a coluna, e inventar um mudaria a tabela num lugar
 /// que o usuário não tocou.
 List<int> _declaredColumnWidths(OfficeTableMap map, List<int> projected) {
+  if (_contentAutoFit(map.table) &&
+      projected.length == map.columns &&
+      projected.every((width) => width > 0)) return List<int>.from(projected);
   final widths = <int>[];
   final declared = map.table.attrs['colWidths'];
   if (declared is List) {

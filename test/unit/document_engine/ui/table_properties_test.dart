@@ -282,6 +282,173 @@ void main() {
   });
 
   group('AutoAjuste', () {
+    test('content fit shrinks, grows on edits and fixed mode stops resizing',
+        () {
+      final doc = schema.node(
+          'doc',
+          null,
+          Fragment.from([
+            schema.node(
+                'table',
+                {
+                  'colWidths': [3000, 3000]
+                },
+                Fragment.from([
+                  row([cell('A'), cell('Texto de exemplo')]),
+                  row([cell('B'), cell('Outra frase')]),
+                ]))
+          ]));
+      var state = run(
+          caretIn(doc, 0, 0),
+          (s, dispatch) => ops.setTableAutoFit(s, dispatch,
+              mode: ops.OfficeTableAutoFit.content,
+              currentWidths: [3000, 3000],
+              availableTwips: 9000));
+      List<int> widths() =>
+          officeTableColumnWidths(composeOf(state.doc), 0, columns: 2);
+      final compact = widths();
+      expect(compact[0], lessThan(compact[1]));
+      expect(compact.fold<int>(0, (sum, width) => sum + width), lessThan(6000));
+      final beforeText = state.doc.textContent;
+      state = state.apply(state.tr..insertText(' palavra maior', 5));
+      final grown = widths();
+      expect(grown[0], greaterThan(compact[0]));
+      expect(grown[1], compact[1]);
+      expect(state.doc.textContent, contains('A palavra maior'));
+      state = run(
+          state,
+          (s, dispatch) => ops.setTableAutoFit(s, dispatch,
+              mode: ops.OfficeTableAutoFit.fixed,
+              currentWidths: grown,
+              availableTwips: 9000));
+      state = state.apply(state.tr..insertText(' muito mais texto', 5));
+      expect(widths(), grown);
+      expect(state.doc.child(0).attrs['word']['layout'], 'fixed');
+      expect(beforeText, doc.textContent);
+    });
+
+    test(
+        'explicit width after content fit preserves the other projected columns',
+        () {
+      final doc = tableDoc(tableAttrs: {
+        'colWidths': [3000, 3000, 3000]
+      });
+      var state = run(
+          caretIn(doc, 0, 0),
+          (s, dispatch) => ops.setTableAutoFit(s, dispatch,
+              mode: ops.OfficeTableAutoFit.content,
+              currentWidths: [3000, 3000, 3000],
+              availableTwips: 9000));
+      final widths =
+          officeTableColumnWidths(composeOf(state.doc), 0, columns: 3);
+      state = run(
+          state,
+          (s, dispatch) => ops.applyTableProperties(s, dispatch,
+              columnWidthTwips: 2000, projectedColumnWidths: widths));
+      expect(officeTableColumnWidths(composeOf(state.doc), 0, columns: 3),
+          [2000, ...widths.skip(1)]);
+      expect(state.doc.child(0).attrs['word']['layout'], 'fixed');
+    });
+
+    test('content fit preserves words under limited available width', () {
+      final doc = schema.node(
+          'doc',
+          null,
+          Fragment.from([
+            schema.node(
+                'table',
+                {
+                  'word': {
+                    'layout': 'autofit',
+                    'width': {'type': 'auto', 'value': 0}
+                  }
+                },
+                Fragment.from([
+                  row([
+                    cell('A'),
+                    cell('texto longo com várias palavras e espaços')
+                  ])
+                ]))
+          ]));
+      const setup = PageSetupTwips(
+          widthTwips: 3000, marginLeftTwips: 300, marginRightTwips: 300);
+      final graph = composeOf(doc, setup: setup);
+      final widths = officeTableColumnWidths(graph, 0, columns: 2);
+      expect(widths.fold<int>(0, (sum, width) => sum + width),
+          setup.contentWidthTwips);
+      expect(widths[0], lessThan(widths[1]));
+      final cells = tableFragments(graph).first.rows.single.cells;
+      expect(cells.first.blocks.single.lines.length, 1);
+      expect(cells.last.blocks.single.lines.length, greaterThan(1));
+    });
+
+    test('content fit honors merged cell constraints and run font sizes', () {
+      PMNode textCell(String text, int size) => schema.node(
+          'tableCell',
+          null,
+          Fragment.from([
+            schema.node(
+                'paragraph',
+                null,
+                Fragment.from([
+                  schema.text(text, [
+                    schema.mark('size', {'value': '${size}pt'})
+                  ])
+                ]))
+          ]));
+      final doc = schema.node(
+          'doc',
+          null,
+          Fragment.from([
+            schema.node(
+                'table',
+                {
+                  'word': {
+                    'layout': 'autofit',
+                    'width': {'type': 'auto', 'value': 0}
+                  }
+                },
+                Fragment.from([
+                  row([textCell('ABC', 10), textCell('ABC', 24)])
+                ]))
+          ]));
+      final widths = officeTableColumnWidths(composeOf(doc), 0, columns: 2);
+      expect(widths[1], greaterThan(widths[0]));
+      final merged = schema.node(
+          'tableCell',
+          {
+            'cell': {'colspan': 2}
+          },
+          Fragment.from([paragraph('Conteúdo longo que ocupa duas colunas')]));
+      final table = doc.child(0);
+      final expanded = schema.node(
+          'doc',
+          null,
+          Fragment.from([
+            table.copy(Fragment.from([
+              row([merged]),
+              table.child(0)
+            ]))
+          ]));
+      final graph = composeOf(expanded);
+      expect(
+          tableFragments(graph)
+              .first
+              .rows
+              .first
+              .cells
+              .single
+              .blocks
+              .single
+              .lines
+              .length,
+          1);
+      expect(
+          officeTableColumnWidths(graph, 0, columns: 2)
+              .fold<int>(0, (sum, w) => sum + w),
+          greaterThan(widths.fold<int>(0, (sum, w) => sum + w)));
+    });
+
     test('à janela estica a tabela até a margem, mantendo a proporção', () {
       const setup = PageSetupTwips();
       final doc = tableDoc(tableAttrs: {

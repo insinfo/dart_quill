@@ -186,10 +186,10 @@ List<OfficeMenuEntry> _autoFitEntries(OfficeWordController c) => [
             'margem ou o papel deixa de redistribuir as colunas',
         onSelect: () => _autoFit(c, ops.OfficeTableAutoFit.fixed),
       ),
-      const OfficeMenuEntry(
+      OfficeMenuEntry(
         label: 'AutoAjuste ao Conteúdo',
         description: 'Adapta a largura das colunas ao conteúdo',
-        enabled: false,
+        onSelect: () => _autoFit(c, ops.OfficeTableAutoFit.content),
       ),
     ];
 
