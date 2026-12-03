@@ -3880,6 +3880,28 @@ Três regressões Chrome cobrem recolhimento, expansão, fechamento do painel po
 
 A referência Word Online continua sendo a base da estrutura responsiva, conforme as rodadas anteriores. Esta rodada reproduziu e corrigiu a perda de foco no editor; não certifica o destino exato do foco em cada transição do Word. O redimensionamento com foco dentro de submenus aninhados, todos os grupos e controles de abas contextuais ainda exige comparação específica.
 
+## Rodada 131 — redimensionar com submenus da faixa abertos
+
+### UX-261 — foco se perdia ao fechar submenu durante a reorganização — corrigido
+
+A cobertura da rodada 130 ainda não alcançava o foco dentro de popups aninhados. Reproduzi em 600 × 850 px: abrir Fonte → Aa, com foco na primeira opção, e ampliar para 1.500 px. O painel e o menu fechavam, mas o foco passava a `BODY`.
+
+O overlay agora resolve o controle de origem de um popup focado, inclusive quando o popup está ancorado em outro painel. A faixa captura essa origem antes de fechar os popups por redimensionamento e restaura o controle visível ou o botão do grupo recolhido. A posição do popup e o destino do foco podem ser diferentes: na paleta de realce, a referência geométrica continua sendo o botão dividido inteiro, enquanto o destino do foco é sua seta, evitando focar por engano a ação de aplicar a última cor. Popups persistentes não participam dessa resolução.
+
+Também evitei restaurar a origem quando a largura da faixa não muda e o popup permanece aberto: nesse caso o foco precisa continuar no item do submenu.
+
+### Verificação real e evidência
+
+Após a correção, o mesmo fluxo compacta → ampla devolveu o foco a Aa; Enter real reabriu seu menu. Na paleta de realce, a mudança de 1.500 para 1.600 px devolveu o foco a “Opções de Cor do Realce do Texto”; Enter real reabriu as cores e focou Amarelo. Escape fechou a paleta. Não apliquei cores nem conversões de texto ao documento de teste. A aba temporária foi fechada e a dimensão do navegador restaurada.
+
+![Seta de realce recebe foco após redimensionar e cancelar a paleta reaberta](screenshots/ux-2026-12-02/editor-realce-foco-apos-redimensionar.png)
+
+Oito regressões Chrome cobrem Aa e realce nas transições 1.500→1.600, 1.500→420, 550→1.500 e 550→420 px. Verificam também que mudar somente a altura, com a faixa fixada, mantém o item focado e que documento, seleção e histórico ficam inalterados.
+
+**1.479 testes distintos passaram: 1.186 VM e 293 Chrome**, com as suítes Chrome em série. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq131_units.log`, `/tmp/dq131_browser.log`, `/tmp/dq131_analyze.log`.
+
+Esta rodada corrige os submenus reproduzidos no editor. Não certifica o destino exato do foco do Word em todas as transições de janela; diálogos modais, todos os menus de abas contextuais e o comportamento completo da faixa continuam exigindo auditoria.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

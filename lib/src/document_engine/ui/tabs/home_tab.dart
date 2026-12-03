@@ -885,7 +885,7 @@ DomElement buildPaletteButton(RibbonContext ctx,
     if (controller.overlay.closeGroup(group)) return;
     controller.syncSelection();
     final palette = buildPalette();
-    controller.overlay.open(group, palette, anchor: wrap);
+    controller.overlay.open(group, palette, anchor: wrap, focusTarget: dropdown);
     final swatches = palette.querySelectorAll('button');
     final index = colors.indexOf(currentColor());
     if (swatches.isNotEmpty)

@@ -493,6 +493,44 @@ void main() {
     expect(history.undoDepth(editor.state), 0);
   });
 
+  for (final palette in [false, true]) {
+    for (final widths in [(1500, 1600), (1500, 420), (550, 1500), (550, 420)]) {
+      test('Ribbon submenu resize restores origin palette=$palette widths=$widths', () async {
+        mount(paragraphs: 1);
+        nativeHost.style.width = '${widths.$1}px';
+        nativeHost.style.height = '900px';
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 1, 5)));
+        final original = editor.state.doc;
+        final selected = editor.state.selection;
+        final depth = history.undoDepth(editor.state);
+        final group = nativeHost.querySelector('[title="Expandir Fonte"]')! as web.HTMLElement;
+        if (widths.$1 < 600) group.click();
+        final title = palette ? 'Opções de Cor do Realce do Texto' : 'Alternar maiúsculas/minúsculas';
+        final trigger = nativeHost.querySelector('[title="$title"]')! as web.HTMLElement;
+        trigger.click();
+        final focusedItem = web.document.activeElement;
+        expect(focusedItem, isNot(trigger));
+        expect(nativeHost.querySelectorAll('.dq-office-popup').length, greaterThan(0));
+        // A height-only change in pinned mode leaves the layout and popup
+        // intact. Resolving its anchor must not steal focus from the submenu.
+        nativeHost.style.height = '850px';
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(web.document.activeElement, focusedItem);
+        nativeHost.style.width = '${widths.$2}px';
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(nativeHost.querySelector('.dq-office-ribbon-group-panel'), isNull);
+        expect(nativeHost.querySelectorAll('.dq-office-popup').length, 0);
+        expect(web.document.activeElement, widths.$2 < 600 ? group : trigger);
+        final restored = web.document.activeElement!;
+        expect(restored.getBoundingClientRect().width, greaterThan(0));
+        expect(editor.state.doc.eq(original), isTrue);
+        expect(editor.state.selection.eq(selected), isTrue);
+        expect(history.undoDepth(editor.state), depth);
+      });
+    }
+  }
+
   test('Insert collapses header group and retains nested commands after resize', () async {
     mount(paragraphs: 1);
     nativeHost.style.width = '600px';

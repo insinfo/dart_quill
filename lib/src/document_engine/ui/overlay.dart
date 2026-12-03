@@ -80,6 +80,7 @@ class OfficeOverlay {
   /// fecha o popup (senão o próprio clique que abre fecharia em seguida,
   /// pelo bubbling até o documento).
   final Map<OfficePopupHandle, DomElement?> _anchors = {};
+  final Map<OfficePopupHandle, DomElement?> _focusTargets = {};
 
   DomEventListener? _documentPointerDown;
   DomEventListener? _documentKeyDown;
@@ -106,6 +107,9 @@ class OfficeOverlay {
     String group,
     DomElement content, {
     DomElement? anchor,
+    // Split buttons can position against their wrapper but return keyboard
+    // focus to the dropdown, rather than the primary action.
+    DomElement? focusTarget,
     OfficePopupPlacement placement = OfficePopupPlacement.below,
     num? x,
     num? y,
@@ -138,6 +142,7 @@ class OfficeOverlay {
         persistent: persistent, onClose: onClose);
     _open.add(handle);
     _anchors[handle] = anchor;
+    _focusTargets[handle] = focusTarget;
     _position(popup, anchor, placement, x, y);
     return handle;
   }
@@ -155,6 +160,7 @@ class OfficeOverlay {
   void close(OfficePopupHandle handle) {
     if (!_open.remove(handle)) return;
     _anchors.remove(handle);
+    _focusTargets.remove(handle);
     handle.onClose?.call();
     handle.element.remove();
   }
@@ -178,6 +184,31 @@ class OfficeOverlay {
       }
       return;
     }
+  }
+
+  /// Resolve keyboard focus in a transient popup back to its control inside
+  /// [root]. Popups are siblings in the overlay, so DOM ancestry alone cannot
+  /// connect a submenu to the collapsed group that opened it.
+  DomElement? focusedAnchorWithin(DomElement root) {
+    for (final handle in _open.reversed) {
+      if (handle.persistent || !controller.adapter.hasFocus(handle.element)) continue;
+      var anchor = _focusTargets[handle] ?? _anchors[handle];
+      for (var depth = 0; anchor != null && depth < _open.length; depth++) {
+        if (_containsTarget(root, anchor)) {
+          return anchor.querySelector('button,input,select,textarea,[tabindex]') ?? anchor;
+        }
+        DomElement? parentAnchor;
+        for (final parent in _open.reversed) {
+          if (_containsTarget(parent.element, anchor)) {
+            parentAnchor = _focusTargets[parent] ?? _anchors[parent];
+            break;
+          }
+        }
+        anchor = parentAnchor;
+      }
+      return null;
+    }
+    return null;
   }
 
   void closeAll() {

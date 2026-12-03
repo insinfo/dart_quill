@@ -600,10 +600,7 @@ class OfficeRibbon {
       _restoreLayoutFocus(focus);
       return;
     }
-    if (_layoutWidth == width) {
-      _restoreLayoutFocus(focus);
-      return;
-    }
+    if (_layoutWidth == width) return;
     _layoutWidth = width;
     controller.overlay.closeTransient();
     body.classes.remove('dq-office-ribbon-clipboard-compact');
@@ -648,7 +645,8 @@ class OfficeRibbon {
     DomElement? group;
     final panel = controller.hostElement.querySelector('.dq-office-ribbon-group-panel');
     if (control == null && panel != null) {
-      control = panel.querySelector(':focus');
+      control = panel.querySelector(':focus') ??
+          controller.overlay.focusedAnchorWithin(panel);
       if (control != null) {
         for (final candidate in _groups) {
           if (candidate.getAttribute('data-group-label') == panel.getAttribute('aria-label')) {
@@ -657,6 +655,9 @@ class OfficeRibbon {
           }
         }
       }
+    }
+    if (control == null && _root != null) {
+      control = controller.overlay.focusedAnchorWithin(_root!);
     }
     if (control == null) return null;
     for (final candidate in _groups) {
