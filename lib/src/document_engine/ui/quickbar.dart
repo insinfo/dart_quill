@@ -301,6 +301,23 @@ class OfficeSelectionQuickbar {
       y: bounds?['top'] ?? anchorY ?? 0,
       extraClass: 'dq-office-quickbar',
     );
+    // A long keyboard selection can start above the scrolled viewport.
+    // The overlay clamps that offscreen anchor to its own top (the ribbon).
+    // Do not display a text quickbar outside the document's editing area.
+    final canvas = controller.hostElement.querySelector('.dq-office-canvas');
+    final popupBounds = controller.adapter.getElementBounds(_handle!.element);
+    final canvasBounds = canvas == null
+        ? null
+        : controller.adapter.getElementBounds(canvas);
+    if (popupBounds != null &&
+        canvasBounds != null &&
+        (canvasBounds['height'] as num) > 0) {
+      final top = (popupBounds['top'] as num).toDouble();
+      final bottom = top + (popupBounds['height'] as num).toDouble();
+      final canvasTop = (canvasBounds['top'] as num).toDouble();
+      if (top < canvasTop ||
+          bottom > canvasTop + (canvasBounds['height'] as num)) hide();
+    }
   }
 
   void hide() {

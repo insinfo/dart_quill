@@ -1705,6 +1705,38 @@ A inclusão de `characters` alterou o grafo de pacotes; o servidor encerrou as c
 
 Esta rodada valida a passagem em texto da esquerda para a direita. A travessia horizontal de parágrafos RTL continua delegada ao navegador e requer correção/comparação específica. Também permanecem pendentes PageUp/PageDown, atalhos de página, manutenção da coluna desejada em sequências longas de linhas curtas, páginas vazias de paridade e combinações de múltiplas colunas, células mescladas, cabeçalhos de tabela repetidos e objetos junto à fronteira. Os testes desta rodada não certificam toda a navegação do Word.
 
+## Rodada 57 — navegação por tela/página e barra contextual fora do canvas (03/12/2026)
+
+### Referência e reprodução
+
+Na demonstração de 34 páginas, PageDown deslocava o canvas, mas a seleção DOM permanecia no título, offset 0, página 1. Cmd+PageDown também não movia o cursor à página seguinte. O navegador rolava o contêiner sem conhecer o documento dividido em vários `contenteditable`.
+
+Comparei com um documento temporário de 60 parágrafos no Word para Mac: partindo do início, PageDown levou o cursor ao parágrafo 18, ainda na primeira página; Cmd+PageDown levou ao parágrafo 29, início da segunda página. A posição foi confirmada selecionando o parágrafo com Cmd+Shift+↓. O Word mostrou um alerta genérico ao preparar inicialmente o documento; após dispensá-lo, o texto temporário foi inserido e os comandos funcionaram. O documento de teste foi fechado sem salvar e o Documento1 original foi preservado. A distinção entre tela e página também consta nos [atalhos oficiais do Word](https://support.microsoft.com/en-us/accessibility/word/keyboard-shortcuts-in-word).
+
+### UX-138 — PageUp/PageDown mantinham o cursor na página anterior: corrigido
+
+A view passa a tratar esses comandos sobre a raiz ativa. O deslocamento usa a altura visível do canvas, com 48 px de sobreposição, procura a linha visual mais próxima do destino e conserva aproximadamente a coordenada horizontal do caret. A rolagem acompanha o cursor. Shift mantém a âncora da seleção, e a posição final respeita limites de grafemas, inclusive acentos combinantes, emoji ZWJ e bandeiras. A página necessária é montada mesmo quando fora da janela virtualizada; a paginação parcial avança somente até cobrir o destino.
+
+### UX-139 — Ctrl/Cmd+PageUp/PageDown sem salto de página: corrigido
+
+Ctrl (Windows) ou Cmd (Mac) salta para a primeira posição editável da página anterior/seguinte, enquadra essa página no canvas e admite Shift para ampliar/reduzir a seleção. A implementação usa a geometria projetada das folhas em vez de assumir uma altura fixa. Conteúdo, formatação e histórico não são alterados pela navegação.
+
+### UX-140 — barra de formatação sobre a ribbon após selecionar por tela: corrigido
+
+O teste manual revelou uma barra flutuante em y=0 após Shift+PageDown: o início da seleção tinha saído do viewport, e o overlay limitava a barra ao topo do editor, cobrindo a ribbon. A barra textual agora é dispensada quando sua posição medida fica fora da área vertical de edição. Uma seleção visível com espaço acima continua oferecendo os controles. Esta regra não altera menus da ribbon nem barras de objetos/tabelas.
+
+### Experiência no navegador
+
+Depois da correção, PageDown saiu do título para “Parágrafo 11 da seção 1”. Cmd+PageDown chegou ao início de “Parágrafo 16 da seção 1”, na página 2, com o topo da folha enquadrado. Shift+PageDown selecionou 2.174 caracteres; Shift+PageUp voltou à mesma âncora e recolheu a seleção. Cmd+PageUp retornou ao título da primeira página. A captura final confirmou zero barras flutuantes sobre a ribbon. As abas isoladas foram fechadas e o viewport restaurado.
+
+![Seleção por tela sem barra flutuante sobre a ribbon](screenshots/ux-2026-12-02/selecao-por-tela.png)
+
+### Validação e limites
+
+**840 testes passaram: 689 VM e 151 Chrome**, com execução serial no navegador. As quatro novas regressões cobrem salto para início de página durante composição parcial, variantes Ctrl/Cmd, Shift, deslocamento por viewport e retorno a 75%/125%, travessia em parágrafo longo com grafemas compostos e barra contextual fora/dentro do canvas. A análise estática não apontou problemas. A verificação da barra usa retângulos do mesmo sistema de coordenadas; uma tentativa inicial que misturava altura do retângulo com clientHeight falhou em três testes VM, foi corrigida e a bateria inteira passou novamente. Logs finais: `/tmp/dq57_focus.log`, `/tmp/dq57_browser.log`, `/tmp/dq57_units.log`, `/tmp/dq57_analyze.log`.
+
+O deslocamento por tela usa uma sobreposição de 48 px; não foi certificada equivalência pixel a pixel ao deslocamento do Word em todas as alturas de janela. Permanecem por auditar combinações com múltiplas colunas, folhas vazias de paridade, cabeçalhos de tabela repetidos, células mescladas, objetos e navegação por página dentro de regiões pequenas de cabeçalho/caixa. Os atalhos Ctrl foram testados em Chrome; a comparação nativa desta rodada foi macOS. Também continuam pendentes as limitações anteriores de navegação RTL e preservação da coluna desejada em sequências longas de linhas curtas. Não há certificação de paridade integral com o Word.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

@@ -966,7 +966,7 @@ class OfficeEditorView {
     }
     syncSelectionFromDom();
     if (_handleDocumentBoundaryKey(event) || _handleParagraphKey(event) ||
-        _handlePageArrow(event)) {
+        _handlePageArrow(event) || _handlePageKey(event)) {
       event.preventDefault();
       return;
     }
@@ -1269,6 +1269,140 @@ class OfficeEditorView {
     focus();
     _revealSelectionHead();
     return true;
+  }
+
+  /// Page keys belong to the whole active document, not one editable page.
+  /// Ctrl/Cmd jumps to a page start; plain PageUp/Down travels one viewport.
+  bool _handlePageKey(DomKeyboardEvent event) {
+    if (event.altKey ||
+        (event.key != 'PageUp' && event.key != 'PageDown') ||
+        _state.selection is! TextSelection) return false;
+    final selection = _state.selection;
+    final backward = event.key == 'PageUp';
+    final step = backward ? -1 : 1;
+    final jump = event.ctrlKey || event.metaKey;
+    final native = _adapter.getNativeSelectionRange();
+    if (native == null) return false;
+    final atStart = selection.head == selection.from;
+    final node = atStart ? native.startContainer : native.endContainer;
+    final offset = atStart ? native.startOffset : native.endOffset;
+    final current = _positions.pageIndexOf(node);
+    final caret = _adapter.getRangeBounds(node, offset, node, offset);
+    final container = _scrollContainer ?? host;
+    final viewport = _adapter.getElementBounds(container);
+    if (current == null ||
+        caret == null ||
+        viewport == null ||
+        container.clientHeight <= 0) return false;
+    final oldScroll = container.scrollTop;
+    final distance =
+        (container.clientHeight - 48).clamp(1, container.clientHeight);
+    final x = (caret['left'] as num).toDouble();
+    final y = (caret['top'] as num).toDouble();
+    final viewportTop = (viewport['top'] as num).toDouble();
+    final targetY = y - viewportTop + oldScroll + step * distance;
+    var target = jump ? current + step : current;
+    var composed = false;
+    // Compose only as far as the requested page/screen, retaining lazy
+    // pagination for the rest of a large document.
+    while (_pageGraph.isPartial &&
+        (jump
+            ? target >= _pageGraph.pages.length
+            : targetY >=
+                projectedPageTop(_pageGraph.pages.length - 1) +
+                    _projectedRowHeight(
+                        ((_pageGraph.pages.length - 1) ~/ _pageColumns) *
+                            _pageColumns))) {
+      _pageGraph = _composer.composeContinue(_state.doc, _pageGraph,
+          maxPages: _pageGraph.pages.length + 1);
+      composed = true;
+    }
+    if (composed)
+      onPaginationProgress?.call(
+          _pageGraph.pages.length, !_pageGraph.isPartial);
+    if (!jump) {
+      target = current % _pageColumns;
+      for (var first = 0;
+          first < _pageGraph.pages.length;
+          first += _pageColumns) {
+        if (projectedPageTop(first) > targetY) break;
+        target = (first + current % _pageColumns)
+            .clamp(0, _pageGraph.pages.length - 1);
+      }
+    }
+    target = target.clamp(0, _pageGraph.pages.length - 1);
+    ({int position, int lineStart})? hit;
+    // Blank parity pages have no caret: continue to an editable page.
+    while (target >= 0 && target < _pageGraph.pages.length) {
+      _project(target);
+      hit = _caretOnPage(target, x,
+          jump ? double.negativeInfinity : targetY - oldScroll + viewportTop,
+          first: jump);
+      if (hit != null) break;
+      target += step;
+    }
+    if (hit == null) return true;
+    _caretPageAffinity =
+        (position: hit.position, page: target, lineStart: hit.lineStart);
+    dispatch(_state.tr
+      ..setSelection(TextSelection.create(_state.doc,
+          event.shiftKey ? selection.anchor : hit.position, hit.position)));
+    focus();
+    container.scrollTop = jump
+        ? projectedPageTop(target).round()
+        : (oldScroll + step * distance).clamp(0, 0x7fffffff);
+    _revealSelectionHead();
+    return true;
+  }
+
+  /// Prefer the closest visual row, then a whole grapheme nearest the x
+  /// coordinate. Mapping within the row preserves soft-wrap affinity.
+  ({int position, int lineStart})? _caretOnPage(
+      int pageIndex, double x, double y,
+      {bool first = false}) {
+    final page = host.querySelector(
+        '.$officeCssPrefix-page[data-page="$pageIndex"] .$officeCssPrefix-page-content');
+    if (page == null) return null;
+    var bestY = double.infinity;
+    var bestX = double.infinity;
+    ({int position, int lineStart})? result;
+    for (final line in page.querySelectorAll('.$officeCssPrefix-line')) {
+      final start = _positions.modelPositionAt(line, 0);
+      final end = _positions.modelPositionAt(line, line.childNodes.length);
+      final rect = _adapter.getElementBounds(line);
+      if (start == null || end == null || rect == null) continue;
+      final resolved = _state.doc.resolve(start);
+      if (!resolved.parent.isTextblock) continue;
+      if (first) return (position: start, lineStart: start);
+      final deltaY = ((rect['top'] as num).toDouble() - y).abs();
+      if (deltaY > bestY + 2) continue;
+      if (deltaY < bestY - 2) {
+        bestY = deltaY;
+        bestX = double.infinity;
+      }
+      final text = resolved.parent.textBetween(0, resolved.parent.content.size,
+          leafText: (_) => '\uFFFC');
+      var offset = resolved.start();
+      final positions = <int>[offset];
+      for (final cluster in text.characters) {
+        offset += cluster.length;
+        positions.add(offset);
+      }
+      for (final position in positions) {
+        if (position < start || position > end) continue;
+        final point = _positions.domPositionFor(line, position);
+        if (point == null) continue;
+        final bounds = _adapter.getRangeBounds(
+            point.node, point.offset, point.node, point.offset);
+        if (bounds == null) continue;
+        final deltaX = ((bounds['left'] as num).toDouble() - x).abs();
+        if (deltaX < bestX) {
+          bestX = deltaX;
+          result = (position: position, lineStart: start);
+        }
+      }
+    }
+    return result;
   }
 
   void _composeThroughPosition(int position) {

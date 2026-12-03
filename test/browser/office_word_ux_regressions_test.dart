@@ -695,6 +695,109 @@ void main() {
     expect(editor.state.doc.toJSON(), before);
   });
 
+  test('keyboard selection whose start scrolled away does not put a quickbar on the ribbon', () {
+    mount(paragraphs: 350);
+    nativeHost.style.height = '600px';
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 1)));
+    editor.view.focus();
+    key('PageDown', shift: true);
+    web.document.activeElement!.dispatchEvent(web.KeyboardEvent('keyup',
+        web.KeyboardEventInit(key: 'PageDown', shiftKey: true, bubbles: true)));
+    expect(editor.state.selection.empty, isFalse);
+    expect(nativeHost.querySelector('.dq-office-quickbar'), isNull);
+    // A visible selection still offers its formatting controls.
+    key('Home', ctrl: true);
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 1, 5)));
+    editor.view.focus();
+    (nativeHost.querySelector('.dq-office-canvas')! as web.HTMLElement).scrollTop = 0;
+    web.document.activeElement!.dispatchEvent(web.KeyboardEvent('keyup',
+        web.KeyboardEventInit(key: 'ArrowRight', shiftKey: true, bubbles: true)));
+    final bar = nativeHost.querySelector('.dq-office-quickbar');
+    expect(bar, isNotNull);
+    expect(bar!.getBoundingClientRect().top,
+        greaterThanOrEqualTo(nativeHost.querySelector('.dq-office-canvas')!.getBoundingClientRect().top));
+  });
+
+  test('page shortcuts reach page starts during partial pagination and preserve Shift anchor', () {
+    mount(paragraphs: 350, progressive: const OfficeProgressivePagination(initialPages: 1, pagesPerSlice: 1));
+    nativeHost.style.height = '600px';
+    final original = editor.state.doc;
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(original, 5)));
+    editor.view.focus();
+    expect(editor.pageGraph.isPartial, isTrue);
+    expect(key('PageDown', ctrl: true, shift: true).defaultPrevented, isTrue);
+    expect(editor.state.selection.anchor, 5);
+    final page = editor.view.host.querySelector('.dq-office-page[data-page="1"] .dq-office-page-content')!;
+    final line = page.querySelector('.dq-office-line')!;
+    final start = const OfficeDomPositionMap().modelPositionAt(line, 0)!;
+    expect(editor.state.selection.head, start);
+    expect(editor.pageGraph.isPartial, isTrue);
+    final canvas = nativeHost.querySelector('.dq-office-canvas')! as web.HTMLElement;
+    expect(canvas.scrollTop, closeTo(editor.view.projectedPageTop(1), 2));
+    expect(key('PageUp', ctrl: true).defaultPrevented, isTrue);
+    expect(editor.state.selection.head, Selection.atStart(original).head);
+    expect(editor.state.selection.empty, isTrue);
+    // The macOS variant runs the same document-scoped operation.
+    final mac = web.KeyboardEvent('keydown', web.KeyboardEventInit(key: 'PageDown', metaKey: true, bubbles: true, cancelable: true));
+    web.document.activeElement!.dispatchEvent(mac);
+    expect(mac.defaultPrevented, isTrue);
+    expect(editor.state.selection.head, start);
+    expect(editor.state.doc.eq(original), isTrue);
+  });
+
+  test('PageDown moves a viewport with its caret and PageUp reduces Shift selection at each zoom', () {
+    mount(paragraphs: 350);
+    nativeHost.style.height = '600px';
+    final original = editor.state.doc;
+    for (final zoom in [0.75, 1.25]) {
+      editor.setZoom(zoom);
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(original, 5)));
+      editor.view.focus();
+      final canvas = nativeHost.querySelector('.dq-office-canvas')! as web.HTMLElement;
+      canvas.scrollTop = 0;
+      final map = const OfficeDomPositionMap();
+      final initial = map.domPositionFor(editor.view.host, 5)!;
+      final initialRect = adapter.getRangeBounds(initial.node, initial.offset, initial.node, initial.offset)!;
+      expect(key('PageDown', shift: true).defaultPrevented, isTrue);
+      expect(editor.state.selection.head, greaterThan(5));
+      expect(editor.state.selection.anchor, 5);
+      final range = adapter.getNativeSelectionRange()!;
+      final moved = adapter.getRangeBounds(range.endContainer, range.endOffset, range.endContainer, range.endOffset)!;
+      final delta = (moved['top'] as num) + canvas.scrollTop - (initialRect['top'] as num);
+      expect(delta, closeTo(canvas.clientHeight - 48, 40), reason: 'one viewport at $zoom');
+      final viewport = canvas.getBoundingClientRect();
+      expect((moved['top'] as num).toDouble(), greaterThanOrEqualTo(viewport.top));
+      expect((moved['bottom'] as num).toDouble(), lessThanOrEqualTo(viewport.bottom));
+      expect(key('PageUp', shift: true).defaultPrevented, isTrue);
+      expect(editor.state.selection.head, 5);
+      expect(editor.state.selection.empty, isTrue);
+    }
+    expect(editor.state.doc.eq(original), isTrue);
+  });
+
+  test('screen navigation crosses page editables without splitting graphemes', () {
+    mount(paragraphs: 1);
+    final text = List.filled(1800, 'a\u0301 👩🏽‍💻 🇧🇷 palavra ').join();
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('paragraph', null, Fragment.from([schema.text(text)])),
+    ])));
+    nativeHost.style.height = '600px';
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 1)));
+    editor.view.focus();
+    final boundaries = <int>{1};
+    var offset = 1;
+    for (final cluster in text.characters) { offset += cluster.length; boundaries.add(offset); }
+    var previous = 1;
+    for (var i = 0; i < 5; i++) {
+      expect(key('PageDown').defaultPrevented, isTrue);
+      expect(editor.state.selection.head, greaterThan(previous));
+      expect(boundaries.contains(editor.state.selection.head), isTrue);
+      previous = editor.state.selection.head;
+    }
+    expect(editor.pageGraph.positionMap.pageOf(previous), greaterThan(0));
+    expect(editor.state.doc.textContent, text);
+  });
+
   test('arrows cross page editables and Shift keeps the anchor', () {
     mount(paragraphs: 350, progressive: const OfficeProgressivePagination(initialPages: 1, pagesPerSlice: 1));
     expect(editor.pageGraph.isPartial, isTrue);
