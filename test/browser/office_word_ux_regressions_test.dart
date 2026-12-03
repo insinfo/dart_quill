@@ -1398,7 +1398,7 @@ void main() {
     expect(editor.state.doc.eq(doc), isTrue);
   });
 
-  test('horizontal arrows cross rotated cells and preserve selection anchors', () async {
+  test('horizontal arrows cross rotated cells and select whole cells with Shift', () async {
     mount(paragraphs: 1);
     final doc = schema.node('doc', null, Fragment.from(schema.node('table',
         {'colWidths': [1200, 1200, 1800, 2400], 'word': {'layout': 'fixed'}},
@@ -1445,12 +1445,64 @@ void main() {
     key('ArrowLeft');
     expect(editor.state.selection.head, first + 3, reason: 'no cell to the left');
     key('ArrowRight', shift: true);
-    expect(editor.state.selection.anchor, first + 3);
-    expect(editor.state.selection.head, second);
+    expect(editor.state.selection, isA<CellSelection>());
+    final cells = editor.state.selection as CellSelection;
+    expect(cells.anchorCellPos, map.cells.first.pos);
+    expect(cells.headCellPos, map.cells[1].pos);
+    expect(cells.cellPositions, [map.cells.first.pos, map.cells[1].pos]);
     caret(second + 3);
     key('ArrowRight');
     expect(editor.state.selection.head, third);
     expect(editor.state.doc.eq(doc), isTrue);
+  });
+
+  test('Shift across rotated cells clears with Delete and removes columns with Backspace', () async {
+    mount(paragraphs: 1);
+    final doc = schema.node('doc', null, Fragment.from(schema.node('table',
+        {'colWidths': [1200, 1200, 3000], 'word': {'layout': 'fixed'}},
+        Fragment.from(schema.node('tableRow', {'word': {'heightTwips': 2400}},
+            Fragment.from([
+      for (final item in [('tbRl', 'Primeira'), ('btLr', 'Segunda'), ('lrTb', 'Terceira')])
+        schema.node('tableCell', {'word': {'textDirection': item.$1}},
+            Fragment.from(schema.node('paragraph', null, Fragment.from(schema.text(item.$2))))),
+    ]))))));
+    editor.openDocument(doc);
+    final map = OfficeTableMap.of(doc, 0);
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(doc, map.cells.first.pos + 5)));
+    editor.view.focus();
+    key('ArrowRight', shift: true);
+    expect(editor.state.selection, isA<CellSelection>());
+    final selected = editor.state.selection;
+    final copied = selectedCellsSlice(editor.state)!;
+    expect(copied.content.firstChild!.child(0).childCount, 2);
+    expect(copied.content.firstChild!.textContent, 'PrimeiraSegunda');
+    expect(key('Delete').defaultPrevented, isTrue);
+    final cleared = editor.state.doc;
+    expect(cleared.child(0).child(0).childCount, 3);
+    expect(cleared.child(0).child(0).child(0).textContent, '');
+    expect(cleared.child(0).child(0).child(1).textContent, '');
+    expect(cleared.child(0).child(0).child(2).textContent, 'Terceira');
+    expect(cleared.child(0).child(0).child(0).attrs, doc.child(0).child(0).child(0).attrs);
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(doc), isTrue);
+    expect(editor.state.selection.eq(selected), isTrue);
+    expect(key('Backspace').defaultPrevented, isTrue);
+    final removed = editor.state.doc;
+    expect(removed.child(0).child(0).childCount, 1);
+    expect(removed.child(0).attrs['colWidths'], [3000]);
+    expect(removed.child(0).textContent, 'Terceira');
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(doc), isTrue);
+    key('y', ctrl: true);
+    expect(editor.state.doc.eq(removed), isTrue);
+    key('z', ctrl: true);
+    for (final type in ['deleteContentForward', 'deleteContentBackward']) {
+      web.document.activeElement!.dispatchEvent(web.InputEvent('beforeinput',
+          web.InputEventInit(bubbles: true, cancelable: true, inputType: type)));
+      expect(editor.state.doc.eq(type == 'deleteContentForward' ? cleared : removed), isTrue);
+      key('z', ctrl: true);
+      expect(editor.state.doc.eq(doc), isTrue);
+    }
   });
 
   test('nine cell positions project both axes and undo together', () async {

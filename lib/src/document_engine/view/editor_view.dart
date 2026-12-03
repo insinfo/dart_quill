@@ -36,7 +36,7 @@ import '../layout/page_graph.dart';
 import '../model/index.dart';
 import '../state/index.dart';
 import '../ui/table_map.dart';
-import '../ui/table_ops.dart' show tableAppendRow, selectedCellsSlice, cutSelectionTransaction, pasteSelectedTableCells;
+import '../ui/table_ops.dart' show tableAppendRow, selectedCellsSlice, cutSelectionTransaction, pasteSelectedTableCells, selectCellRange;
 import 'clipboard.dart';
 import 'extension.dart';
 import 'reconciler.dart';
@@ -1007,6 +1007,13 @@ class OfficeEditorView {
       return;
     }
     syncSelectionFromDom();
+    if (_state.selection is CellSelection &&
+        !event.ctrlKey && !event.metaKey && !event.altKey &&
+        (event.key == 'Backspace' || event.key == 'Delete')) {
+      event.preventDefault();
+      _deleteSelectedCells(backward: event.key == 'Backspace');
+      return;
+    }
     if (_handleRotatedCellArrow(event) ||
         _handleDocumentBoundaryKey(event) || _handleParagraphKey(event) ||
         _handlePageArrow(event) || _handlePageKey(event) ||
@@ -1251,6 +1258,12 @@ class OfficeEditorView {
       }
     }
     if (target == null) return true;
+    if (event.shiftKey && selectCellRange(_state, dispatch,
+        selection.anchor, target.pos + 1)) {
+      focus();
+      _revealSelectionHead();
+      return true;
+    }
     final positions = _cellCaretPositions(target.node, target.pos + 1);
     if (positions.isEmpty) return true;
     var destination = right ? positions.first : positions.last;
@@ -1937,6 +1950,16 @@ class OfficeEditorView {
     pasteSlice(slice);
   }
 
+  void _deleteSelectedCells({required bool backward}) {
+    // Word distinguishes structural Backspace (whole rows/columns) from
+    // forward Delete, which clears contents while retaining the grid.
+    dispatch(backward
+        ? cutSelectionTransaction(_state)
+        : closeHistory(_state.tr..deleteSelection()));
+    focus();
+    _revealSelectionHead();
+  }
+
   void _handleBeforeInput(DomEvent event) {
     if (_disposed || event is! DomInputEvent) return;
 
@@ -1951,6 +1974,12 @@ class OfficeEditorView {
 
     final action = _actionFor(event.inputType);
     if (action == null) return;
+    // Input-only deletion (accessibility or a browser editing command) must
+    // use all selected cells too, not the first cell's native focus range.
+    if (_state.selection is CellSelection && _isDeleteAction(action)) {
+      _deleteSelectedCells(backward: action != OfficeInputAction.deleteForward);
+      return;
+    }
 
     var range = readNativeSelection();
     if (range == null) return;

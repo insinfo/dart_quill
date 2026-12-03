@@ -2725,6 +2725,33 @@ A nova regressão Chrome verifica passagem direita/esquerda entre 90°/270°/hor
 
 Também permanecem abertas as combinações de células mescladas verticalmente, linhas com fontes de alturas diferentes, afinidade nas quebras automáticas, direção RTL e manutenção da altura preferida após atravessar várias colunas de texto. A referência manual desta rodada certifica os casos descritos, não todas essas combinações.
 
+## Rodada 92 — seleção estrutural com Shift e exclusão de células
+
+### UX-204 — seleção pelo teclado tratava células inteiras como trecho de texto
+
+A rodada anterior registrou uma diferença visual em Shift+→ entre células giradas. A nova comparação no Word mostrou que a diferença também era semântica. Na amostra de três células, Shift+→ a partir do meio da primeira selecionou as duas primeiras células inteiras. **Delete** (exclusão para frente) limpou seus textos e manteve as três células; **Backspace** removeu as duas colunas selecionadas, preservando apenas a célula `Texto horizontal`. Desfazer restaurou a tabela. As edições foram feitas na amostra temporária e desfeitas antes de fechar o Word.
+
+![Word: Delete limpa as células e conserva a terceira](screenshots/ux-2026-12-02/word-celulas-giradas-limpar-selecao.png)
+
+Ao atravessar horizontalmente uma fronteira de célula girada com Shift, o editor agora cria uma `CellSelection` retangular usando as células da âncora e do destino. O conteúdo copiado passa a incluir ambas as células completas. A seleção deixa de ser o intervalo textual que cobria somente o final da primeira.
+
+O tratamento de exclusão também foi corrigido para seleções de células. Delete limpa todos os conteúdos selecionados conservando a grade e os atributos. Backspace usa a operação estrutural já utilizada pelo recorte: remove linhas/colunas completas e preserva as demais. Essa distinção vale tanto para `keydown` quanto para exclusões recebidas apenas por `beforeinput`, sem depender do intervalo nativo de foco na primeira célula. O histórico permite desfazer/refazer a operação.
+
+### Validação na interface e testes
+
+Importei a mesma amostra no editor, cliquei no texto da primeira célula e usei Shift+→. As duas células ficaram selecionadas. Delete limpou ambas e manteve a terceira; após desfazer, Backspace deixou apenas a terceira coluna; outro desfazer restaurou os três textos. A aba de teste foi encerrada.
+
+![Editor: conteúdo limpo com grade preservada](screenshots/ux-2026-12-02/celulas-giradas-limpar-selecao.png)
+![Editor: colunas removidas por Backspace](screenshots/ux-2026-12-02/celulas-giradas-excluir-colunas.png)
+
+**1.247 testes passaram: 1.033 VM e 214 Chrome.** Análise estática sem problemas. Logs: `/tmp/dq92_units.log`, `/tmp/dq92_browser.log`, `/tmp/dq92_analyze.log`.
+
+A regressão nova verifica seleção estrutural, cópia das duas células, Delete, Backspace, larguras da coluna restante, preservação dos atributos, desfazer/refazer e os eventos de exclusão sem `keydown`. A regressão da rodada 91 foi corrigida para esperar células inteiras com Shift; a antiga expectativa de seleção textual descrevia um comportamento diferente do Word. Ambas falharam antes da correção (`/tmp/dq92_before.log`) e passaram na validação focada (`/tmp/dq92_after.log`).
+
+### Diferenças ainda abertas
+
+A equivalência da primeira seleção e das operações acima não encerra todo o fluxo. Ao continuar a sequência com Shift+← após Shift+→, o Word selecionou a tabela inteira nesta amostra com orientações mistas; essa extensão sucessiva ainda precisa ser modelada e testada no editor. A aparência da seleção continua diferente: o editor usa o preenchimento retangular existente, e a barra flutuante de texto ainda aparece após a seleção por teclado. Seleções interiores que não abrangem linhas/colunas inteiras e mesclagens verticais exigem comparação adicional da exclusão; a operação atual conserva sua grade ao limpar. As demais pendências das rodadas anteriores permanecem abertas.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
