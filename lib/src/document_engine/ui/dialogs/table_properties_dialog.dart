@@ -39,6 +39,15 @@ void openTablePropertiesDialog(
   if (scope == null) return;
   final map = scope.map;
   final cell = scope.cells.first;
+  final tableWord = _effectiveTableWord(map);
+  final alignment = switch (tableWord?['jc']) {
+    'center' => 'Center',
+    'right' || 'end' => 'Right',
+    _ => 'Left',
+  };
+  final rawIndent = tableWord?['indentTwips'];
+  final indent =
+      rawIndent is num ? rawIndent.toInt() : int.tryParse('$rawIndent') ?? 0;
   final graph = controller.activeView.pageGraph;
   final box = officeTableCellBox(graph, cell.pos);
 
@@ -68,6 +77,29 @@ void openTablePropertiesDialog(
   final headerAvailable = scope.cells.any((cell) => cell.row == 0);
 
   final fields = <OfficeDialogField>[
+    for (final (value, label) in const [
+      ('Left', 'Esquerdo'),
+      ('Center', 'Centralizar'),
+      ('Right', 'Direita'),
+    ])
+      OfficeDialogField(
+        key: 'tableAlign$value',
+        label: label,
+        kind: 'radio',
+        radioGroup: 'tableAlignment',
+        group: officeTableTab,
+        value: alignment == value ? 'true' : 'false',
+      ),
+    OfficeDialogField(
+      key: 'tableIndent',
+      label: 'Recuar a partir da esquerda',
+      kind: 'number',
+      group: officeTableTab,
+      step: '0.1',
+      value: _cm(indent),
+      hint: 'cm',
+      disabled: alignment != 'Left',
+    ),
     for (final (key, label) in const [
       ('tableMarginTop', 'Margem interna padrão: superior'),
       ('tableMarginBottom', 'Margem interna padrão: inferior'),
@@ -168,11 +200,18 @@ void openTablePropertiesDialog(
       ),
   ];
   final initial = {for (final field in fields) field.key: field.value};
-  OfficeDialog(
+  late OfficeDialog dialog;
+  dialog = OfficeDialog(
     controller: controller,
     title: 'Propriedades da Tabela',
     initialGroup: initialGroup,
     fields: fields,
+    onFieldChanged: (key) {
+      if (key.startsWith('tableAlign')) {
+        dialog.setFieldDisabled(
+            'tableIndent', dialog.fieldValue('tableAlignLeft') != 'true');
+      }
+    },
     onApply: (values) {
       bool changed(String key) {
         if (!values.containsKey(key)) return false;
@@ -184,11 +223,13 @@ void openTablePropertiesDialog(
             : before != after;
       }
 
-      int? twips(String key) {
+      int? twips(String key, {bool allowNegative = false}) {
         final raw = (values[key] ?? '').trim().replaceAll(',', '.');
         if (raw.isEmpty) return null;
         final parsed = double.tryParse(raw);
-        if (parsed == null || parsed < 0) return null;
+        if (parsed == null ||
+            !parsed.isFinite ||
+            (!allowNegative && parsed < 0)) return null;
         return (parsed * 567).round();
       }
 
@@ -207,6 +248,18 @@ void openTablePropertiesDialog(
         controller.activeView.state,
         controller.dispatch,
         tableCellMargins: margins('tableMargin'),
+        tableAlignment: ['Left', 'Center', 'Right']
+                .any((side) => changed('tableAlign$side'))
+            ? (values['tableAlignCenter'] == 'true'
+                ? 'center'
+                : values['tableAlignRight'] == 'true'
+                    ? 'right'
+                    : 'left')
+            : null,
+        tableIndentTwips:
+            values['tableAlignLeft'] == 'true' && changed('tableIndent')
+                ? twips('tableIndent', allowNegative: true)
+                : null,
         rowHeightTwips: changed('rowHeight') || changed('rowHeightRule')
             ? twips('rowHeight')
             : null,
@@ -233,21 +286,26 @@ void openTablePropertiesDialog(
             controller.activeView.pageGraph, map.tablePos),
       );
     },
-  ).open();
+  );
+  dialog.open();
 }
 
-/// Resolve the table default, independently of any selected cell override.
-int _tableMargin(OfficeTableMap map, String key) {
+Map? _effectiveTableWord(OfficeTableMap map) {
   final rawWord = map.table.attrs['word'];
   final word = rawWord is Map ? rawWord : null;
   final style = word?['stylePresentation'];
-  final effective = style is Map
+  return style is Map
       ? mergeTableStyleProperties(
           OfficeTableStyle(Map<String, dynamic>.from(style),
                   word?['tableLookXml'] as String?)
               .table,
           word)
       : word;
+}
+
+/// Resolve the table default, independently of any selected cell override.
+int _tableMargin(OfficeTableMap map, String key) {
+  final effective = _effectiveTableWord(map);
   final side = switch (key) {
     'tableMarginTop' => 'top',
     'tableMarginBottom' => 'bottom',

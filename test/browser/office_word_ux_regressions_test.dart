@@ -1931,6 +1931,69 @@ void main() {
     });
   }
 
+  test('Table Properties alignment disables indent and preserves it through DOCX and undo', () async {
+    mount(paragraphs: 1);
+    final doc = importQuillDelta([
+      for (var i = 0; i < 2; i++) {'insert': '\n', 'attributes': {'table-col': {'width': '100'}}},
+      for (var c = 0; c < 2; c++) ...[
+        {'insert': 'C$c'},
+        {'insert': '\n', 'attributes': {'table-cell-block': 'c$c', 'table-cell': {'data-row': 'r0'}}},
+      ],
+    ], schema).doc;
+    editor.openDocument(doc);
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 4)));
+    editor.view.focus();
+    final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+    for (var i = 0; i < tabs.length; i++) {
+      final tab = tabs.item(i)! as web.HTMLElement;
+      if (tab.textContent == 'Tabela Layout') tab.click();
+    }
+    void open() => (nativeHost.querySelector('[title="Propriedades da Tabela"]')! as web.HTMLElement).click();
+    void apply() => (nativeHost.querySelector('.dq-office-dialog-primary')! as web.HTMLElement).click();
+    open();
+    expect(field('tableAlignLeft').checked, isTrue);
+    expect(field('tableIndent').disabled, isFalse);
+    field('tableIndent').value = '-1';
+    apply();
+    expect(editor.state.doc.child(0).attrs['word']['indentTwips'], -567);
+    final indented = editor.state.doc;
+    open();
+    field('tableAlignCenter').click();
+    expect(field('tableIndent').disabled, isTrue);
+    key('Escape');
+    expect(editor.state.doc.eq(indented), isTrue);
+    for (final side in ['Center', 'Right', 'Left']) {
+      final previous = editor.state.doc;
+      open();
+      field('tableAlign$side').click();
+      expect(field('tableIndent').disabled, side != 'Left');
+      expect(field('tableIndent').value, '-1');
+      apply();
+      final graph = editor.view.pageGraph;
+      final available = officeTableAvailableWidth(graph, 0)!;
+      final expected = side == 'Left' ? -567 :
+          side == 'Center' ? (available - 3000) ~/ 2 : available - 3000;
+      expect(officeTableFragments(graph, 0).single.rows.first.cells.first.xTwips, expected);
+      final current = editor.state.doc;
+      key('z', ctrl: true);
+      expect(editor.state.doc.eq(previous), isTrue);
+      key('y', ctrl: true);
+      expect(editor.state.doc.eq(current), isTrue);
+      final imported = PMNode.fromJSON(schema,
+          OfficeDocxCodec(schema: schema).import(await editor.exportDocxAsync()).snapshot.body);
+      editor.openDocument(imported);
+      expect(officeTableFragments(editor.view.pageGraph, 0).single.rows.first.cells.first.xTwips, expected);
+      expect(imported.child(0).attrs['word']['indentTwips'], -567);
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 4)));
+      editor.view.focus();
+      final refreshed = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+      for (var i = 0; i < refreshed.length; i++) {
+        final tab = refreshed.item(i)! as web.HTMLElement;
+        if (tab.textContent == 'Tabela Layout') tab.click();
+      }
+    }
+  });
+
   test('HTML minimum row grows with content while Word exact height stays fixed', () {
     mount(paragraphs: 1);
     editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));

@@ -909,6 +909,7 @@ void _patchCellMargins(
 /// Todos eles são propriedades que o COMPOSITOR lê — nenhuma existe aqui só
 /// para completar o diálogo:
 ///
+/// * [tableAlignment]/[tableIndentTwips] → `w:jc`/`w:tblInd` da tabela;
 /// * [tableCellMargins] → `w:tblCellMar` (`layout_composer.dart:3520-3532`);
 /// * [rowHeightTwips]/[rowHeightRule] → `w:trHeight` (`:3548-3549`);
 /// * [rowCantSplit] → `w:cantSplit` (`:3550`, honrado em `_splitTableRow`);
@@ -924,6 +925,8 @@ bool applyTableProperties(
   EditorState state,
   void Function(Transaction) dispatch, {
   Map<String, int>? tableCellMargins,
+  String? tableAlignment,
+  int? tableIndentTwips,
   int? rowHeightTwips,
   String? rowHeightRule,
   bool? rowCantSplit,
@@ -939,6 +942,14 @@ bool applyTableProperties(
   if (scope == null) return false;
   final map = scope.map;
   final patch = _TablePatch();
+
+  if (tableAlignment != null) {
+    if (!const ['left', 'center', 'right'].contains(tableAlignment)) return false;
+    patch.mapOf(map.tablePos, map.table, 'word')['jc'] = tableAlignment;
+  }
+  if (tableIndentTwips != null) {
+    patch.mapOf(map.tablePos, map.table, 'word')['indentTwips'] = tableIndentTwips;
+  }
 
   if (tableCellMargins != null && tableCellMargins.isNotEmpty) {
     if (tableCellMargins.values.any((value) => value < 0)) return false;
@@ -1016,7 +1027,8 @@ bool applyTableProperties(
     }
   }
 
-  return patch.commit(state, dispatch);
+  // Each confirmation is one undo action, even when dialogs are used quickly.
+  return patch.commit(state, (tr) => dispatch(closeHistory(tr)));
 }
 
 /// A grade declarada da tabela, completada até [OfficeTableMap.columns] com

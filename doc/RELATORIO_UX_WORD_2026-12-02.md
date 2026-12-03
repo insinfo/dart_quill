@@ -3462,6 +3462,40 @@ Duas regressões Chrome usam tabela Delta e tabela com estilo Word, margens part
 
 O diálogo ainda precisa de auditoria para apresentação de valores mistos em seleções múltiplas e todos os controles equivalentes ao Word (por exemplo, posicionamento e quebra de texto ao redor da tabela). Esta rodada corrige a preservação dos campos não editados e as margens efetivas; não declara paridade completa do diálogo.
 
+## Rodada 117 — alinhamento e recuo da tabela no diálogo
+
+### UX-242 — faltavam alinhamento horizontal e recuo da tabela — corrigido
+
+Abri **Propriedades da Tabela** no Word desktop com a amostra de teste. Na aba Tabela, observei **Esquerdo**, **Centralizar** e **Direita**, além de **Recuar a partir da esquerda**. Ao selecionar Centralizar, o Word desativa o recuo. Cancelei o diálogo sem alterar a amostra de referência.
+
+O editor agora oferece os três seletores e o campo de recuo em centímetros. O recuo aceita valores positivos e negativos, fica desativado nos alinhamentos central/direito e conserva o valor anterior ao alternar. A aplicação grava `w:jc` e `w:tblInd` da tabela, preservando a formatação dos parágrafos nas células. Valores não editados continuam intocados.
+
+A posição é calculada em relação à área disponível: coluna da página para tabelas de primeiro nível e área interna da célula para tabelas aninhadas. A infraestrutura de composição já representava esses atributos importados; a ausência estava nos controles e no comando de edição.
+
+### UX-243 — confirmações rápidas do diálogo eram agrupadas no desfazer — corrigido
+
+A regressão Chrome passou a exigir que um único desfazer retornasse ao estado imediatamente anterior ao último alinhamento. Ela encontrou que a alteração de recuo e uma confirmação rápida de alinhamento podiam ficar no mesmo evento do histórico. Cada aplicação de Propriedades da Tabela agora inicia seu próprio evento, preservando o cancelamento sem alterações.
+
+### Comparação visual
+
+Pela interface do editor, importei a tabela Delta com mescla e cores, abri Propriedades, selecionei Centralizar e confirmei o recuo desativado. A tabela foi para o centro da área útil. Exportei pelo botão DOCX e abri no Word: a centralização, grade, mesclas e cores permaneceram. Fechei as amostras e a aba temporária.
+
+![Referência do diálogo Word com Centralizar selecionado](screenshots/ux-2026-12-02/word-propriedades-alinhamento.png)
+
+![Controles de alinhamento no editor](screenshots/ux-2026-12-02/editor-propriedades-alinhamento.png)
+
+![Tabela centralizada no editor](screenshots/ux-2026-12-02/editor-tabela-centralizada.png)
+
+![DOCX centralizado aberto no Word](screenshots/ux-2026-12-02/word-tabela-centralizada-exportada.png)
+
+### Validação e limites
+
+Seis testes de unidade comparam posições na página e em tabela aninhada para os três alinhamentos, com recuo negativo, preservação das células, desfazer/refazer e exportação/reimportação síncrona e assíncrona. Uma regressão Chrome cobre os seletores, recuo desativado, cancelamento, troca dos três alinhamentos, histórico e reabertura do DOCX.
+
+**1.394 testes distintos passaram: 1.144 VM e 250 Chrome**, com execução serial das suítes Chrome. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs finais: `/tmp/dq117_units.log`, `/tmp/dq117_browser.log`, `/tmp/dq117_analyze.log`.
+
+A comparação manual no Word desta rodada validou a centralização e a regra de desativação do recuo. Os alinhamentos esquerdo/direito e o recuo negativo têm cobertura automatizada. Ainda faltam largura preferencial/unidades, disposição do texto ao redor da tabela, posicionamento e equivalência visual completa dos controles ao Word.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
