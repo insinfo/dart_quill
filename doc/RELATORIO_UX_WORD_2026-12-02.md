@@ -3788,6 +3788,34 @@ Quatro novas regressões Chrome cobrem os fluxos de altura explícita/automátic
 
 A comparação manual usou tabela simples sem mesclas. Mesclas verticais, seleção inicial de várias linhas, alterações cruzadas entre abas e aceitação de sufixos de unidade no campo ainda precisam de comparação. A descoberta sobre aplicação durante a navegação também exige rever separadamente a hipótese de Cancelar na aba Coluna descrita nas rodadas anteriores; não foi estendida por suposição nesta rodada. A geometria visual completa do diálogo ainda difere do Word.
 
+## Rodada 127 — aplicação das larguras ao navegar entre colunas
+
+### UX-257 — Cancelar descartava alterações de colunas já visitadas — corrigido no fluxo verificado
+
+A comparação com o Word nativo mostrou que **Coluna Anterior/Próxima Coluna aplica a alteração antes de navegar**. Cancelar descarta somente a edição ainda pendente na coluna atual. Cada alteração aplicada pela navegação tem seu próprio passo de Desfazer. Esta evidência substitui a hipótese de rascunho único até o OK descrita nas rodadas 120–123.
+
+A amostra descartável tinha uma linha e três colunas, grade de 1.701 / 3.402 / 1.701 twips, tabela fixa com 6.804 twips e preferências de 25%, 50% e 33,34%. No Word, alterei a primeira para 30%, avancei, alterei a segunda para 40%, avancei e cancelei. O arquivo salvo conservou ambas as alterações: grade **2.041 / 2.722 / 2.041**, `tcW` **1500 / 2000 / 1667**, todos em `pct` (unidades de 1/50%). Um Desfazer restaurou somente a segunda preferência para 2500, com grade **2.041 / 3.402 / 1.361**. Refazer restaurou o resultado das duas alterações.
+
+O editor agora valida e aplica as preferências antes de navegar, conserva a seleção contextual e separa o histórico dessas alterações. Valores inválidos impedem a navegação e exibem a mensagem de erro. Navegar sem editar continua sem alterar o documento ou criar histórico. A validação usa a grade atualizada, evitando calcular a segunda alteração contra a largura anterior. O comportamento de revisitar uma preferência automática continua coberto, com confirmação separada da remoção anterior.
+
+### Teste real e exportação
+
+Repeti no navegador 30% → Próxima Coluna → 40% → Próxima Coluna. Digitei 20% na terceira coluna e cliquei em Cancelar. As duas alterações anteriores permaneceram; os 20% pendentes foram descartados. A exportação produziu **exatamente a mesma grade e os mesmos três `tcW`** do Word nativo. Abri o DOCX exportado no Word e confirmei a tabela visualmente. Fechei as amostras e a aba temporária, mantendo o documento original do usuário intocado.
+
+![Tabela no editor após cancelar a edição pendente](screenshots/ux-2026-12-02/editor-colunas-apos-cancelar.png)
+
+![Referência do Word após desfazer e refazer a segunda alteração](screenshots/ux-2026-12-02/word-colunas-apos-cancelar.png)
+
+![DOCX exportado pelo editor aberto no Word](screenshots/ux-2026-12-02/word-colunas-exportadas.png)
+
+### Regressões e limites
+
+Corrigi as expectativas antigas que tratavam todas as colunas como um único rascunho. Dois novos casos Chrome reproduzem os percentuais observados no Word, no corpo e no cabeçalho, incluindo Cancelar antes/depois da navegação, duas etapas de desfazer/refazer e exportação/reimportação. Os casos de centímetros, navegação circular, seleção, percentuais convertidos e largura automática também foram revalidados.
+
+**1.458 testes distintos passaram: 1.186 VM e 272 Chrome**, com as suítes Chrome em série. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq127_units.log`, `/tmp/dq127_browser.log`, `/tmp/dq127_analyze.log`.
+
+A comparação manual usou tabela simples sem mesclas. Alterações cruzadas entre abas, preferências conflitantes em várias linhas e seleção inicial de múltiplas colunas ainda precisam de comparação específica. O arranjo visual do diálogo e a paridade geral com o Word continuam pendentes; esta rodada corrige o comportamento de aplicação e histórico das colunas.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

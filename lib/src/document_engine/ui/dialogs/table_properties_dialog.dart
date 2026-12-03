@@ -58,7 +58,7 @@ void openTablePropertiesDialog(
       widthValue is num && widthValue > 0;
   var widthUnit = preferredWidth['type'] == 'pct' ? 'Percentual' : 'Centímetros';
 
-  final columnWidths =
+  var columnWidths =
       officeTableColumnWidths(graph, map.tablePos, columns: map.columns);
   final tableWidth = columnWidths.fold<int>(0, (sum, width) => sum + width);
   var currentColumn = cell.column;
@@ -92,6 +92,7 @@ void openTablePropertiesDialog(
   final draftColumnValues = Map<int, String>.from(initialColumnValues);
   final editedColumns = <int>{};
   final automaticColumns = <int, int?>{};
+  final clearedColumnDisplays = <int, int>{};
   var columnWidthEnabled = true;
   var convertedColumns = false;
   void storeColumn(String text) {
@@ -341,6 +342,45 @@ void openTablePropertiesDialog(
     return values['rowHeightEnabled'] != 'true' ? 0 :
         (double.parse(values['rowHeight']!.replaceAll(',', '.')) * 567).round();
   }
+  String? validateColumns() {
+    for (final entry in draftColumnValues.entries) {
+      if (automaticColumns.containsKey(entry.key)) continue;
+      if (!convertedColumns && entry.value == initialColumnValues[entry.key]) continue;
+      final width = double.tryParse(entry.value.replaceAll(',', '.'));
+      if (width == null || !width.isFinite || width <= 0) {
+        return 'Informe uma largura maior que zero para a coluna ${entry.key + 1}.';
+      }
+    }
+    if (convertedColumns || editedColumns.isNotEmpty) {
+      final changes = {for (final entry in draftColumnNumbers.entries)
+        if (!automaticColumns.containsKey(entry.key) && draftColumnUnits[entry.key] == 'Percentual' &&
+            (convertedColumns || editedColumns.contains(entry.key))) entry.key: entry.value};
+      if (ops.tableColumnWidthsWithPercentages(columnWidths, changes) == null) {
+        return 'As larguras percentuais não deixam espaço para todas as colunas.';
+      }
+    }
+    if (automaticColumns.isNotEmpty) {
+      final preferences = {...initialColumnPreferences};
+      for (final entry in draftColumnNumbers.entries) {
+        if (convertedColumns || editedColumns.contains(entry.key)) {
+          preferences[entry.key] = {'type': draftColumnUnits[entry.key] == 'Percentual' ? 'pct' : 'dxa',
+            'value': entry.value};
+        }
+      }
+      if (ops.tableColumnWidthsWithoutPreferences(columnWidths, preferences,
+          automaticColumns.keys.toSet()) == null) {
+        return 'As larguras preferenciais não deixam espaço para a coluna automática.';
+      }
+    }
+    return null;
+  }
+  Map<int, int> pendingColumns(String unit) => {
+    for (final entry in draftColumnNumbers.entries)
+      if (!automaticColumns.containsKey(entry.key) &&
+          draftColumnUnits[entry.key] == unit &&
+          (convertedColumns || editedColumns.contains(entry.key)))
+        entry.key: entry.value,
+  };
   late OfficeDialog dialog;
   dialog = OfficeDialog(
     controller: controller,
@@ -395,15 +435,42 @@ void openTablePropertiesDialog(
       }
       if (key != 'previousColumn' && key != 'nextColumn') return;
       storeColumn(dialog.fieldValue('columnWidth') ?? '');
+      final error = validateColumns();
+      dialog.showValidationError(error);
+      if (error != null) { dialog.focusField('columnWidth'); return; }
+      // Previous/Next applies before changing the selection, as in Word.
+      // Cancel discards only the pending edit, not previously visited columns.
+      for (final entry in automaticColumns.entries) {
+        if (entry.value == null) {
+          clearedColumnDisplays.putIfAbsent(entry.key, () => columnWidths[entry.key]);
+        }
+      }
+      ops.applyTableProperties(controller.activeView.state, controller.dispatch,
+          columnWidthsTwips: pendingColumns('Centímetros'),
+          columnWidthPercentages: pendingColumns('Percentual'),
+          automaticColumnWidths: automaticColumns,
+          projectedColumnWidths: columnWidths,
+          availableTwips: availableWidth);
+      editedColumns.clear();
+      convertedColumns = false;
+      automaticColumns.clear();
+      initialColumnValues.addAll(draftColumnValues);
+      final currentMap = OfficeTableMap.of(controller.activeView.state.doc, map.tablePos);
+      for (var column = 0; column < map.columns; column++) {
+        final preference = _preferredColumnPreference(currentMap, column);
+        if (preference != null) initialColumnPreferences[column] = preference;
+      }
+      columnWidths = officeTableColumnWidths(controller.activeView.pageGraph,
+          map.tablePos, columns: map.columns);
       currentColumn = (currentColumn + (key == 'nextColumn' ? 1 : -1)) % map.columns;
-      if (automaticColumns.containsKey(currentColumn)) {
-        // Word shows the current grid width again when revisiting a cleared
-        // preference, while keeping the pending redistribution for confirmation.
-        final width = columnWidths[currentColumn];
-        automaticColumns[currentColumn] = width;
-        draftColumnNumbers[currentColumn] = width;
+      final clearedWidth = clearedColumnDisplays.remove(currentColumn);
+      if (clearedWidth != null) {
+        // Word revisits a cleared preference using the original displayed dxa
+        // width; confirming it is a separate change from the earlier clear.
+        automaticColumns[currentColumn] = clearedWidth;
+        draftColumnNumbers[currentColumn] = clearedWidth;
         draftColumnUnits[currentColumn] = 'Centímetros';
-        draftColumnValues[currentColumn] = _cm(width);
+        draftColumnValues[currentColumn] = _cm(clearedWidth);
       }
       columnUnit = draftColumnUnits[currentColumn]!;
       columnWidthEnabled = true;
@@ -428,35 +495,8 @@ void openTablePropertiesDialog(
       final error = rowError(values);
       if (error != null) return error;
       storeColumn(values['columnWidth'] ?? '');
-      for (final entry in draftColumnValues.entries) {
-        if (automaticColumns.containsKey(entry.key)) continue;
-        if (!convertedColumns && entry.value == initialColumnValues[entry.key]) continue;
-        final width = double.tryParse(entry.value.replaceAll(',', '.'));
-        if (width == null || !width.isFinite || width <= 0) {
-          return 'Informe uma largura maior que zero para a coluna ${entry.key + 1}.';
-        }
-      }
-      if (convertedColumns || editedColumns.isNotEmpty) {
-        final changes = {for (final entry in draftColumnNumbers.entries)
-          if (!automaticColumns.containsKey(entry.key) && draftColumnUnits[entry.key] == 'Percentual' &&
-              (convertedColumns || editedColumns.contains(entry.key))) entry.key: entry.value};
-        if (ops.tableColumnWidthsWithPercentages(columnWidths, changes) == null) {
-          return 'As larguras percentuais não deixam espaço para todas as colunas.';
-        }
-      }
-      if (automaticColumns.isNotEmpty) {
-        final preferences = {...initialColumnPreferences};
-        for (final entry in draftColumnNumbers.entries) {
-          if (convertedColumns || editedColumns.contains(entry.key)) {
-            preferences[entry.key] = {'type': draftColumnUnits[entry.key] == 'Percentual' ? 'pct' : 'dxa',
-              'value': entry.value};
-          }
-        }
-        if (ops.tableColumnWidthsWithoutPreferences(columnWidths, preferences,
-            automaticColumns.keys.toSet()) == null) {
-          return 'As larguras preferenciais não deixam espaço para a coluna automática.';
-        }
-      }
+      final columnError = validateColumns();
+      if (columnError != null) return columnError;
       if (values['tablePreferredWidthEnabled'] != 'true') return null;
       final width = double.tryParse(
           (values['tablePreferredWidth'] ?? '').replaceAll(',', '.'));
@@ -593,18 +633,8 @@ void openTablePropertiesDialog(
         // Disabled away from the initial row; unchanged controls are a no-op.
         repeatHeaderRows:
             changed('repeatHeader') ? values['repeatHeader'] == 'true' : null,
-        columnWidthsTwips: {
-          for (final entry in draftColumnNumbers.entries)
-            if (!automaticColumns.containsKey(entry.key) && draftColumnUnits[entry.key] == 'Centímetros' &&
-                (convertedColumns || editedColumns.contains(entry.key)))
-              entry.key: entry.value,
-        },
-        columnWidthPercentages: {
-          for (final entry in draftColumnNumbers.entries)
-            if (!automaticColumns.containsKey(entry.key) && draftColumnUnits[entry.key] == 'Percentual' &&
-                (convertedColumns || editedColumns.contains(entry.key)))
-              entry.key: entry.value,
-        },
+        columnWidthsTwips: pendingColumns('Centímetros'),
+        columnWidthPercentages: pendingColumns('Percentual'),
         automaticColumnWidths: automaticColumns,
         cellWidthTwips: changed('cellWidth') ? twips('cellWidth') : null,
         cellVerticalAlign: !changed('cellVerticalAlign')

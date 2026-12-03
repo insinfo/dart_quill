@@ -2144,7 +2144,7 @@ void main() {
     expect(officeTableColumnWidths(editor.view.pageGraph, 0, columns: 3), widths);
   });
 
-  test('Table Properties navigates columns circularly without applying drafts', () async {
+  test('Table Properties applies columns before circular navigation', () async {
     mount(paragraphs: 1);
     final doc = schema.node('doc', null, Fragment.from([
       schema.node('table', {'colWidths': [2268, 2268, 2268], 'word': {
@@ -2186,52 +2186,46 @@ void main() {
     action('previousColumn').click();
     expect(current(), '3 de 3');
     expect(web.document.activeElement, field('columnWidth'));
-    field('columnWidth').value = '3';
+    action('nextColumn').click();
+    expect(current(), '1 de 3');
+    expect(editor.state.doc.eq(original), isTrue);
+    field('columnWidth').value = '2';
     action('nextColumn').focus();
     key('Enter');
-    expect(current(), '1 de 3');
-    expect(web.document.activeElement, field('columnWidth'));
-    expect(editor.state.doc.eq(original), isTrue);
-    field('columnWidth').value = '2';
-    action('nextColumn').click();
-    field('columnWidth').value = '4';
-    action('previousColumn').click();
-    expect(field('columnWidth').value, '2');
-    key('Escape');
-    expect(editor.state.doc.eq(original), isTrue);
-    expectColumn(0);
-    open();
-    apply();
-    expect(editor.state.doc.eq(original), isTrue);
-    open();
-    field('columnWidth').value = '0';
-    action('nextColumn').click();
-    apply();
-    expect(nativeHost.querySelector('[role="alert"]')!.textContent, contains('coluna 1'));
-    expect(editor.state.doc.eq(original), isTrue);
-    action('previousColumn').click();
-    field('columnWidth').value = '2';
-    action('nextColumn').click();
+    final firstApplied = editor.state.doc;
+    expect(firstApplied.eq(original), isFalse);
+    expect(current(), '2 de 3');
     field('columnWidth').value = '4';
     action('nextColumn').click();
+    final secondApplied = editor.state.doc;
     field('columnWidth').value = '3';
-    apply();
-    expect(officeTableColumnWidths(editor.view.pageGraph, 0, columns: 3), [1512, 3024, 2268]);
+    key('Escape');
+    expect(editor.state.doc.eq(secondApplied), isTrue);
     expectColumn(2);
-    final changed = editor.state.doc;
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(firstApplied), isTrue);
     key('z', ctrl: true);
     expect(editor.state.doc.eq(original), isTrue);
     key('y', ctrl: true);
-    expect(editor.state.doc.eq(changed), isTrue);
+    key('y', ctrl: true);
+    expect(editor.state.doc.eq(secondApplied), isTrue);
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 4)));
     open();
-    expect(field('columnWidth').value, '3');
+    field('columnWidth').value = '0';
     action('nextColumn').click();
-    expect(field('columnWidth').value, '2');
-    action('nextColumn').click();
-    expect(field('columnWidth').value, '4');
-    action('nextColumn').click();
-    expect(field('columnWidth').value, '3');
-    key('Escape');
+    expect(current(), '1 de 3');
+    expect(nativeHost.querySelector('[role="alert"]')!.textContent, contains('coluna 1'));
+    expect(editor.state.doc.eq(secondApplied), isTrue);
+    field('columnWidth').value = '2';
+    action('previousColumn').click();
+    field('columnWidth').value = '3';
+    apply();
+    expectColumn(2);
+    final changed = editor.state.doc;
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(secondApplied), isTrue);
+    key('y', ctrl: true);
+    expect(editor.state.doc.eq(changed), isTrue);
     final loaded = PMNode.fromJSON(schema,
         OfficeDocxCodec(schema: schema).import(await editor.exportDocxAsync()).snapshot.body);
     expect(loaded.child(0).attrs['word']['width']['value'], 6804);
@@ -2352,6 +2346,8 @@ void main() {
     next();
     expect(field('columnWidth').value, '25');
     key('Escape');
+    expect(editor.state.doc.eq(doc), isFalse);
+    key('z', ctrl: true);
     expect(editor.state.doc.eq(doc), isTrue);
     open();
     expect(unit().value, 'Centímetros');
@@ -2384,7 +2380,9 @@ void main() {
     key('Escape');
     expect(editor.state.doc.eq(result), isTrue);
     key('z', ctrl: true);
+    key('z', ctrl: true);
     expect(editor.state.doc.eq(doc), isTrue);
+    key('y', ctrl: true);
     key('y', ctrl: true);
     expect(editor.state.doc.eq(result), isTrue);
   });
@@ -2458,8 +2456,10 @@ void main() {
       apply();
       expect(editor.state.doc.eq(changed), isTrue);
       key('z', ctrl: true);
+      if (revisited) key('z', ctrl: true);
       expect(editor.state.doc.eq(doc), isTrue);
       key('y', ctrl: true);
+      if (revisited) key('y', ctrl: true);
       expect(editor.state.doc.eq(changed), isTrue);
     });
   }
@@ -4545,6 +4545,75 @@ void main() {
         }
       });
     }
+  }
+
+  for (final inHeader in [false, true]) {
+    test('Column navigation commits percentages before Cancel header=$inHeader', () async {
+      mount(paragraphs: 1);
+      final table = schema.node('table', {'colWidths': [1701, 3402, 1701],
+        'word': {'layout': 'fixed', 'width': {'type': 'dxa', 'value': 6804}}}, Fragment.from([
+        schema.node('tableRow', null, Fragment.from([
+          for (final width in [1250, 2500, 1667]) schema.node('tableCell', {
+            'word': {'width': {'type': 'pct', 'value': width}}}, Fragment.from([
+            schema.node('paragraph', null, Fragment.from([schema.text('X')]))])),
+        ])),
+      ]));
+      if (inHeader) {
+        editor.headerFooter.enter(header: true, pageIndex: 0);
+        final v = editor.activeView;
+        v.dispatch(v.state.tr..replaceWith(0, v.state.doc.content.size, Fragment.from([table])));
+      } else {
+        editor.openDocument(schema.node('doc', null, Fragment.from([table])));
+      }
+      final view = editor.activeView;
+      view.dispatch(view.state.tr..setSelection(TextSelection.create(view.state.doc, 4)));
+      view.focus();
+      final original = view.state.doc;
+      final depth = history.undoDepth(view.state);
+      final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+      for (var i = 0; i < tabs.length; i++) {
+        final tab = tabs.item(i)! as web.HTMLElement;
+        if (tab.textContent == 'Tabela Layout') tab.click();
+      }
+      void action(String name) => (nativeHost.querySelector('[data-field="$name"]')! as web.HTMLElement).click();
+      void open() {
+        (nativeHost.querySelector('[title="Propriedades da Tabela"]')! as web.HTMLElement).click();
+        (nativeHost.querySelector('[data-tab="Coluna"]')! as web.HTMLElement).click();
+      }
+      open();
+      field('columnWidth').value = '30';
+      key('Escape');
+      expect(view.state.doc.eq(original), isTrue);
+      open();
+      field('columnWidth').value = '30';
+      action('nextColumn');
+      final first = view.state.doc;
+      expect(officeTableColumnWidths(view.pageGraph, 0, columns: 3), [2041, 3402, 1361]);
+      field('columnWidth').value = '40';
+      action('nextColumn');
+      final second = view.state.doc;
+      expect(officeTableColumnWidths(view.pageGraph, 0, columns: 3), [2041, 2722, 2041]);
+      field('columnWidth').value = '20';
+      key('Escape');
+      expect(view.state.doc.eq(second), isTrue);
+      expect(history.undoDepth(view.state), depth + 2);
+      editor.runCommand('undo');
+      expect(view.state.doc.eq(first), isTrue);
+      editor.runCommand('undo');
+      expect(view.state.doc.eq(original), isTrue);
+      editor.runCommand('redo');
+      editor.runCommand('redo');
+      expect(view.state.doc.eq(second), isTrue);
+      final imported = OfficeDocxCodec(schema: schema).import(await editor.exportDocxAsync()).snapshot;
+      final loaded = inHeader ? OfficeDocxCodec.regionOf(imported.headers, schema)!
+          : PMNode.fromJSON(schema, imported.body);
+      final loadedTable = loaded.child(0);
+      expect(loadedTable.attrs['colWidths'], [2041, 2722, 2041]);
+      for (var c = 0; c < 3; c++) {
+        expect(loadedTable.child(0).child(c).attrs['word']['width'],
+            {'type': 'pct', 'value': [1500, 2000, 1667][c]});
+      }
+    });
   }
 
   test('document boundary shortcuts reveal the real tail and preserve selection anchor', () async {
