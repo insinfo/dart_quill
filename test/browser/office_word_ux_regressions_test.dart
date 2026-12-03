@@ -161,20 +161,64 @@ void main() {
   void clickButton(String title) =>
       (nativeHost.querySelector('button[title="$title"]')! as web.HTMLElement).click();
 
+  test('menu Aa oferece cinco opções e preserva marcas, parágrafos e desfazer', () {
+    mount(paragraphs: 1);
+    final original = schema.node('doc', null, Fragment.from([
+      schema.node('paragraph', null, Fragment.from([
+        schema.text('oLÁ ', [schema.marks['bold']!.create()]),
+        schema.text('MUNDO. nOVA FRASE!', [schema.marks['background']!.create({'value': '#ffff00'})]),
+      ])),
+      schema.node('paragraph', null, Fragment.from([schema.text('OUTRO PARÁGRAFO')])),
+    ]));
+    for (final example in const [
+      ('Primeira letra da frase em maiúscula.', 'Olá mundo. Nova frase!', 'Outro parágrafo'),
+      ('minúscula', 'olá mundo. nova frase!', 'outro parágrafo'),
+      ('MAIÚSCULAS', 'OLÁ MUNDO. NOVA FRASE!', 'OUTRO PARÁGRAFO'),
+      ('Colocar Cada Palavra em Maiúscula.', 'Olá Mundo. Nova Frase!', 'Outro Parágrafo'),
+      ('aLTERNAR mAIÚSC./mINÚSC.', 'Olá mundo. Nova frase!', 'outro parágrafo'),
+    ]) {
+      editor.openDocument(original);
+      editor.view.dispatch(editor.state.tr..setSelection(
+        TextSelection.create(editor.state.doc, 1, editor.state.doc.content.size - 1)));
+      clickButton('Alternar maiúsculas/minúsculas');
+      final items = nativeHost.querySelectorAll('[role="menuitem"]');
+      expect(items.length, 5);
+      final item = nativeHost.querySelector('[role="menuitem"][aria-label="${example.$1}"]')! as web.HTMLElement;
+      item.click();
+      expect(editor.state.doc.childCount, 2);
+      expect(editor.state.doc.child(0).textContent, example.$2);
+      expect(editor.state.doc.child(1).textContent, example.$3);
+      expect(editor.state.doc.child(0).child(0).marks.single.type.name, 'bold');
+      expect(editor.state.doc.child(0).child(1).marks.single.type.name, 'background');
+      expect(editor.state.selection.empty, isFalse);
+      expect(nativeHost.querySelector('[role="menu"]'), isNull);
+      clickButton('Desfazer (Ctrl+Z)');
+      expect(editor.state.doc.toJSON(), original.toJSON());
+    }
+  });
+
   test('paleta de realce pinta seleção, remove cor e desfaz', () {
     mount(paragraphs: 1);
     editor.view.dispatch(editor.state.tr
       ..setSelection(TextSelection.create(editor.state.doc, 1, 5)));
-    clickButton('Cor do Realce do Texto');
+    clickButton('Opções de Cor do Realce do Texto');
     clickButton('#ffff00');
     web.Element firstRun() => nativeHost.querySelector('.dq-office-run')!;
     expect(firstRun().textContent, 'alfa');
     expect(web.window.getComputedStyle(firstRun()).backgroundColor, 'rgb(255, 255, 0)');
-    clickButton('Cor do Realce do Texto');
+    clickButton('Opções de Cor do Realce do Texto');
     clickButton('Sem cor');
     expect(web.window.getComputedStyle(firstRun()).backgroundColor, 'rgba(0, 0, 0, 0)');
     clickButton('Desfazer (Ctrl+Z)');
     expect(web.window.getComputedStyle(firstRun()).backgroundColor, 'rgb(255, 255, 0)');
+    clickButton('Opções de Cor do Realce do Texto');
+    clickButton('#00ff00');
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(TextSelection.create(editor.state.doc, 6, 10)));
+    clickButton('Cor do Realce do Texto');
+    final green = nativeHost.querySelectorAll('.dq-office-run');
+    expect((green.item(2)! as web.Element).textContent, 'beta');
+    expect(web.window.getComputedStyle(green.item(2)! as web.Element).backgroundColor, 'rgb(0, 255, 0)');
     expect(editor.state.doc.textContent, 'alfa beta 0 alfa');
   });
 

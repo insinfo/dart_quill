@@ -314,6 +314,27 @@
 
 .dq-office-colorwrap {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+}
+
+.dq-office-color-apply { position: relative; }
+/* A faixa colorida da fonte de ícones é substituída pela última cor usada. */
+.dq-office-color-apply .dq-icon { clip-path: inset(0 0 4px 0); }
+.dq-office-color-indicator {
+  position: absolute;
+  pointer-events: none;
+  bottom: 5px;
+  left: 8px;
+  right: 8px;
+  height: 3px;
+}
+.dq-office-color-dropdown {
+  min-width: 12px;
+  width: 12px;
+  padding: 0;
+  font-size: 10px;
 }
 
 /* A paleta vive no overlay: sem position/z-index próprios, o popup do
@@ -1475,6 +1496,13 @@
 
 .dq-office-menuwrap {
   display: inline-flex;
+}
+
+/* Dropdown compacto: ícone e seta na mesma linha, como no botão Aa. */
+.dq-office-btn-menu:not(.dq-office-btn-labeled) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 /* Botão de dropdown: a setinha do Word depois do rótulo. */

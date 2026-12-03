@@ -1314,6 +1314,34 @@ O `w:highlight` preservado nos metadados podia sobrescrever a marca editável re
 
 Limites: esta rodada confirma cor visível, remoção/desfazer e persistência. Ainda faltam a reprodução completa do botão dividido com a última cor escolhida do Word e testes exaustivos de realce combinado com sombreamento herdado. Não representa paridade completa.
 
+## Rodada 43 — menu Aa e botões divididos de cor (03/12/2026)
+
+### UX-111 — faltavam as cinco opções de maiúsculas/minúsculas: corrigido
+
+A captura enviada pelo usuário mostra o menu completo do Word. O editor tinha apenas um botão que trocava a seleção inteira entre caixa alta e baixa. Foi substituído por um dropdown com as cinco opções e os rótulos da referência: primeira letra da frase, minúsculas, MAIÚSCULAS, cada palavra e alternar caixa.
+
+A transformação agora percorre os trechos preservando suas marcas, objetos, parágrafos e células; mantém a seleção e constitui uma operação de desfazer. Com o cursor dentro de uma palavra, atua sobre essa palavra. Regressões cobrem acentos em português, frase atravessando trechos com formatações distintas, múltiplos parágrafos, tabela e expansão `straße → STRASSE` (incluindo consistência entre Dart VM e navegador).
+
+Teste manual: selecionei `pt`, abri o dropdown e apliquei MAIÚSCULAS. O resultado `PT` conservou fonte Courier New, negrito e realce. Desfazer restaurou o conteúdo original. O Chrome automatizado executou todas as cinco opções e verificou a preservação de marcas e parágrafos.
+
+### UX-112 — botões de cor sem indicador/última cor: corrigido
+
+Realce e cor da fonte agora possuem botão dividido: o ícone aplica a última cor usada e a seta abre a paleta. Ribbon e barra contextual compartilham essa preferência por editor. A faixa sob o ícone mostra a cor escolhida, substituindo a faixa fixa da fonte de ícones. Ajustado também o alinhamento da seta do menu Aa para ficar ao lado do ícone.
+
+Teste manual: escolhi verde para `PT` pela paleta e reapliquei a mesma cor em `New` clicando no ícone. Remoção, desfazer e os dois caminhos de aplicação foram verificados. O teste Chrome confirma a cor computada dos trechos, sem depender só da presença de uma marca no modelo.
+
+![Menu de maiúsculas e minúsculas](screenshots/ux-2026-12-02/menu-maiusculas-minusculas.png)
+
+![Indicador verde e botão dividido](screenshots/ux-2026-12-02/realce-botao-dividido.png)
+
+### Validação, publicação e pendências
+
+**660 testes passaram nesta rodada: 545 VM de UI/view/extensões e 115 Chrome.** Após o ajuste final de alinhamento/indicador, os dois testes dos controles foram repetidos e passaram. Análise estática sem problemas. Logs: `/tmp/dq43_units.log`, `/tmp/dq43_browser.log`, `/tmp/dq43_final_controls.log`, `/tmp/dq43_analyze.log`.
+
+A pedido do usuário, as alterações acumuladas até a rodada 42 foram commitadas e enviadas ao `origin/main` no commit `b6db665`. Esta rodada segue em um commit separado com o menu Aa, botões de cor, testes e evidências.
+
+Ainda pendentes: ciclo por Shift+F3, diferenças linguísticas de capitalização em idiomas além dos casos testados, modo de pincel de realce do Word quando não há seleção, navegação completa por teclado na paleta e as lacunas das rodadas anteriores. O dropdown e os botões corrigidos não significam que todos os recursos da Página Inicial estejam completos.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

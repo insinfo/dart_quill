@@ -11,6 +11,8 @@
 library;
 
 import 'dart:convert';
+import 'package:dart_quill/src/document_engine/ui/ribbon_actions.dart' as actions;
+
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -85,6 +87,37 @@ void main() {
       );
 
   int count(String selector) => host.querySelectorAll(selector).length;
+
+  test('conversão Aa preserva tabela e expansão Unicode, inclusive palavra no caret', () {
+    final current = mount(blocks: 1);
+    final doc = schema.node('doc', null, Fragment.from([
+      schema.node('table', null, Fragment.from([
+        schema.node('tableRow', null, Fragment.from([
+          for (final text in ['straße', 'ação'])
+            schema.node('tableCell', null, Fragment.from([
+              schema.node('paragraph', null, Fragment.from([
+                schema.text(text, [schema.marks['italic']!.create()]),
+              ])),
+            ])),
+        ])),
+      ])),
+    ]));
+    current.openDocument(doc);
+    current.view.dispatch(current.state.tr..setSelection(
+      TextSelection.create(current.state.doc, 4, current.state.doc.content.size - 4)));
+    actions.changeCase(current, actions.OfficeTextCase.upper);
+    final table = current.state.doc.firstChild!;
+    expect(table.type.name, 'table');
+    expect(table.firstChild!.childCount, 2);
+    expect(table.firstChild!.child(0).textContent, 'STRASSE');
+    expect(table.firstChild!.child(1).textContent, 'AÇÃO');
+    expect(table.firstChild!.firstChild!.firstChild!.firstChild!.marks.single.type.name, 'italic');
+    current.openDocument(schema.node('doc', null, Fragment.from([paragraph('uma PALAVRA aqui')])));
+    current.view.dispatch(current.state.tr..setSelection(TextSelection.create(current.state.doc, 7)));
+    actions.changeCase(current, actions.OfficeTextCase.lower);
+    expect(current.state.doc.textContent, 'uma palavra aqui');
+    expect(current.state.doc.textBetween(current.state.selection.from, current.state.selection.to), 'palavra');
+  });
 
   test('sumário inteiro reaplica estilos TOC por nível, inclusive nível novo', () {
     final current = mount(blocks: 1);

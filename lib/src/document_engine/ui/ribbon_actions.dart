@@ -246,19 +246,97 @@ void applyMarkColor(OfficeWordController c, String markName, String? color) {
   c.dispatch(tr);
 }
 
-/// Aa do Word (simplificado): alterna a seleção entre MAIÚSCULAS e
-/// minúsculas.
-void toggleCase(OfficeWordController c) {
+/// As cinco transformações do menu Aa do Word.
+enum OfficeTextCase { sentence, lower, upper, title, toggle }
+
+bool _isCaseWordCharacter(String character) =>
+    character.toLowerCase() != _caseUpper(character) ||
+    RegExp(r'[0-9\u0300-\u036f]').hasMatch(character);
+
+// Dart VM usa case mapping simples; no navegador ß já expande para SS.
+String _caseUpper(String text) => text.replaceAll('ß', 'ss').toUpperCase();
+
+/// Transforma só os trechos de texto: mantém marcas, objetos, parágrafos e
+/// células. Aplicar de trás para frente suporta expansões Unicode (ß → SS).
+void changeCase(OfficeWordController c, OfficeTextCase mode) {
   c.syncSelection();
   final state = c.activeView.state;
   final selection = state.selection;
-  if (selection.empty) return;
-  final text = state.doc.textBetween(selection.from, selection.to);
-  if (text.isEmpty) return;
-  final next =
-      text == text.toUpperCase() ? text.toLowerCase() : text.toUpperCase();
-  c.dispatch(state.tr..insertText(next, selection.from, selection.to));
+  if (selection is! TextSelection) return;
+  var from = selection.from;
+  var to = selection.to;
+  if (selection.empty) {
+    final cursor = selection.fromRes;
+    if (!cursor.parent.isTextblock) return;
+    final text = cursor.parent.textBetween(0, cursor.parent.content.size,
+        leafText: (_) => '\uFFFC');
+    var left = cursor.parentOffset;
+    var right = left;
+    while (left > 0 && _isCaseWordCharacter(text[left - 1])) {
+      left--;
+    }
+    while (right < text.length && _isCaseWordCharacter(text[right])) {
+      right++;
+    }
+    from = cursor.start() + left;
+    to = cursor.start() + right;
+  }
+  if (from == to) return;
+  final edits = <({int from, int to, String text, List<Mark> marks})>[];
+  var sentenceStart = true;
+  var wordStart = true;
+  PMNode? lastParent;
+  state.doc.nodesBetween(from, to, (node, pos, parent, index) {
+    if (!node.isText) {
+      if (node.isInline) wordStart = true;
+      return true;
+    }
+    if (!identical(lastParent, parent)) {
+      sentenceStart = true;
+      wordStart = true;
+      lastParent = parent;
+    }
+    final start = from > pos ? from : pos;
+    final end = to < pos + node.nodeSize ? to : pos + node.nodeSize;
+    final text = node.text!.substring(start - pos, end - pos);
+    final output = StringBuffer();
+    for (final rune in text.runes) {
+      final character = String.fromCharCode(rune);
+      final lower = character.toLowerCase();
+      final upper = _caseUpper(character);
+      final letter = lower != upper;
+      output.write(switch (mode) {
+        OfficeTextCase.lower => lower,
+        OfficeTextCase.upper => upper,
+        OfficeTextCase.toggle => character == upper ? lower : upper,
+        OfficeTextCase.title => wordStart ? upper : lower,
+        OfficeTextCase.sentence => sentenceStart ? upper : lower,
+      });
+      if (letter) sentenceStart = false;
+      if ('.!?'.contains(character)) sentenceStart = true;
+      wordStart = !_isCaseWordCharacter(character);
+    }
+    if (output.toString() != text) {
+      edits.add((from: start, to: end, text: output.toString(), marks: node.marks));
+    }
+    return false;
+  });
+  if (edits.isEmpty) return;
+  final tr = closeHistory(state.tr);
+  for (final edit in edits.reversed) {
+    tr.replaceWith(edit.from, edit.to, c.schema.text(edit.text, edit.marks));
+  }
+  // Mantém a seleção para aplicar outra opção, como no menu do Word.
+  final mappedFrom = tr.mapping.map(from, -1);
+  final mappedTo = tr.mapping.map(to, 1);
+  tr.setSelection(TextSelection.create(tr.doc,
+      selection.anchor <= selection.head ? mappedFrom : mappedTo,
+      selection.anchor <= selection.head ? mappedTo : mappedFrom));
+  c.dispatch(tr);
 }
+
+/// Compatibilidade com consumidores que usavam o comando antigo.
+void toggleCase(OfficeWordController c) => changeCase(c, OfficeTextCase.toggle);
 
 // -- grupo Parágrafo: entrelinha e espaçamento --------------------------------
 

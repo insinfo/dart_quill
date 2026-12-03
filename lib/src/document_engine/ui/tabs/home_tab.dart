@@ -83,9 +83,18 @@ List<DomElement> buildHomeTab(RibbonContext ctx) {
         kit.button(
             'A˅', 'Diminuir Fonte', () => actions.stepFontSize(c, up: false),
             icon: 'decfont'),
-        kit.button(
-            'Aa', 'Alternar maiúsculas/minúsculas', () => actions.toggleCase(c),
-            icon: 'change-case'),
+        menuButton(c, 'Aa', 'Alternar maiúsculas/minúsculas', 'home:case',
+            () => [
+              for (final entry in const [
+                ('Primeira letra da frase em maiúscula.', actions.OfficeTextCase.sentence),
+                ('minúscula', actions.OfficeTextCase.lower),
+                ('MAIÚSCULAS', actions.OfficeTextCase.upper),
+                ('Colocar Cada Palavra em Maiúscula.', actions.OfficeTextCase.title),
+                ('aLTERNAR mAIÚSC./mINÚSC.', actions.OfficeTextCase.toggle),
+              ])
+                OfficeMenuEntry(label: entry.$1,
+                    onSelect: () => actions.changeCase(c, entry.$2)),
+            ], icon: 'change-case'),
         kit.button(
             '⌫a', 'Limpar Toda a Formatação', () => actions.clearFormatting(c),
             icon: 'clearstyle'),
@@ -627,8 +636,11 @@ DomElement _column(OfficeDomKit kit, List<DomElement> buttons) {
   return column;
 }
 
-/// Botão de cor com PALETA: clique abre/fecha o popup de amostras; escolher
-/// uma aplica a marca ([mark]) na seleção. `null` = Automático/Sem cor.
+final _lastPaletteColors = Expando<Map<String, String?>>('officePaletteColors');
+
+/// Botão dividido: o ícone aplica a última cor; a seta abre a paleta.
+/// Escolher uma amostra aplica a marca ([mark]) e atualiza o indicador.
+/// `null` = Automático/Sem cor. Ribbon e quickbar compartilham a última cor.
 ///
 /// A paleta abre no [OfficeOverlay] — não mais escondida por classe dentro
 /// do grupo da ribbon, onde herdava recorte e ficava presa ao layout do
@@ -645,6 +657,18 @@ DomElement buildPaletteButton(RibbonContext ctx,
   final wrap = kit.el(
       'span', 'dq-office-colorwrap${extraClass == null ? '' : ' $extraClass'}');
   final group = 'palette:$mark';
+  final selected = _lastPaletteColors[controller] ??= <String, String?>{};
+  String? currentColor() => selected.containsKey(mark)
+      ? selected[mark] : (mark == 'background' ? '#ffff00' : '#000000');
+  final indicator = kit.el('span', 'dq-office-color-indicator');
+  void refreshColor() {
+    final color = currentColor();
+    indicator.setAttribute('style', color == null
+        ? 'background:linear-gradient(135deg,#fff 40%,#d13438 45%,#d13438 55%,#fff 60%);'
+        : 'background:$color;');
+  }
+  ctx.registerRefresh(refreshColor);
+  refreshColor();
 
   DomElement buildPalette() {
     final palette = kit.el('div', 'dq-office-palette');
@@ -658,6 +682,8 @@ DomElement buildPaletteButton(RibbonContext ctx,
         event.preventDefault();
         controller.overlay.closeGroup(group);
         controller.syncSelection();
+        selected[mark] = color;
+        refreshColor();
         actions.applyMarkColor(controller, mark, color);
       });
       palette.append(swatch);
@@ -665,11 +691,18 @@ DomElement buildPaletteButton(RibbonContext ctx,
     return palette;
   }
 
-  wrap.append(kit.button(text, title, () {
-    // Clicar de novo fecha — comportamento de toda galeria da ribbon.
+  final apply = kit.button(text, title, () {
+    controller.overlay.closeGroup(group);
+    actions.applyMarkColor(controller, mark, currentColor());
+  }, icon: icon, extraClass: 'dq-office-color-apply');
+  apply.append(indicator);
+  wrap.append(apply);
+  final dropdown = kit.button('▾', 'Opções de $title', () {
     if (controller.overlay.closeGroup(group)) return;
     controller.overlay.open(group, buildPalette(), anchor: wrap);
-  }, icon: icon));
+  }, extraClass: 'dq-office-color-dropdown');
+  dropdown.setAttribute('aria-haspopup', 'true');
+  wrap.append(dropdown);
   return wrap;
 }
 
