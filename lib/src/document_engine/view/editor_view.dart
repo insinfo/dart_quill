@@ -1660,7 +1660,9 @@ class OfficeEditorView {
     if (selection.empty) return false;
     final data = event.clipboardData;
     if (data == null) return false;
-    final payload = _clipboard.serialize(copiedSelection());
+    final payload = _clipboard.serialize(copiedSelection(),
+        defaultFontFamily: _composer.baseFontFamily,
+        defaultFontSizePt: _composer.baseFontSizePt);
     data.setData('text/plain', payload.text);
     data.setData('text/html', payload.html);
     return true;

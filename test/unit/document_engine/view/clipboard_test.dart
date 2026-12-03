@@ -80,6 +80,90 @@ void main() {
     });
   });
 
+  group('formatação interoperável', () {
+    String external(String html) => html.replaceFirst(
+        RegExp(r' data-dq-office-slice="[^"]*"'), '');
+    test('cor, realce, fonte, tamanho e espaçamento sobrevivem sem metadados internos', () {
+      final marks = [
+        schema.marks['bold']!.create(),
+        schema.marks['color']!.create({'value': '#c00000'}),
+        schema.marks['background']!.create({'value': '#ffff00'}),
+        schema.marks['font']!.create({'value': 'Times New Roman'}),
+        schema.marks['size']!.create({'value': '18'}),
+        schema.marks['letterSpacing']!.create({'twips': -10}),
+      ];
+      final payload = clipboard.serialize(Slice(Fragment.from([paragraph('ação', marks)]), 0, 0));
+      final html = external(payload.html);
+      expect(html, contains('background-color:#ffff00'));
+      expect(html, contains('color:#c00000'));
+      final parsed = clipboard.parse(html: html, schema: schema)!;
+      final restored = parsed.content.firstChild!.firstChild!.marks;
+      dynamic value(String name, [String key = 'value']) => restored.firstWhere((m) => m.type.name == name).attrs[key];
+      expect(value('color'), '#c00000');
+      expect(value('background'), '#ffff00');
+      expect(value('font'), 'Times New Roman');
+      expect(double.parse(value('size') as String), 18);
+      expect(value('letterSpacing', 'twips'), -10);
+      expect(restored.any((m) => m.type.name == 'bold'), isTrue);
+    });
+
+    test('defaults do compositor e fonte herdada do parágrafo acompanham a cópia externa', () {
+      final slice = Slice(Fragment.from([
+        paragraph('padrão'),
+        schema.node('paragraph', {'style': {'family': 'Georgia', 'sizePt': 20}}, Fragment.from([schema.text('herdado')])),
+      ]), 0, 0);
+      final payload = clipboard.serialize(slice, defaultFontFamily: 'Arial', defaultFontSizePt: 12);
+      final parsed = clipboard.parse(html: external(payload.html), schema: schema)!;
+      final first = parsed.content.child(0).firstChild!.marks;
+      final second = parsed.content.child(1).firstChild!.marks;
+      expect(first.firstWhere((m) => m.type.name == 'font').attrs['value'], 'Arial');
+      expect(first.firstWhere((m) => m.type.name == 'size').attrs['value'], '12.0');
+      expect(second.firstWhere((m) => m.type.name == 'font').attrs['value'], 'Georgia');
+      expect(second.firstWhere((m) => m.type.name == 'size').attrs['value'], '20.0');
+    });
+
+    test('spans adjacentes continuam no mesmo parágrafo e estilos internos substituem os externos', () {
+      final parsed = clipboard.parse(html: '<div style="font-family:Arial;color:#0070c0"><p><b>um<span style="font-weight:normal;color:#c00000">dois</span>três</b></p></div>', schema: schema)!;
+      expect(parsed.content.childCount, 1);
+      final p = parsed.content.firstChild!;
+      expect(p.textContent, 'umdoistrês');
+      expect(p.childCount, 3);
+      expect(p.child(0).marks.any((m) => m.type.name == 'bold'), isTrue);
+      expect(p.child(1).marks.any((m) => m.type.name == 'bold'), isFalse);
+      expect(p.child(1).marks.firstWhere((m) => m.type.name == 'opaqueAttrs').attrs['attrs'], containsPair('wordBold', false));
+      expect(p.child(1).marks.firstWhere((m) => m.type.name == 'color').attrs['value'], '#c00000');
+      expect(p.child(2).marks.firstWhere((m) => m.type.name == 'color').attrs['value'], '#0070c0');
+    });
+
+    test('quebra manual sobrevive no texto puro e no HTML externo', () {
+      final slice = Slice(Fragment.from([schema.node('paragraph', null, Fragment.from([
+        schema.text('primeira'), schema.node('hardBreak'), schema.text('segunda'),
+      ])), paragraph('terceira')]), 0, 0);
+      final payload = clipboard.serialize(slice);
+      expect(payload.text, 'primeira\nsegunda\nterceira');
+      expect(payload.html, contains('primeira<br>segunda'));
+      final parsed = clipboard.parse(html: external(payload.html), schema: schema)!;
+      expect(parsed.content.childCount, 2);
+      expect(parsed.content.firstChild!.child(1).type.name, 'hardBreak');
+      expect(parsed.content.firstChild!.childCount, 3);
+    });
+
+    test('HTML externo aceita unidades CSS, realce do Word e índices sem importar scripts', () {
+      final parsed = clipboard.parse(html: '<p style="font-size:24px;font-style:italic;mso-highlight:yellow">x<sup>2</sup><sub>3</sub><span style="vertical-align:baseline;text-decoration:underline line-through;letter-spacing:-0.5pt">y</span><script>alert(1)</script></p>', schema: schema)!;
+      final p = parsed.content.firstChild!;
+      expect(p.textContent, 'x23y');
+      expect(p.firstChild!.marks.firstWhere((m) => m.type.name == 'size').attrs['value'], '18.0');
+      expect(p.firstChild!.marks.firstWhere((m) => m.type.name == 'background').attrs['value'], 'yellow');
+      expect(p.child(1).marks.firstWhere((m) => m.type.name == 'script').attrs['value'], 'super');
+      expect(p.child(2).marks.firstWhere((m) => m.type.name == 'script').attrs['value'], 'sub');
+      expect(p.child(3).marks.map((m) => m.type.name), containsAll(['underline', 'strike', 'letterSpacing']));
+      final payload = clipboard.serialize(parsed);
+      final again = clipboard.parse(html: external(payload.html), schema: schema)!.content.firstChild!;
+      expect(again.child(1).marks.firstWhere((m) => m.type.name == 'script').attrs['value'], 'super');
+      expect(again.child(2).marks.firstWhere((m) => m.type.name == 'script').attrs['value'], 'sub');
+    });
+  });
+
   group('round-trip interno', () {
     Slice roundTrip(Slice slice) {
       final payload = clipboard.serialize(slice);

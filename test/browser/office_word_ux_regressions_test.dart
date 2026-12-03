@@ -695,6 +695,64 @@ void main() {
     expect(editor.state.doc.toJSON(), before);
   });
 
+  test('external clipboard keeps inline colors fonts and manual line breaks in rendered text', () {
+    mount(paragraphs: 1);
+    final source = schema.node('doc', null, Fragment.from([
+      schema.node('paragraph', null, Fragment.from([
+        schema.text('Colorido', [schema.marks['color']!.create({'value': '#c00000'}), schema.marks['background']!.create({'value': '#ffff00'}), schema.marks['font']!.create({'value': 'Times New Roman'}), schema.marks['size']!.create({'value': '18'})]),
+        schema.node('hardBreak'), schema.text('Linha dois'),
+      ])),
+    ]));
+    editor.openDocument(source);
+    editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+    editor.view.focus();
+    final copied = web.DataTransfer();
+    web.document.activeElement!.dispatchEvent(web.ClipboardEvent('copy', web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: copied)));
+    expect(copied.getData('text/plain'), 'Colorido\nLinha dois');
+    final external = copied.getData('text/html').replaceFirst(RegExp(r' data-dq-office-slice="[^"]*"'), '');
+    editor.openDocument(schema.node('doc', null, Fragment.from([schema.node('paragraph')])));
+    editor.view.focus();
+    final incoming = web.DataTransfer()..setData('text/html', external);
+    web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste', web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: incoming)));
+    final run = nativeHost.querySelector('.dq-office-run')!;
+    final style = web.window.getComputedStyle(run);
+    expect(style.color, 'rgb(192, 0, 0)');
+    expect(style.backgroundColor, 'rgb(255, 255, 0)');
+    expect(style.fontFamily, contains('Times New Roman'));
+    expect(style.fontSize, '24px');
+    final plain = web.window.getComputedStyle(nativeHost.querySelectorAll('.dq-office-run').item(1) as web.Element);
+    expect(plain.fontFamily, contains('Arial'));
+    expect(plain.fontSize, '16px');
+    expect(nativeHost.querySelectorAll('.dq-office-page-content .dq-office-line').length, 2);
+    expect(editor.state.doc.firstChild!.child(1).type.name, 'hardBreak');
+    key('z', ctrl: true);
+    expect(editor.state.doc.textContent, isEmpty);
+  });
+
+  test('copy and cut use model content for backward selection between page editables', () {
+    mount(paragraphs: 350);
+    final original = editor.state.doc;
+    final line = editor.view.host.querySelector('.dq-office-page[data-page="0"] .dq-office-page-content')!.querySelectorAll('.dq-office-line').last;
+    final edge = const OfficeDomPositionMap().modelPositionAt(line, line.childNodes.length)!;
+    final next = Selection.findFrom(original.resolve(original.resolve(edge).after()), 1, true)!.head;
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(original, next + 4, edge - 4)));
+    editor.view.focus();
+    final data = web.DataTransfer();
+    final copy = web.ClipboardEvent('copy', web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: data));
+    web.document.activeElement!.dispatchEvent(copy);
+    expect(copy.defaultPrevented, isTrue);
+    expect(data.getData('text/plain'), 'alfa\nalfa');
+    expect(editor.state.doc.eq(original), isTrue);
+    expect(editor.state.selection.anchor, next + 4);
+    final cut = web.ClipboardEvent('cut', web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: data));
+    web.document.activeElement!.dispatchEvent(cut);
+    expect(cut.defaultPrevented, isTrue);
+    expect(data.getData('text/plain'), 'alfa\nalfa');
+    expect(editor.state.doc.content.size, original.content.size - (next + 4 - (edge - 4)));
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(original), isTrue);
+  });
+
   test('backward native selection retains its anchor through projection and repeated word navigation', () {
     mount(paragraphs: 350);
     nativeHost.style.height = '600px';

@@ -22,6 +22,7 @@ import 'package:html/parser.dart' as html_parser;
 
 import '../model/index.dart';
 import '../office/text_box_identity.dart';
+import '../office/run_formatting.dart';
 
 /// O atributo que carrega o recorte serializado no HTML copiado.
 const String officeSliceAttribute = 'data-dq-office-slice';
@@ -39,13 +40,19 @@ class OfficeClipboard {
 
   // -- modelo → área de transferência ---------------------------------------
 
-  OfficeClipboardPayload serialize(Slice slice) {
-    final text =
-        slice.content.textBetween(0, slice.content.size, blockSeparator: '\n');
+  OfficeClipboardPayload serialize(Slice slice,
+      {String? defaultFontFamily, double? defaultFontSizePt}) {
+    final text = slice.content.textBetween(0, slice.content.size,
+        blockSeparator: '\n',
+        leafText: (node) => node.type.name == 'hardBreak' ? '\n' : '');
     final buffer = StringBuffer()
       ..write('<div $officeSliceAttribute="')
       ..write(_escapeAttribute(jsonEncode(slice.toJSON())))
-      ..write('">');
+      ..write('"');
+    final defaults = _fontCss(defaultFontFamily, defaultFontSizePt);
+    if (defaults.isNotEmpty)
+      buffer.write(' style="${_escapeAttribute(defaults.join(';'))}"');
+    buffer.write('>');
     for (var i = 0; i < slice.content.childCount; i++) {
       _writeNode(buffer, slice.content.child(i));
     }
@@ -58,8 +65,16 @@ class OfficeClipboard {
       _writeText(buffer, node);
       return;
     }
+    if (node.type.name == 'hardBreak') {
+      buffer.write('<br>');
+      return;
+    }
     final tag = _blockTag(node);
-    buffer.write('<$tag>');
+    final raw = node.attrs['style'];
+    final styles =
+        raw is Map ? _fontCss(raw['family'], raw['sizePt']) : <String>[];
+    buffer.write(
+        '<$tag${styles.isEmpty ? '' : ' style="${_escapeAttribute(styles.join(';'))}"'}>');
     for (var i = 0; i < node.childCount; i++) {
       _writeNode(buffer, node.child(i));
     }
@@ -82,6 +97,11 @@ class OfficeClipboard {
           open.add('span');
         }
         continue;
+      }
+      final styles = _markCss(mark);
+      if (styles.isNotEmpty) {
+        buffer.write('<span style="${_escapeAttribute(styles.join(';'))}">');
+        open.add('span');
       }
       final tag = _markTag(mark);
       if (tag == null) continue;
@@ -113,6 +133,11 @@ class OfficeClipboard {
         'strike' => 's',
         'code' => 'code',
         'link' => 'a',
+        'script' => mark.attrs['value'] == 'sub'
+            ? 'sub'
+            : mark.attrs['value'] == 'super'
+                ? 'sup'
+                : null,
         _ => null,
       };
 
@@ -202,9 +227,15 @@ class OfficeClipboard {
       if (child is! h.Element) continue;
 
       final tag = child.localName?.toLowerCase() ?? '';
-      final mark = _markFor(tag, child, schema);
-      if (mark != null) {
-        pending.addAll(_inlineOf(child, schema, [...marks, mark]));
+      if (const {'script', 'style', 'template'}.contains(tag)) continue;
+      if (tag == 'br') {
+        final type = schema.nodes['hardBreak'];
+        if (type != null) pending.add(type.create());
+        continue;
+      }
+      final childMarks = _marksFor(tag, child, schema, marks);
+      if (_inlineTags.contains(tag)) {
+        pending.addAll(_inlineOf(child, schema, childMarks));
         continue;
       }
 
@@ -213,12 +244,12 @@ class OfficeClipboard {
         // Container desconhecido (div, section, table...): desce nele em vez
         // de descartar o conteúdo.
         flushInline();
-        _collectBlocks(child, schema, blocks, marks);
+        _collectBlocks(child, schema, blocks, childMarks);
         continue;
       }
 
       flushInline();
-      final inline = _inlineOf(child, schema, marks);
+      final inline = _inlineOf(child, schema, childMarks);
       if (inline.isEmpty && block != 'paragraph') continue;
       blocks.add(schema.node(
         block,
@@ -239,11 +270,180 @@ class OfficeClipboard {
       }
       if (child is! h.Element) continue;
       final tag = child.localName?.toLowerCase() ?? '';
-      final mark = _markFor(tag, child, schema);
+      if (const {'script', 'style', 'template'}.contains(tag)) continue;
+      if (tag == 'br') {
+        final type = schema.nodes['hardBreak'];
+        if (type != null) result.add(type.create());
+        continue;
+      }
       result.addAll(
-          _inlineOf(child, schema, mark == null ? marks : [...marks, mark]));
+          _inlineOf(child, schema, _marksFor(tag, child, schema, marks)));
     }
     return result;
+  }
+
+  static List<String> _fontCss(dynamic family, dynamic size) => [
+        if (family is String && family.trim().isNotEmpty)
+          'font-family:"${family.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll(RegExp(r'[\r\n\f]'), ' ')}"',
+        if (_points(size) != null) 'font-size:${_points(size)}pt',
+      ];
+
+  static String? _color(dynamic value) {
+    final text = '$value'.trim();
+    return RegExp(r'^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+|rgba?\([\d.,%\s]+\))$')
+            .hasMatch(text)
+        ? text
+        : null;
+  }
+
+  static double? _points(dynamic value) {
+    final match = RegExp(r'^([\d.]+)\s*(pt|px)?$', caseSensitive: false)
+        .firstMatch('$value'.trim());
+    if (match == null) return null;
+    final number = double.tryParse(match[1]!);
+    if (number == null || !number.isFinite || number <= 0) return null;
+    return match[2]?.toLowerCase() == 'px' ? number * 0.75 : number;
+  }
+
+  static List<String> _markCss(Mark mark) {
+    final value = mark.attrs['value'];
+    switch (mark.type.name) {
+      case 'color':
+      case 'background':
+        final color = _color(value);
+        return color == null
+            ? []
+            : [
+                '${mark.type.name == 'color' ? 'color' : 'background-color'}:$color'
+              ];
+      case 'font':
+        if (value is! String || value.trim().isEmpty) return [];
+        final family = value
+            .replaceAll('\\', '\\\\')
+            .replaceAll('"', '\\"')
+            .replaceAll(RegExp(r'[\r\n\f]'), ' ');
+        return ['font-family:"$family"'];
+      case 'size':
+        final size = _points(value);
+        return size == null ? [] : ['font-size:${size}pt'];
+      case 'letterSpacing':
+        final twips = mark.attrs['twips'];
+        return twips is num && twips.isFinite
+            ? ['letter-spacing:${twips / 20}pt']
+            : [];
+      default:
+        return [];
+    }
+  }
+
+  static const _inlineTags = {
+    'span',
+    'font',
+    'strong',
+    'b',
+    'em',
+    'i',
+    'u',
+    's',
+    'strike',
+    'del',
+    'code',
+    'a',
+    'sub',
+    'sup',
+    'mark'
+  };
+
+  static List<Mark> _marksFor(
+      String tag, h.Element element, Schema schema, List<Mark> inherited) {
+    var marks = List<Mark>.of(inherited);
+    void set(String name, dynamic value) {
+      final type = schema.marks[name];
+      if (type == null) return;
+      marks = type.removeFromSet(marks);
+      if (value != null) marks = type.create({'value': value}).addToSet(marks);
+    }
+
+    final semantic = _markFor(tag, element, schema);
+    if (semantic != null) marks = semantic.addToSet(marks);
+    if (tag == 'sub' || tag == 'sup')
+      set('script', tag == 'sub' ? 'sub' : 'super');
+    if (tag == 'mark') set('background', '#ffff00');
+    if (tag == 'font') {
+      final color = _color(element.attributes['color']);
+      if (color != null && element.attributes.containsKey('color'))
+        set('color', color);
+      final face = element.attributes['face'];
+      if (face != null) set('font', face);
+    }
+    final css = <String, String>{};
+    for (final declaration in (element.attributes['style'] ?? '').split(';')) {
+      final colon = declaration.indexOf(':');
+      if (colon <= 0) continue;
+      css[declaration.substring(0, colon).trim().toLowerCase()] = declaration
+          .substring(colon + 1)
+          .trim()
+          .replaceFirst(RegExp(r'\s*!important$', caseSensitive: false), '');
+    }
+    final font = css['font-family'];
+    if (font != null && font.isNotEmpty) {
+      var family = font.split(',').first.trim();
+      if ((family.startsWith('"') && family.endsWith('"')) ||
+          (family.startsWith("'") && family.endsWith("'")))
+        family = family.substring(1, family.length - 1);
+      if (family.isNotEmpty) set('font', family);
+    }
+    final size = _points(css['font-size']);
+    if (size != null) set('size', size.toString());
+    for (final pair in [
+      ('color', 'color'),
+      ('background-color', 'background'),
+      ('mso-highlight', 'background')
+    ]) {
+      final color = css[pair.$1];
+      if (color == null || _color(color) == null) continue;
+      set(pair.$2, color.toLowerCase() == 'transparent' ? null : color);
+    }
+    void flag(String name, bool value) {
+      if (schema.marks[name] == null) return;
+      marks = officeSetRunFlag(schema, marks, name, value);
+    }
+
+    final weight = css['font-weight']?.toLowerCase();
+    if (weight == 'normal' || weight == '400') flag('bold', false);
+    if (weight == 'bold' ||
+        weight == 'bolder' ||
+        (int.tryParse(weight ?? '') ?? 0) >= 600) flag('bold', true);
+    final italic = css['font-style']?.toLowerCase();
+    if (italic == 'normal') flag('italic', false);
+    if (italic == 'italic' || italic == 'oblique') flag('italic', true);
+    final decoration =
+        (css['text-decoration-line'] ?? css['text-decoration'])?.toLowerCase();
+    if (decoration != null) {
+      if (decoration == 'none') {
+        flag('underline', false);
+        flag('strike', false);
+      }
+      if (decoration.contains('underline')) flag('underline', true);
+      if (decoration.contains('line-through')) flag('strike', true);
+    }
+    final vertical = css['vertical-align']?.toLowerCase();
+    if (vertical == 'sub' || vertical == 'super') set('script', vertical);
+    if (vertical == 'baseline') set('script', null);
+    final spacing = css['letter-spacing'];
+    if (spacing != null) {
+      final match = RegExp(r'^(-?[\d.]+)\s*(pt|px)$', caseSensitive: false)
+          .firstMatch(spacing);
+      final amount = match == null ? null : double.tryParse(match[1]!);
+      final type = schema.marks['letterSpacing'];
+      if (amount != null && amount.isFinite && type != null) {
+        marks = type.create({
+          'twips':
+              (amount * (match![2]!.toLowerCase() == 'px' ? 15 : 20)).round()
+        }).addToSet(marks);
+      }
+    }
+    return marks;
   }
 
   static Mark? _markFor(String tag, h.Element element, Schema schema) {

@@ -1769,6 +1769,38 @@ Depois da correção, Option+→ saiu de “geração do PDF.” e chegou ao off
 
 A cobertura desta rodada é de navegação em texto da esquerda para a direita, com as sequências e caracteres descritos acima. Não foi certificada a segmentação linguística de chinês/japonês/tailandês, movimento visual em RTL, todas as combinações de pontuação/símbolos, salto a partir de seleção não vazia sem Shift, nem tabelas mescladas/objetos na fronteira. A variante Ctrl foi exercitada em Chrome; a comparação nativa foi Word para Mac. O Range nativo do navegador pode devolver string vazia entre contenteditables, embora seus endpoints e o realce do modelo estejam corretos; esta rodada verificou os endpoints e o realce, sem afirmar correção de todas as operações nativas externas sobre essa seleção. A paridade integral com o Word permanece em andamento.
 
+## Rodada 59 — copiar/colar formatação em outros aplicativos (03/12/2026)
+
+### Copiar e recortar entre páginas: verificados
+
+A investigação partiu da string vazia que o Range nativo pode devolver entre `contenteditable`s. Na demonstração, copiar do fim da página 1 até o fim de “Parágrafo” na página 2 entregou `\nParágrafo` em `text/plain`, além de HTML. Copiar/recortar para trás entregou o trecho correto, e Cmd+Z restaurou o conteúdo. A implementação usa o recorte do modelo, não `Selection.toString()`. Foi acrescentada regressão Chrome para cópia e recorte de uma seleção invertida entre páginas, incluindo conteúdo exato, âncora e undo.
+
+### UX-143 — cor, realce e fonte perdidos na cópia externa: corrigido
+
+Selecionei “Texto com cor e realce”, apliquei negrito, amarelo e vermelho. A projeção mostrava essas propriedades, mas o HTML enviado à área de transferência era apenas `<p><strong>Texto com cor e realce</strong></p>`. A cópia interna preservava os dados no atributo privado do Slice, mascarando a perda para aplicativos que só leem o HTML comum.
+
+A serialização externa agora inclui cor, realce, família, tamanho em pontos, espaçamento entre letras e tags de subscrito/sobrescrito. Mantém o recorte interno para o round-trip exato no Quill. Fonte/tamanho padrão do compositor acompanham o contêiner HTML; família e tamanho resolvidos no estilo de cada parágrafo também são emitidos. Marcas explícitas continuam prevalecendo sobre os valores herdados.
+
+A primeira comparação no Word confirmou vermelho/amarelo/negrito, mas revelou Times New Roman no lugar de Arial, pois o HTML ainda não declarava a fonte padrão. Após incluir os valores do compositor, uma nova colagem em documento temporário no Word mostrou **Arial 12, negrito, vermelho e realce amarelo**, confirmados pela ribbon e pela captura. Nenhum documento original foi alterado; os dois documentos temporários foram fechados sem salvar.
+
+![HTML do editor colado no Word com Arial, vermelho e realce amarelo](screenshots/ux-2026-12-02/word-colagem-cor-realce.png)
+
+### UX-144 — HTML externo descartava estilos e separava spans em parágrafos: corrigido
+
+O parser reconhecia apenas algumas tags semânticas; não lia os estilos de `span` e tratava um span solto como contêiner de blocos. Agora acumula e substitui marcas conforme a hierarquia de elementos, preservando spans adjacentes no mesmo parágrafo. Aceita fonte, tamanho pt/px, cor, realce (`background-color` e `mso-highlight`), peso/itálico, sublinhado/tachado, posição sub/super e espaçamento de letras. Valores explícitos `normal` e `none` removem as marcas herdadas correspondentes; os flags negativos continuam representados no modelo. Tags não visuais como `script` e `style` não viram texto do documento.
+
+A verificação no navegador colou de volta o HTML copiado após retirar o atributo interno: a projeção manteve Arial 16 px (12 pt), vermelho RGB(192,0,0) e amarelo RGB(255,255,0). Essa verificação usa o HTML externo do editor; não equivale a uma certificação de todos os formatos de clipboard produzidos pelo Word.
+
+### UX-145 — quebra manual de linha desaparecia da área de transferência: corrigido
+
+`hardBreak` não era representado no texto puro e virava um elemento vazio no HTML. Agora sai como nova linha em `text/plain` e `<br>` no HTML, que o parser converte novamente em `hardBreak`. O teste Chrome confirmou duas linhas visuais dentro do mesmo parágrafo após copiar e colar sem metadados internos; desfazer removeu a colagem inteira.
+
+### Validação e limites
+
+**851 testes passaram: 694 VM e 157 Chrome**, com execução serial no navegador. Cinco novas regressões VM cobrem estilos inline sem metadados privados, defaults e fonte herdada, spans adjacentes/precedência, quebra manual e CSS com sub/super. Duas novas regressões Chrome cobrem cópia/colagem externa com aparência medida no DOM e undo, e copiar/recortar seleção invertida entre páginas. A análise estática não apontou problemas. Logs finais: `/tmp/dq59_clipboard.log`, `/tmp/dq59_focus.log`, `/tmp/dq59_browser.log`, `/tmp/dq59_units.log`, `/tmp/dq59_analyze.log`.
+
+Permanecem pendentes a estrutura externa de tabelas/listas/imagens/caixas, alinhamento/recuos/entrelinha e toda a cascata de estilos de parágrafo, CSS por classes/folhas externas, temas e formatos de clipboard não HTML. Fonte/tamanho resolvidos do parágrafo estão cobertos; isso não certifica todas as propriedades herdadas. Esta rodada não declara equivalência completa da colagem com o Word nem da importação de HTML arbitrário.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
