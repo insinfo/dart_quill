@@ -340,6 +340,80 @@ void main() {
     }
   });
 
+  for (final width in [420, 1500]) {
+    test('Ribbon keyboard focus reveals home gallery width=$width', () async {
+      mount(paragraphs: 1);
+      nativeHost.style.width = '${width}px';
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 1, 5)));
+      final original = editor.state.doc;
+      final selected = editor.state.selection;
+      final depth = history.undoDepth(editor.state);
+      final track = nativeHost.querySelector('.dq-office-stylegallery-track')!;
+      final body = nativeHost.querySelector('.dq-office-ribbon-content')!;
+      final cards = track.querySelectorAll('button');
+      void reveal(int index) {
+        final card = cards.item(index)! as web.HTMLElement;
+        // The editor must reveal the target even when browser auto-scroll is
+        // suppressed. Native Tab and Shift+Tab are also checked manually.
+        card.focus(web.FocusOptions(preventScroll: true));
+        final rect = card.getBoundingClientRect();
+        final gallery = track.getBoundingClientRect();
+        final ribbon = body.getBoundingClientRect();
+        expect(rect.left, greaterThanOrEqualTo(gallery.left - 1));
+        expect(rect.right, lessThanOrEqualTo(gallery.right + 1));
+        final left = nativeHost.querySelector('.dq-office-ribbon-paddle-left')!.getBoundingClientRect();
+        final right = nativeHost.querySelector('.dq-office-ribbon-paddle-right')!.getBoundingClientRect();
+        expect(rect.left, greaterThanOrEqualTo(ribbon.left + (left.width > 0 ? 24 : 0) - 1));
+        expect(rect.right, lessThanOrEqualTo(ribbon.right - (right.width > 0 ? 24 : 0) + 1));
+      }
+      for (var i = 0; i < cards.length; i++) reveal(i);
+      expect(track.scrollLeft, greaterThan(0));
+      for (var i = cards.length - 1; i >= 0; i--) reveal(i);
+      expect(track.scrollLeft, 0);
+      expect(editor.state.doc.eq(original), isTrue);
+      expect(editor.state.selection.eq(selected), isTrue);
+      expect(history.undoDepth(editor.state), depth);
+    });
+  }
+
+  for (final collapsed in [false, true]) {
+    test('Ribbon keyboard focus reveals table gallery collapsed=$collapsed', () async {
+      mount(paragraphs: 1);
+      nativeHost.style.width = '1400px';
+      final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+      for (var i = 0; i < tabs.length; i++) {
+        final tab = tabs.item(i)! as web.HTMLElement;
+        if (tab.textContent == 'Inserir') tab.click();
+      }
+      (nativeHost.querySelector('[title="Tabela"]')! as web.HTMLElement).click();
+      (nativeHost.querySelector('.dq-office-gridcell[data-rows="2"][data-columns="2"]')! as web.HTMLElement).click();
+      nativeHost.style.width = collapsed ? '560px' : '1400px';
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      if (collapsed) {
+        (nativeHost.querySelector('[title="Expandir Estilos de Tabela"]')! as web.HTMLElement).click();
+      }
+      final original = editor.state.doc;
+      final selected = editor.state.selection;
+      final depth = history.undoDepth(editor.state);
+      final track = nativeHost.querySelector('.dq-office-table-gallery-track')!;
+      final cards = track.querySelectorAll('[data-table-style-id]');
+      expect(cards.length, 6);
+      for (final index in [5, 0, 4, 1]) {
+        final card = cards.item(index)! as web.HTMLElement;
+        card.focus(web.FocusOptions(preventScroll: true));
+        final rect = card.getBoundingClientRect();
+        final bounds = track.getBoundingClientRect();
+        expect(rect.left, greaterThanOrEqualTo(bounds.left - 1));
+        expect(rect.right, lessThanOrEqualTo(bounds.right + 1));
+      }
+      if (collapsed) expect(nativeHost.querySelector('.dq-office-ribbon-group-panel'), isNotNull);
+      expect(editor.state.doc.eq(original), isTrue);
+      expect(editor.state.selection.eq(selected), isTrue);
+      expect(history.undoDepth(editor.state), depth);
+    });
+  }
+
   test('Insert collapses header group and retains nested commands after resize', () async {
     mount(paragraphs: 1);
     nativeHost.style.width = '600px';

@@ -3840,6 +3840,26 @@ Seis regressões Chrome cobrem os menus de Fonte e Parágrafo nas situações de
 
 Esta rodada corrige a navegação de cancelamento nos menus compartilhados da faixa; não certifica todos os popups e diálogos nem todos os pontos de corte visuais do Word. A compactação de grupos não implementados, a geometria completa dos painéis e as demais diferenças do relatório continuam pendentes.
 
+## Rodada 129 — foco visível na faixa estreita e nas galerias
+
+### UX-259 — Tab focava estilos fora da janela — corrigido
+
+Em 420 × 850 px, reproduzi com teclado real: partindo de Expandir Fonte, Tab alcançava Parágrafo, Normal e Título 1, mas a faixa permanecia em `scrollLeft = 0`. Normal ocupava x=343…435 e Título 1 x=437…529, fora da área útil da faixa (x=0…392, com seta à direita sobre os últimos 24 px). O foco existia, mas o usuário não conseguia enxergar o comando inteiro.
+
+Agora a galeria revela seu cartão ao receber foco e, em seguida, a faixa revela esse mesmo controle, reservando o espaço das setas de rolagem. A rolagem é imediata para que a medição externa use a posição já corrigida da galeria. O mesmo tratamento atende à galeria de estilos de tabela, inclusive quando movida para um painel recolhido. Focar um controle não aplica formatação nem fecha o painel.
+
+### Verificação real e evidência
+
+Depois da correção, Tab colocou Título 1 em x=276…368, totalmente visível antes da seta: rolagem da faixa de 67 px e da galeria de 94 px. Shift+Tab revelou Normal no mesmo espaço e retornou a galeria a zero. A aba temporária foi fechada e o tamanho do navegador foi restaurado.
+
+![Título 1 inteiro e com foco em faixa de 420 px](screenshots/ux-2026-12-02/editor-faixa-foco-visivel-420.png)
+
+Quatro regressões Chrome verificam a galeria de parágrafo em 420 e 1.500 px e a galeria de tabela expandida e recolhida. Exercitam foco nos dois sentidos, limites de recorte e preservação do documento, seleção e histórico. O foco programático nesses testes suprime a rolagem automática do navegador; Tab e Shift+Tab reais foram testados manualmente no caso estreito.
+
+**1.468 testes distintos passaram: 1.186 VM e 282 Chrome**, com as suítes Chrome em série. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq129_units.log`, `/tmp/dq129_browser.log`, `/tmp/dq129_analyze.log`.
+
+Esta rodada trata o defeito de foco invisível encontrado durante a auditoria responsiva. Não afirma equivalência de toda a sequência de Tab, atalhos ou navegação por setas com o Word Online. As diferenças e funcionalidades pendentes das rodadas anteriores continuam abertas.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

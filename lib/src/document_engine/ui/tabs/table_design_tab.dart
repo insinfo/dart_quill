@@ -83,6 +83,7 @@ DomElement buildTableStyleGallery(RibbonContext ctx) {
   const popup = 'table:styles';
   final viewport = kit.el('div', 'dq-office-table-gallery');
   final track = kit.el('div', 'dq-office-table-gallery-track');
+  ctx.revealGalleryFocus(track);
   Map tableWord() {
     final table = OfficeTableMap.at(
             c.activeView.state.doc, c.activeView.state.selection.from)

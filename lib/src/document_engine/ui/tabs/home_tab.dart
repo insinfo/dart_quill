@@ -981,6 +981,7 @@ DomElement _styleGalleryViewport(RibbonContext ctx) {
   final kit = ctx.kit;
   final viewport = kit.el('div', 'dq-office-stylegallery');
   final track = kit.el('div', 'dq-office-stylegallery-track');
+  ctx.revealGalleryFocus(track);
   for (final card in _styleCards(ctx, register: true)) {
     track.append(card);
   }

@@ -90,6 +90,15 @@ final class RibbonContext {
   /// próprio de seleção.
   void registerRefresh(void Function() hook) => _ribbon._refreshHooks.add(hook);
 
+  /// Keep keyboard focus visible in a gallery's independently clipped track,
+  /// including when its group has moved into a collapsed ribbon panel.
+  void revealGalleryFocus(DomElement track) {
+    track.addEventListener('focusin', (event) {
+      final target = event.target;
+      if (target is DomElement) _ribbon._revealHorizontal(track, target);
+    });
+  }
+
   /// Cartão da GALERIA de estilos, indexado pelo `w:styleId`.
   ///
   /// Pelo ID e não pelo NOME: o nome é rótulo e muda (o menu do cartão
@@ -236,6 +245,16 @@ class OfficeRibbon {
     viewport.append(_leftPaddle!);
     viewport.append(_rightPaddle!);
     _body!.addEventListener('scroll', (_) => _updatePaddles());
+    _body!.addEventListener('focusin', (event) {
+      final target = event.target;
+      if (target is! DomElement) return;
+      final body = _body!;
+      final total = _groups.fold(14, (sum, group) => sum + group.offsetWidth);
+      _revealHorizontal(body, target,
+          leading: body.scrollLeft > 0 ? 24 : 0,
+          trailing: body.scrollLeft + body.clientWidth < total - 1 ? 24 : 0);
+      _updatePaddles();
+    });
     _displayOptions = kit.button(
         '⌄', 'Opções de Exibição da Faixa', _openDisplayOptions,
         extraClass: 'dq-office-ribbon-display-options');
@@ -620,6 +639,21 @@ class OfficeRibbon {
     body.scrollBy(
         direction * (body.clientWidth - 64).clamp(100, 600).toDouble(), 0);
     _updatePaddles();
+  }
+
+  void _revealHorizontal(DomElement viewport, DomElement target,
+      {int leading = 0, int trailing = 0}) {
+    final bounds = controller.adapter.getElementBounds(viewport);
+    final focused = controller.adapter.getElementBounds(target);
+    if (bounds == null || focused == null || viewport.clientWidth <= 0) return;
+    final left = (bounds['left'] as num).toDouble() + leading;
+    final right = (bounds['right'] as num).toDouble() - trailing;
+    final start = (focused['left'] as num).toDouble();
+    final end = (focused['right'] as num).toDouble();
+    final delta = start < left ? start - left : end > right ? end - right : 0.0;
+    // Instant scrolling is intentional: the parent ribbon must measure the
+    // already-revealed card when the same focus event bubbles from a gallery.
+    if (delta != 0) viewport.scrollBy(delta, 0);
   }
 
   void _updatePaddles() {
