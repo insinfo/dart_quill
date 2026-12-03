@@ -5,6 +5,10 @@
 /// mudar o documento — tudo vira transação.
 library;
 
+import 'dart:async';
+
+import '../history/history.dart' show closeHistory;
+
 import '../commands/index.dart' as cmd;
 import '../layout/layout_composer.dart';
 import '../layout/page_graph.dart';
@@ -78,9 +82,19 @@ String? effectiveInlineValue(OfficeWordController c, String markName) {
 
   String? fromBlock(PMNode? block) {
     final style = block?.attrs['style'];
-    if (style is! Map) return null;
-    return _normalizeInlineValue(
-        markName, style[markName == 'font' ? 'family' : 'sizePt']);
+    if (style is Map) {
+      final value = _normalizeInlineValue(
+          markName, style[markName == 'font' ? 'family' : 'sizePt']);
+      if (value != null) return value;
+    }
+    if (markName == 'size' && block?.type.name == 'heading') {
+      final level = (block!.attrs['level'] as num?)?.toInt() ?? 1;
+      return _normalizeInlineValue(
+          markName,
+          LayoutComposer.headingSizePt(
+              level, LayoutComposer.defaultBaseFontSizePt));
+    }
+    return null;
   }
 
   // Sem marca e sem estilo, o valor efetivo é o PADRÃO com que o layout
@@ -454,14 +468,14 @@ void copySelection(OfficeWordController c) {
   c.syncSelection();
   final selection = c.activeView.state.selection;
   if (selection.empty) return;
-  _internalClipboard = selection.content();
+  _internalClipboard = c.activeView.copiedSelection();
 }
 
 void cutSelection(OfficeWordController c) {
   c.syncSelection();
   final selection = c.activeView.state.selection;
   if (selection.empty) return;
-  _internalClipboard = selection.content();
+  _internalClipboard = c.activeView.copiedSelection();
   c.dispatch(c.activeView.state.tr..deleteSelection());
 }
 
@@ -473,7 +487,7 @@ void pasteInternal(OfficeWordController c) {
   final slice = _internalClipboard;
   if (slice == null) return;
   c.syncSelection();
-  c.dispatch(c.activeView.state.tr..replaceSelection(slice));
+  c.activeView.pasteSlice(slice);
 }
 
 /// Pincel de Formatação: copia as marcas vigentes; a próxima seleção as
@@ -598,10 +612,11 @@ void setObjectSizeTwips(
   PMNode? node,
   int? widthTwips,
   int? heightTwips,
+  int? offsetXTwips,
+  int? offsetYTwips,
 }) {
-  final target = pos != null && node != null
-      ? (pos: pos, node: node)
-      : selectedObject(c);
+  final target =
+      pos != null && node != null ? (pos: pos, node: node) : selectedObject(c);
   if (target == null) return;
   final width = widthTwips ?? _twipsOf(target.node.attrs['width']);
   final height = heightTwips ?? _twipsOf(target.node.attrs['height']);
@@ -613,11 +628,13 @@ void setObjectSizeTwips(
   // A view do OBJETO: no modo cabeçalho/rodapé ele pertence ao documento da
   // região, e `activeView` é justamente quem sabe disso.
   final view = c.activeView;
-  final tr = view.state.tr;
+  final tr = closeHistory(view.state.tr);
   tr.setNodeMarkup(target.pos, null, {
     ...target.node.attrs,
     'width': width,
     'height': height,
+    if (offsetXTwips != null) 'offsetX': offsetXTwips,
+    if (offsetYTwips != null) 'offsetY': offsetYTwips,
   });
   // A seleção continua no NÓ: redimensionar não é motivo para o usuário
   // perder o objeto que estava manipulando.
@@ -917,6 +934,7 @@ void insertPageBreak(OfficeWordController c) {
 /// Devolve `false` quando o cursor não está num bloco de primeiro nível
 /// (dentro de uma célula, por exemplo) — o Word também não secciona ali.
 bool insertSectionBreak(OfficeWordController c) {
+  if (!identical(c.activeView, c.view)) return false;
   c.syncSelection();
   final state = c.activeView.state;
   final tr = state.tr;
@@ -936,8 +954,7 @@ bool insertSectionBreak(OfficeWordController c) {
       'sectionBreak': true,
     },
   });
-  c.dispatch(tr);
-  c.insertSectionAfterSelection();
+  c.insertSectionAfterSelection(transaction: tr);
   return true;
 }
 
@@ -1150,15 +1167,11 @@ void setMarginsTwips(
   required int right,
 }) {
   final setup = c.pageSetup;
-  c.setPageSetup(PageSetupTwips(
-    widthTwips: setup.widthTwips,
-    heightTwips: setup.heightTwips,
+  c.setPageSetup(setup.copyWith(
     marginTopTwips: top,
     marginBottomTwips: bottom,
     marginLeftTwips: left,
     marginRightTwips: right,
-    headerDistanceTwips: setup.headerDistanceTwips,
-    footerDistanceTwips: setup.footerDistanceTwips,
   ));
 }
 
@@ -1192,8 +1205,8 @@ PageSetupTwips _copySetup(
 //
 // As três propriedades abaixo mudam a página, não o conteúdo: no Word, cor,
 // borda e marca-d'água não reflowam uma linha. Por isso elas entram pela
-// geometria da seção (`setPageSetup`), como orientação e margens — e, como
-// elas, valem para a seção do cursor.
+// configuração de página (`setPageSetup`). Bordas e marca-d'água seguem
+// a seção do cursor; a cor (w:background) pertence ao documento inteiro.
 
 /// Cor da folha (`w:background`). `null` remove.
 void setPageColor(OfficeWordController c, String? color) {
@@ -1382,18 +1395,25 @@ String? blockStyleId(PMNode block) {
 ///   [_retargetRunMarks] — um DOCX importado já carrega essas marcas
 ///   ACHATADAS do estilo antigo, e no compositor elas ganham do bloco.
 void applyCatalogStyle(OfficeWordController c, String styleId) {
+  c.syncSelection();
+  final tr = c.activeView.state.tr;
+  if (_applyCatalogStyleToTransaction(c, styleId, tr)) {
+    c.dispatch(tr);
+    unawaited(c.loadDocumentFonts());
+  }
+}
+
+bool _applyCatalogStyleToTransaction(
+    OfficeWordController c, String styleId, Transaction tr) {
   final catalog = c.styleCatalog;
   final definition = catalog?[styleId];
-  if (catalog == null || definition == null) return;
-  c.syncSelection();
-  final state = c.activeView.state;
-  final tr = state.tr;
+  if (catalog == null || definition == null) return false;
   final heading = officeHeadingLevelOfStyle(styleId, definition);
   final headingType = c.schema.nodes['heading'];
   final paragraphType = c.schema.nodes['paragraph'];
 
   var changed = false;
-  state.doc.nodesBetween(state.selection.from, state.selection.to,
+  tr.doc.nodesBetween(tr.selection.from, tr.selection.to,
       (node, pos, parent, index) {
     if (!node.isTextblock) return true;
     final previous = catalog[blockStyleId(node)]?.formatting;
@@ -1414,7 +1434,11 @@ void applyCatalogStyle(OfficeWordController c, String styleId) {
       if (heading != null) 'level': heading,
       'word': word,
       'style': mergedCatalogBlockStyle(
-        node.attrs['style'],
+        {
+          if (node.attrs['align'] != null) 'align': node.attrs['align'],
+          if (node.attrs['style'] is Map)
+            ...(node.attrs['style'] as Map).cast<String, dynamic>(),
+        },
         previous: previous,
         next: definition.formatting,
         styleId: styleId,
@@ -1424,7 +1448,7 @@ void applyCatalogStyle(OfficeWordController c, String styleId) {
     changed = true;
     return false;
   });
-  if (changed) c.dispatch(tr);
+  return changed;
 }
 
 /// Grava a definição de um estilo e RE-RESOLVE os blocos que o usam.
@@ -1433,42 +1457,101 @@ void applyCatalogStyle(OfficeWordController c, String styleId) {
 /// importação: `attrs['style']` é o resultado achatado, e sem reescrevê-lo
 /// "Modificar estilo" mudaria o `styles.xml` exportado sem mudar a tela.
 ///
-/// Age só no CORPO. Cabeçalhos e rodapés são raízes próprias com sessão de
-/// edição própria (F6); re-resolvê-los daqui exigiria um caminho de
-/// transação por região que ainda não existe.
+/// O corpo entra na transação do catálogo; o orquestrador propaga a mudança
+/// às raízes de cabeçalho/rodapé, inclusive ao desfazer/refazer.
 void applyStyleDefinition(
-    OfficeWordController c, OfficeStyleDefinition definition) {
+    OfficeWordController c, OfficeStyleDefinition definition,
+    {bool applyToSelection = false}) {
   final catalog = c.styleCatalog;
   if (catalog == null) return;
-  final previous = catalog[definition.id]?.formatting;
+  // O conteúdo ainda em edição precisa entrar na raiz dona ANTES da
+  // transação global, senão o estilo seria aplicado à versão antiga da caixa.
+  c.textBoxSession.flush(focus: false);
+  final before = catalog.copy();
   catalog.upsert(definition);
 
   final state = c.view.state;
   final tr = state.tr;
-  var changed = false;
-  state.doc.nodesBetween(0, state.doc.content.size, (node, pos, parent, index) {
+  retargetCatalogStyles(c, tr, before, catalog);
+  if (applyToSelection && identical(c.activeView, c.view)) {
+    _applyCatalogStyleToTransaction(c, definition.id, tr);
+  }
+  c.styleCatalogChanged(transaction: tr);
+  unawaited(c.loadDocumentFonts());
+  if (applyToSelection && !identical(c.activeView, c.view)) {
+    applyCatalogStyle(c, definition.id);
+  }
+}
+
+/// Re-resolve uma raiz sem substituir seu conteúdo nem sua seleção. Serve
+/// também para regiões e para o caminho inverso de undo/redo do catálogo.
+void retargetCatalogStyles(OfficeWordController c, Transaction tr,
+    OfficeStyleCatalog before, OfficeStyleCatalog catalog) {
+  tr.doc.nodesBetween(0, tr.doc.content.size, (node, pos, parent, index) {
+    if (node.type.name == 'textBox') {
+      final raw = node.attrs['textBoxDoc'];
+      if (raw != null && raw is! Map) return false;
+      PMNode doc;
+      if (raw is Map) {
+        try {
+          doc = PMNode.fromJSON(c.schema, raw);
+        } catch (_) {
+          // Não transforme um conteúdo opaco/corrompido em texto plano só
+          // porque o usuário modificou um estilo em outro lugar.
+          return false;
+        }
+        if (doc.type.name != 'doc' || doc.childCount == 0) return false;
+      } else {
+        final text = '${node.attrs['text'] ?? ''}';
+        doc = c.schema.node(
+            'doc',
+            null,
+            Fragment.from([
+              for (final line in text.split('\n'))
+                c.schema.node(
+                    'paragraph',
+                    null,
+                    line.isEmpty
+                        ? Fragment.empty
+                        : Fragment.from([c.schema.text(line)])),
+            ]));
+      }
+      final inner = EditorState.create(EditorStateConfig(doc: doc)).tr;
+      retargetCatalogStyles(c, inner, before, catalog);
+      if (inner.docChanged) {
+        tr.setNodeMarkup(pos, null, {
+          ...node.attrs,
+          'textBoxDoc': inner.doc.toJSON(),
+        });
+      }
+      return false;
+    }
     if (!node.isTextblock) return true;
-    if (blockStyleId(node) != definition.id) return false;
+    final effectiveId = blockStyleId(node) ?? catalog.defaultParagraphStyle?.id;
+    final next = catalog[effectiveId]?.formatting;
+    final previous = before[effectiveId]?.formatting;
+    if (next == null) return true;
+    final oldValues = previous?.toBlockStyle() ?? const <String, dynamic>{};
+    final nextValues = next.toBlockStyle();
+    if (officeStyleGovernedKeys.every(
+        (key) => _sameStyleValue(oldValues[key], nextValues[key]))) return true;
     tr.setNodeMarkup(pos, null, {
       ...node.attrs,
       'style': mergedCatalogBlockStyle(
-        node.attrs['style'],
+        {
+          if (node.attrs['align'] != null) 'align': node.attrs['align'],
+          if (node.attrs['style'] is Map)
+            ...(node.attrs['style'] as Map).cast<String, dynamic>(),
+        },
         previous: previous,
-        next: definition.formatting,
-        styleId: definition.id,
+        next: next,
+        styleId: effectiveId!,
       ),
     });
-    _retargetRunMarks(c, tr, node, pos, previous, definition.formatting);
-    changed = true;
-    return false;
+    _retargetRunMarks(c, tr, node, pos, previous, next);
+    // Caixas são filhos inline do parágrafo, mas contêm outra raiz rica.
+    return true;
   });
-  if (changed) {
-    c.view.dispatch(tr);
-  } else {
-    // Nenhum parágrafo usa o estilo ainda (um estilo recém-criado): o
-    // documento não muda, mas o catálogo e o `dirty` mudaram.
-    c.styleCatalogChanged();
-  }
 }
 
 /// "Atualizar para Corresponder à Seleção": o estilo passa a valer o que o
@@ -1525,7 +1608,7 @@ OfficeStyleFormatting styleFormattingOfSelection(OfficeWordController c) {
   return OfficeStyleFormatting(
     family: effectiveInlineValue(c, 'font'),
     sizePt: size == null ? null : double.tryParse(size),
-    bold: bold || style['bold'] == true,
+    bold: bold || (style['bold'] as bool? ?? block.type.name == 'heading'),
     align: (style['align'] ?? block.attrs['align']) as String?,
     indentTwips: twips('indentTwips'),
     rightIndentTwips: twips('rightIndentTwips'),

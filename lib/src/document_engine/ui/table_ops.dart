@@ -5,6 +5,8 @@
 /// chrome nenhum.
 library;
 
+import '../history/history.dart' show closeHistory;
+
 import '../model/index.dart';
 import '../state/index.dart';
 import 'table_map.dart';
@@ -804,6 +806,29 @@ bool setRowProperties(
       rowCantSplit: cantSplit,
     );
 
+/// Redimensiona a linha apontada pela régua sem alterar a seleção de texto.
+bool setTableRowHeight(
+  EditorState state,
+  void Function(Transaction) dispatch, {
+  required int rowPos,
+  required int heightTwips,
+  String heightRule = 'atLeast',
+}) {
+  final row = state.doc.nodeAt(rowPos);
+  if (row?.type.name != 'tableRow' || heightTwips <= 0) return false;
+  if (heightRule != 'atLeast' && heightRule != 'exact') return false;
+  final word = _mapOf(row!.attrs['word']);
+  if (word['heightTwips'] == heightTwips && word['heightRule'] == heightRule) {
+    return false;
+  }
+  dispatch(closeHistory(state.tr)
+    ..setNodeMarkup(rowPos, null, {
+      ...row.attrs,
+      'word': {...word, 'heightTwips': heightTwips, 'heightRule': heightRule},
+    }));
+  return true;
+}
+
 /// Quantas linhas do TOPO da tabela se repetem como cabeçalho.
 ///
 /// O compositor conta a CORRIDA INICIAL de linhas com `tblHeader`
@@ -987,6 +1012,42 @@ void tableInsertRow(
           [for (var c = 0; c < row.childCount; c++) _emptyCell(schema)]));
   final pos = above ? resolved.before(depth + 1) : resolved.after(depth + 1);
   dispatch(state.tr..insert(pos, newRow));
+}
+
+/// Tab na última célula: acrescenta uma linha e entra na primeira célula,
+/// numa única transação. Preserva larguras e spans horizontais da última
+/// linha visual; mesclas verticais terminam na linha original.
+bool tableAppendRow(EditorState state, void Function(Transaction) dispatch,
+    {required int tablePos}) {
+  final map = OfficeTableMap.of(state.doc, tablePos);
+  if (map.rows == 0 || map.columns == 0) return false;
+  final schema = state.schema;
+  final cells = <PMNode>[];
+  var column = 0;
+  while (column < map.columns) {
+    final source = map.cellCovering(map.rows - 1, column);
+    if (source == null) {
+      cells.add(_emptyCell(schema));
+      column++;
+      continue;
+    }
+    final attrs = {...source.node.attrs};
+    for (final key in ['cell', 'word']) {
+      final properties = _mapOf(attrs[key]);
+      properties.remove('rowspan');
+      properties.remove('vMerge');
+      attrs[key] = properties;
+    }
+    cells.add(schema.node(
+        'tableCell', attrs, Fragment.from([schema.node('paragraph')])));
+    column += source.columnSpan;
+  }
+  final position = tablePos + map.table.nodeSize - 1;
+  final row = schema.node('tableRow', null, Fragment.from(cells));
+  final tr = state.tr..insert(position, row);
+  tr.setSelection(TextSelection.create(tr.doc, position + 3));
+  dispatch(tr);
+  return true;
 }
 
 /// Exclui a linha da seleção; a última linha exclui a tabela inteira.

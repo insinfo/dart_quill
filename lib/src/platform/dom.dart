@@ -124,6 +124,10 @@ abstract class DomElement extends DomNode {
   /// Get or set the value of an input or textarea element.
   String get value;
   set value(String? val);
+
+  /// Estado atual de um checkbox/radio (não o atributo inicial do HTML).
+  bool get checked;
+  set checked(bool value);
 }
 
 /// Abstraction for text nodes.
@@ -215,6 +219,7 @@ abstract class DomClipboardEvent extends DomEvent {
 /// `detail` is the click counter browsers expose on `MouseEvent`; table-better
 /// uses `detail >= 3` to recognise a triple click.
 abstract class DomMouseEvent extends DomEvent {
+  int get button;
   num get clientX;
   num get clientY;
 
@@ -299,6 +304,12 @@ abstract interface class DomCooperativeDownloadAdapter {
 }
 
 /// Factory responsible for obtaining the concrete DOM adapter.
+/// Observa mudanças reais de geometria (janela, painel e barra de rolagem).
+abstract interface class DomResizeObserverAdapter {
+  void Function() observeElementResize(
+      DomElement element, void Function() callback);
+}
+
 abstract class DomAdapter {
   DomDocument get document;
   DomMutationObserver createMutationObserver(

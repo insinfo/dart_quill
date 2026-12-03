@@ -178,6 +178,27 @@ void main() {
     });
   });
 
+  test('atalhos de script alternam o atributo e substituem sub por super', () {
+    final editor = mount('x2');
+    String? script() => schema.marks['script']!
+        .isInSet(editor.state.doc.firstChild!.lastChild!.marks)?.attrs['value'] as String?;
+    caretAt(2, 3);
+    expect(press('=', meta: true).defaultPrevented, isTrue);
+    expect(script(), 'sub');
+    caretAt(2, 3);
+    expect(press('+', meta: true, shift: true).defaultPrevented, isTrue);
+    expect(script(), 'super');
+    caretAt(2, 3);
+    press('=', ctrl: true, shift: true);
+    expect(script(), isNull);
+    caretAt(2, 3);
+    press('_', ctrl: true, shift: true);
+    expect(script(), 'sub');
+    caretAt(2, 3);
+    press('-', meta: true, shift: true);
+    expect(script(), isNull);
+  });
+
   group('undo/redo', () {
     test('Ctrl+Z desfaz o que foi digitado', () {
       final view = mount('abc');

@@ -7,7 +7,7 @@ simples, e os dois podem coexistir na mesma página.
 
 O visual são **assets do pacote** — dois `<link>` no `index.html`, ambos
 substituíveis por tema/iconografia próprios (as classes `dq-icon-*` são o
-contrato; os ícones são os SVGs do ONLYOFFICE embutidos como `mask-image`, CC BY-SA 4.0):
+contrato; os ícones vêm da fonte externa Quill Icons, da família `assets/icones2`):
 
 ```html
 <link rel="stylesheet"
@@ -15,6 +15,13 @@ contrato; os ícones são os SVGs do ONLYOFFICE embutidos como `mask-image`, CC 
 <link rel="stylesheet"
       href="packages/dart_quill/assets/office_word_icons.css">
 ```
+
+O CSS importa `assets/icons/quill/quill-icons.css`, que carrega o arquivo
+`quill-icons.ttf` por URL relativa. Preserve essa pasta ao copiar os assets.
+Os nomes `dq-icon-*` continuam funcionando; a folha da fonte também oferece
+as classes `qi qi-<nome>`. Não há SVG embutido nos ícones do editor.
+Para atualizar a fonte e o CSS distribuídos após reconstruir `assets/icones2/font`,
+execute `dart run tool/build_icon_css.dart`; use `--check` para conferir os assets.
 
 ```dart
 OfficeWordEditor.mount(

@@ -1,0 +1,22 @@
+Microsoft Fluent UI System Icons
+Copyright (c) 2020 Microsoft Corporation. MIT License.
+https://github.com/microsoft/fluentui-system-icons
+https://github.com/microsoft/fluentui-system-icons/blob/main/LICENSE
+Fonte local: dart_ui/assets/fonts/FluentSystemIcons-Resizable.ttf
+Registro local: dart_ui/lib/src/widgets/fluent_icons.dart
+Modificações: extração dos contornos, escala para 24 unidades, ajustes de margem,
+cor e associação dos nomes aos comandos do editor.
+
+Os 37 vetores provenientes de assets/icones.cdr são material fornecido pelo
+usuário. A licença MIT de Fluent não é estendida a esses vetores nem altera
+os direitos associados ao arquivo original. O manifest identifica as origens.
+Os 29 desenhos novos podem ser usados e editados no projeto pelo usuário.
+
+Revisão de 30/11/2026: 32 desenhos geométricos originais adicionados e quatro
+símbolos redesenhados (undo, redo, search, inserttable). O manifest atual
+registra a origem por arquivo. As contagens acima descrevem o baseline; a
+fonte TrueType derivada conserva as atribuições dos desenhos incorporados.
+
+Revisão 01/12/2026: nove variantes geométricas de contorno originais em
+monochrome/. monocromático e paletas de tema não alteram a origem dos
+desenhos coloridos. O manifest identifica cada variante separadamente.

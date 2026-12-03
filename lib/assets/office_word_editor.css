@@ -151,7 +151,7 @@
   height: 84px;
   padding: 0 9px 14px;
   border-right: 1px solid #e1e1e1;
-  min-width: 0;
+  min-width: 66px;
 }
 
 /* O grupo Estilos é o elástico da faixa: ele fica com a largura que sobrar. */
@@ -289,9 +289,14 @@
   gap: 2px;
 }
 
+.dq-office-btn-wide {
+  width: 92px;
+}
+
 .dq-office-btn-big .dq-icon {
   width: 28px;
   height: 28px;
+  font-size: 28px;
 }
 
 .dq-office-btn-small {
@@ -527,24 +532,44 @@
   transform: translateX(-50%);
   cursor: ew-resize;
   z-index: 5;
-  background-repeat: no-repeat;
-  background-position: center;
   touch-action: none;
+}
+
+.dq-office-indent::before,
+.dq-office-indent::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: #555;
+  clip-path: var(--dq-indent-shape);
+}
+
+.dq-office-indent::after {
+  inset: 1px;
+  background: #fff;
 }
 
 .dq-office-indent-first {
   top: 0;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='9'%3E%3Cpath d='M0.5 0.5H8.5V3.5L4.5 8.5L0.5 3.5Z' fill='%23fff' stroke='%23555'/%3E%3C/svg%3E");
+  --dq-indent-shape: polygon(0 0, 100% 0, 100% 40%, 50% 100%, 0 40%);
 }
 
 .dq-office-indent-left {
   top: 13px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='9'%3E%3Cpath d='M4.5 0.5L8.5 3V4.5H8.5V8.5H0.5V4.5H0.5V3Z' fill='%23fff' stroke='%23555'/%3E%3C/svg%3E");
+  --dq-indent-shape: polygon(50% 0, 100% 30%, 100% 100%, 0 100%, 0 30%);
 }
 
 .dq-office-indent-right {
   top: 13px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='6'%3E%3Cpath d='M4.5 0.5L8.5 3V5.5H0.5V3Z' fill='%23fff' stroke='%23555'/%3E%3C/svg%3E");
+  --dq-indent-shape: polygon(50% 0, 100% 50%, 100% 100%, 0 100%, 0 50%);
+}
+
+.dq-office-indent-right::before {
+  inset: 1px 0 2px;
+}
+
+.dq-office-indent-right::after {
+  inset: 2px 1px 3px;
 }
 
 .dq-office-indent:hover {
@@ -709,6 +734,12 @@
   display: flex;
   flex-direction: column;
   align-items: center;
+  /* A folha larga precisa ampliar a área rolável. Centralizar dentro de
+     uma faixa menor a deslocava para coordenadas negativas, inacessíveis. */
+  width: max-content;
+  min-width: 100%;
+  box-sizing: border-box;
+  padding-inline: 26px;
   gap: 26px;
 }
 
@@ -724,6 +755,11 @@
 
 .dq-office-page-content:focus {
   outline: none;
+}
+
+.dq-office-node-selection .dq-office-page-content,
+.dq-office-node-selection .dq-office-page-content * {
+  caret-color: transparent;
 }
 
 .dq-office-marker {
@@ -804,6 +840,30 @@
 
 .dq-office-vruler-tick-half {
   width: 5px;
+}
+
+.dq-office-rowmark {
+  position: absolute;
+  left: 4px;
+  width: 13px;
+  height: 7px;
+  transform: translateY(-50%);
+  box-sizing: border-box;
+  border-top: 1px solid #777;
+  border-bottom: 1px solid #777;
+  background: repeating-linear-gradient(0deg, #fff 0 1px, #b8bdc3 1px 2px);
+  cursor: row-resize;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.dq-office-rowmark:hover { border-color: #185abd; }
+
+.dq-office-vruler-guide {
+  position: absolute;
+  left: 24px;
+  border-top: 1px dashed #555;
+  pointer-events: none;
 }
 
 /* barra de status — faixa clara e baixa, como no Word */
@@ -1178,8 +1238,7 @@
   z-index: 33;
 }
 
-/* A alça de mover/selecionar tabela do Word: um quadradinho com a seta de
-   quatro pontas, no canto superior esquerdo, fora da grade. */
+/* A alça de seleção da tabela usa o glifo table-select da fonte Quill Icons. */
 .dq-office-tableanchor {
   position: absolute;
   pointer-events: auto;
@@ -1193,9 +1252,15 @@
   cursor: pointer;
   z-index: 36;
   user-select: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='M7 1l2 2H8v3h3V5l2 2-2 2V8H8v3h1l-2 2-2-2h1V8H3v1L1 7l2-2v1h3V3H5z' fill='%23555'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dq-office-tableanchor .dq-icon {
+  width: 14px;
+  height: 14px;
+  font-size: 14px;
 }
 
 .dq-office-tableanchor:hover {
@@ -1225,7 +1290,7 @@
 .dq-office-objframe {
   position: absolute;
   pointer-events: none; /* a moldura não intercepta; as alças sim */
-  border: 1px solid #185abd;
+  border: 1px solid #888;
   box-sizing: border-box;
   z-index: 35;
 }
@@ -1241,8 +1306,8 @@
   height: 8px;
   margin: -4px 0 0 -4px;
   background: #fff;
-  border: 1px solid #185abd;
-  border-radius: 50%;
+  border: 1px solid #888;
+  border-radius: 0;
   pointer-events: auto;
   touch-action: none;
 }
@@ -1671,6 +1736,10 @@
   cursor: pointer;
 }
 
+.dq-office-toc-result .dq-office-run[data-link] {
+  text-decoration: none;
+}
+
 /* ---- spinners de recuo/espaçamento (aba Layout) ---- */
 
 .dq-office-spinner {
@@ -1756,10 +1825,9 @@
 
 /* ---- modo cabeçalho/rodapé (F6) ---- */
 
-/* O corpo continua VISÍVEL (o usuário precisa dele como referência), mas
-   esmaecido e inerte. O `contenteditable` já foi removido pelo renderer; o
-   pointer-events aqui é o que faz o duplo clique chegar ao canvas e fechar o
-   modo. As regiões seguem clicáveis para trocar de página/região sem sair. */
+/* O corpo fica esmaecido e sem edição, mas recebe cliques para permitir
+   retornar a ele por duplo clique. Não bloquear pointer-events: o alvo
+   precisa identificar a posição do texto, inclusive após sair de uma caixa. */
 .dq-office-app-hf .dq-office-page-content {
   opacity: .42;
 }
@@ -1771,10 +1839,6 @@
 .dq-office-app-hf .dq-office-hf-surface .dq-office-page-content,
 .dq-office-app-hf .dq-office-tb-surface .dq-office-page-content {
   opacity: 1;
-}
-
-.dq-office-app-hf .dq-office-pages {
-  pointer-events: none;
 }
 
 .dq-office-app-hf .dq-office-header,
@@ -1797,7 +1861,9 @@
   position: absolute;
   z-index: 33;
   pointer-events: auto;
-  overflow: hidden;
+  /* A caixa tem área interna fixa, não um scrollport. Focar a página
+     editável (alta) não pode centralizá-la e esconder o texto acima. */
+  overflow: clip;
   background: transparent;
 }
 
@@ -1808,6 +1874,12 @@
 
 .dq-office-tb-surface .dq-office-page-content:focus {
   outline: none;
+}
+
+/* A projeção antiga conserva moldura/fundo, mas não duplica os glifos
+   desenhados pela superfície de edição. */
+.dq-office-tb-editing .dq-office-text-box-content {
+  visibility: hidden;
 }
 
 /* Moldura de hachura do Word ao editar a caixa. Não intercepta o ponteiro:
@@ -1829,8 +1901,14 @@
   position: absolute;
   z-index: 33;
   pointer-events: auto;
-  overflow: hidden;
-  background: #fff;
+  /* hidden cria uma área rolável: focar o caret deslocava o timbre 18px.
+     clip recorta no papel sem rolar silenciosamente a região. */
+  overflow: clip;
+  background: transparent;
+}
+
+.dq-office-region-covered {
+  visibility: hidden;
 }
 
 .dq-office-hf-surface .dq-office-page {
@@ -1848,35 +1926,33 @@
   outline: none;
 }
 
-/* Tracejado + etiqueta, como o separador do Writer
-   (sw/source/uibase/docvw/HeaderFooterWin.cxx). Não intercepta o ponteiro:
-   quem recebe o clique é a superfície logo abaixo. */
+/* Limite da região ativa: linha azul e etiqueta como no Word para Mac. */
 .dq-office-hf-frame {
   position: absolute;
   z-index: 34;
   pointer-events: none;
   box-sizing: border-box;
-  border: 1px dashed #9a9a9a;
+  border: 0;
 }
 
 .dq-office-hf-frame-header {
-  border-bottom-color: #4a4a4a;
+  border-bottom: 1px solid #8db2ff;
 }
 
 .dq-office-hf-frame-footer {
-  border-top-color: #4a4a4a;
+  border-top: 1px solid #8db2ff;
 }
 
 .dq-office-hf-label {
   position: absolute;
   left: 0;
-  padding: 0 5px;
-  background: #fff;
-  border: 1px solid #c8c8c8;
-  border-radius: 2px;
-  font-size: 10.5px;
-  line-height: 15px;
-  color: #4a4a4a;
+  padding: 2px 9px;
+  background: #dce8ff;
+  border: 1px solid #8db2ff;
+  border-radius: 0 0 4px 0;
+  font-size: 11px;
+  line-height: 16px;
+  color: #174890;
   white-space: nowrap;
 }
 
@@ -1906,3 +1982,151 @@
 .dq-office-app-flow .dq-office-page {
   box-shadow: none;
 }
+
+/* Três comandos empilhados, como nos grupos Páginas e Cabeçalho do Word. */
+.dq-office-ribbon-rows:has(> .dq-office-ribbon-row:nth-child(3)) {
+  grid-template-rows: repeat(3, 22px);
+}
+.dq-office-ribbon-rows:has(> .dq-office-ribbon-row:nth-child(3)) > .dq-office-ribbon-row {
+  min-height: 22px;
+}
+.dq-office-ribbon-rows:has(> .dq-office-ribbon-row:nth-child(3)) .dq-office-btn {
+  height: 22px;
+}
+
+/* Layout: uma fileira de comandos grandes, sem sobrepor Quebras a Margens. */
+.dq-office-layout-page .dq-office-ribbon-rows,
+.dq-office-layout-paragraph .dq-office-ribbon-rows {
+  display: flex;
+  align-items: center;
+}
+.dq-office-layout-page .dq-office-ribbon-row,
+.dq-office-layout-paragraph .dq-office-ribbon-row {
+  height: 72px;
+}
+.dq-office-menuwrap-big .dq-icon {
+  width: 28px;
+  height: 28px;
+  font-size: 28px;
+  line-height: 28px;
+}
+.dq-office-layout-measures {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0 7px;
+}
+.dq-office-layout-heading {
+  font-size: 11px;
+  line-height: 15px;
+  color: #242424;
+}
+.dq-office-spinner-unit { min-width: 16px; }
+.dq-office-menu-item-preview {
+  align-items: center;
+  gap: 10px;
+  min-height: 54px;
+  padding: 7px 12px;
+}
+.dq-office-menu-item-preview .dq-office-menu-description {
+  max-width: 370px;
+}
+.dq-office-menu-item:focus-visible,
+.dq-office-menu-item-checked {
+  outline: none;
+  background: #e8f0fb;
+  box-shadow: inset 0 0 0 1px #b5cdf0;
+}
+.dq-office-page-preview {
+  display: inline-block;
+  position: relative;
+  flex-shrink: 0;
+  border: 1px solid #777;
+  background: #fff;
+  box-sizing: border-box;
+}
+.dq-office-page-preview-body {
+  position: absolute;
+  display: flex;
+  gap: 2px;
+  border: 1px solid #87aee5;
+}
+.dq-office-page-preview-column {
+  flex: 1;
+  background: #f0f3f8;
+}
+
+/* Exibir: controles grandes, grelha restrita à área de texto e modo Foco. */
+.dq-office-view-large {
+  flex-direction: column;
+  height: 64px;
+  min-width: 64px;
+  gap: 4px;
+}
+.dq-office-view-large .dq-icon { font-size: 28px; width: 28px; height: 28px; }
+.dq-office-ribbon-group:has(.dq-office-view-large) .dq-office-ribbon-rows {
+  display: flex;
+  align-items: center;
+}
+.dq-office-view-check { display: flex; align-items: center; gap: 5px; font-size: 12px; }
+.dq-office-hide-rulers .dq-office-ruler-wrap,
+.dq-office-hide-rulers .dq-office-vruler-slot { display: none; }
+.dq-office-show-grid .dq-office-pages .dq-office-page-content {
+  background-image: linear-gradient(#ccd6e366 1px, transparent 1px),
+                    linear-gradient(90deg, #ccd6e366 1px, transparent 1px);
+  background-size: 12px 12px;
+}
+.dq-office-focus { position: fixed !important; inset: 0; z-index: 10000; }
+.dq-office-focus > .dq-office-ribbon,
+.dq-office-focus > .dq-office-ruler-wrap,
+.dq-office-focus > .dq-office-statusbar,
+.dq-office-focus .dq-office-vruler-slot { display: none; }
+.dq-office-exit-focus {
+  position: absolute;
+  top: 8px;
+  right: 24px;
+  z-index: 60;
+  background: #fff;
+  border: 1px solid #c7c7c7;
+}
+.dq-office-dialog-radio { display: flex; flex-direction: row-reverse; justify-content: flex-end; gap: 7px; }
+.dq-office-dialog-radio .dq-office-dialog-label { min-width: 0; }
+.dq-office-dialog-radio .dq-office-dialog-check { margin: 0; }
+button.dq-office-zoom-label { border: 0; background: transparent; font: inherit; cursor: pointer; }
+
+/* Navegação persistente: o documento e sua régua compartilham o recuo. */
+.dq-office-app-nav > .dq-office-canvas,
+.dq-office-app-nav > .dq-office-ruler-wrap { margin-left: 260px; }
+.dq-office-navigation { position: absolute; left: 0; width: 260px; box-sizing: border-box; display: flex; flex-direction: column; border-right: 1px solid #c9c9c9; background: #f5f5f5; color: #222; font: 12px Arial, sans-serif; z-index: 3; }
+.dq-office-navigation-heading { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; font-size: 17px; }
+.dq-office-navigation-tabs { display: flex; border-bottom: 1px solid #ccc; padding: 0 6px; gap: 4px; }
+.dq-office-navigation-tabs > button { flex: 1; padding: 8px 4px; border-bottom: 3px solid transparent; }
+.dq-office-navigation-tabs > [aria-selected="true"] { border-bottom-color: #185abd; color: #185abd; }
+.dq-office-navigation-list { flex: 1; min-height: 0; overflow: auto; padding: 10px; }
+.dq-office-navigation-page { display: flex; flex-direction: column; align-items: center; gap: 5px; width: 100%; margin-bottom: 10px; padding: 8px; height: auto; }
+.dq-office-navigation-page[aria-current="true"],
+.dq-office-navigation-heading-row [aria-current="true"] { background: #dce8f9; outline: 1px solid #6b9dde; }
+.dq-office-navigation-preview { overflow: hidden; pointer-events: none; background: white; box-shadow: 0 0 2px #777; text-align: left; flex-shrink: 0; }
+.dq-office-navigation-preview .dq-office-page { margin: 0 !important; box-shadow: none !important; }
+.dq-office-navigation-heading-row { display: flex; align-items: start; }
+.dq-office-navigation-heading-row button { white-space: normal; text-align: left; padding: 6px; height: auto; }
+.dq-office-navigation > .dq-office-find { padding: 10px; overflow: auto; min-height: 0; }
+.dq-office-navigation .dq-office-find-row { flex-wrap: wrap; margin-bottom: 8px; }
+.dq-office-navigation .dq-office-find-input { width: 100%; min-width: 0; flex: 1 0 100%; box-sizing: border-box; }
+.dq-office-navigation .dq-office-find-check { width: 100%; }
+.dq-office-navigation .dq-office-find-close { display: none; }
+.dq-office-navigation button:focus-visible { outline: 2px solid #185abd; outline-offset: -2px; }
+.dq-office-statusbar > button.dq-office-status-item { border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; }
+
+.dq-office-focus > .dq-office-navigation { display: none; }
+.dq-office-focus > .dq-office-canvas { margin-left: 0; }
+.dq-office-find-results { display: flex; flex-direction: column; gap: 6px; }
+.dq-office-find-result { white-space: normal; text-align: left; padding: 8px; height: auto; line-height: 1.4; border: 1px solid #ddd; background: white; }
+.dq-office-find-result[aria-current="true"] { border-color: #185abd; background: #e8f0fc; }
+.dq-office-find-result mark { background: #fff19b; }
+.dq-office-find-result { display: block; }
+.dq-office-find-toggle-replace { align-self: start; font-size: 12px; }
+
+.dq-office-objframe-editing { border-style: dashed; }
+/* A moldura com alças é compartilhada entre seleção e edição interna. */
+.dq-office-tb-frame { border: 0; }

@@ -158,6 +158,7 @@ Schema officeQuillSchema() {
         group: 'inline',
         atom: true,
         attrs: {
+          'textBoxId': _opt(),
           'text': AttributeSpec(defaultValue: ''),
           'textBoxDoc': _opt(),
           'textBoxSourceSignature': _opt(),

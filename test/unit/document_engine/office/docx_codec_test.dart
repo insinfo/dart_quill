@@ -20,11 +20,285 @@ import 'package:dart_quill/src/office/ce_xml.dart';
 import 'package:dart_quill/src/office/document/docx/reader.dart';
 import 'package:dart_quill/src/office/document/docx/validator.dart';
 import 'package:dart_quill/src/office/document/zip/zip_archive.dart';
+import 'package:dart_quill/src/document_engine/ui/table_of_contents.dart';
+import '../../../support/test_helpers.dart' show tocContentControlFixture, paragraphIndentOverrideFixture;
 
 void main() {
   // UMA instância: officeQuillSchema() devolve um Schema NOVO a cada
   // chamada, e nós de schemas diferentes não se misturam.
   final schema = officeQuillSchema();
+  test('realce importado pode ser removido ou trocado sem ressuscitar no DOCX', () async {
+    final codec = OfficeDocxCodec(schema: schema);
+    final base = codec.exportDocument(schema.node('doc', null, Fragment.from([
+      schema.node('paragraph', null, Fragment.from([schema.text('Realce Word')])),
+    ])));
+    final archive = ZipArchive.decodeBytes(base);
+    final xml = archive.readString('word/document.xml')!;
+    archive.setFile('word/document.xml', utf8.encode(xml.replaceFirst(
+      '<w:r><w:t>Realce Word',
+      '<w:r><w:rPr><w:highlight w:val="yellow"/></w:rPr><w:t>Realce Word')));
+    final bytes = archive.encode();
+    final snapshot = codec.import(bytes).snapshot;
+    final doc = PMNode.fromJSON(schema, snapshot.body);
+    expect(doc.firstChild!.firstChild!.marks.firstWhere(
+        (m) => m.type.name == 'background').attrs['value'], '#FFFF00');
+    for (final color in <String?>[null, '#00ff00']) {
+      final state = EditorState.create(EditorStateConfig(doc: doc));
+      final tr = state.tr..removeMark(1, 12, schema.marks['background']!);
+      if (color != null) tr.addMark(1, 12, schema.marks['background']!.create({'value': color}));
+      for (final saved in [codec.exportEdited(snapshot, tr.doc),
+          await codec.exportEditedFromDocxAsync(bytes, snapshot.sourceMap, tr.doc)]) {
+        final restored = PMNode.fromJSON(schema, codec.import(saved).snapshot.body);
+        final backgrounds = restored.firstChild!.firstChild!.marks
+            .where((m) => m.type.name == 'background');
+        if (color == null) {
+          expect(backgrounds, isEmpty);
+        } else {
+          expect(backgrounds.single.attrs['value'].toString().toLowerCase(), color);
+        }
+        expect(ZipArchive.decodeBytes(saved).readString('word/document.xml'),
+            contains('<w:highlight w:val="none"'));
+      }
+    }
+  });
+
+  test('tipografia direta do parágrafo sobrevive ao DOCX sem marcas nos runs',
+      () async {
+    final codec = OfficeDocxCodec(schema: schema);
+    final style = {'family': 'Courier New', 'sizePt': 20, 'bold': true};
+    final doc = schema.node(
+        'doc',
+        null,
+        Fragment.from([
+          schema.node(
+              'paragraph',
+              {'style': style},
+              Fragment.from([
+                schema.text('Texto sem marcas '),
+                schema.text('exceção', [
+                  schema.marks['font']!.create({'value': 'Arial'}),
+                  schema.marks['size']!.create({'value': '10pt'})
+                ]),
+              ])),
+          schema.node('paragraph', {'style': style}),
+          schema.node(
+              'table',
+              null,
+              Fragment.from([
+                schema.node(
+                    'tableRow',
+                    null,
+                    Fragment.from([
+                      schema.node(
+                          'tableCell',
+                          null,
+                          Fragment.from([
+                            schema.node('paragraph', {'style': style},
+                                Fragment.from([schema.text('Célula')])),
+                          ])),
+                    ])),
+              ])),
+        ]));
+    final original = doc.toJSON();
+    void verify(Uint8List bytes) {
+      final imported = codec.import(bytes).snapshot;
+      final restored = PMNode.fromJSON(schema, imported.body);
+      final graph = LayoutComposer().compose(restored);
+      final first =
+          graph.pages.single.fragments.whereType<BlockFragment>().first;
+      expect(first.lines.single.segments.first.style.family, 'Courier New');
+      expect(first.lines.single.segments.first.style.sizePt, 20);
+      expect(first.lines.single.segments.first.style.bold, isTrue);
+      expect(first.lines.single.segments.last.style.family, 'Arial');
+      expect(first.lines.single.segments.last.style.sizePt, 10);
+      final blank = restored.child(1).attrs['style'] as Map;
+      expect(blank['sizePt'], 20);
+      expect(blank['family'], 'Courier New');
+      final cell = graph.pages.single.fragments
+          .whereType<TableFragment>()
+          .single
+          .rows
+          .single
+          .cells
+          .single
+          .blocks
+          .single
+          .lines
+          .single
+          .segments
+          .single
+          .style;
+      expect(cell.sizePt, 20);
+      expect(cell.family, 'Courier New');
+      expect(cell.bold, isTrue);
+    }
+
+    verify(codec.exportDocument(doc));
+    final base = codec.exportDocument(
+        schema.node('doc', null, Fragment.from([schema.node('paragraph')])));
+    final source = codec.import(base).snapshot;
+    verify(codec.exportEdited(source, doc));
+    verify(await codec.exportEditedFromDocxAsync(base, source.sourceMap, doc));
+    expect(doc.toJSON(), original);
+  });
+
+  test('tipografia já herdada não vira override de run ao exportar', () {
+    final codec = OfficeDocxCodec(schema: schema);
+    final doc = schema.node(
+        'doc',
+        null,
+        Fragment.from([
+          schema.node(
+              'paragraph',
+              {
+                'style': {
+                  'family': 'Arial',
+                  'sizePt': 12,
+                  'bold': false,
+                }
+              },
+              Fragment.from([schema.text('Texto herdado')])),
+        ]));
+    final file = DocxReader.read(codec.exportDocument(doc));
+    final root = XmlDocument.parse(file.package.partString(file.mainPartName)!)
+        .rootElement;
+    expect(root.descendantsNamed('w:rFonts'), isEmpty);
+    expect(root.descendantsNamed('w:sz'), isEmpty);
+    expect(root.descendantsNamed('w:b'), isEmpty);
+  });
+
+  test('firstLine explícito cancela hanging herdado no corpo e nas células', () async {
+    final codec = OfficeDocxCodec(schema: schema);
+    final bytes = paragraphIndentOverrideFixture();
+    void verify(PMNode doc) {
+      expect((doc.child(0).attrs['style'] as Map)['firstLineIndentTwips'], 0);
+      expect((doc.child(0).attrs['style'] as Map)['indentTwips'], 788);
+      expect((doc.child(1).attrs['style'] as Map)['firstLineIndentTwips'], 200);
+      expect((doc.child(2).attrs['style'] as Map)['firstLineIndentTwips'], 0);
+      final cell = doc.child(3).firstChild!.firstChild!.firstChild!;
+      expect((cell.attrs['style'] as Map)['firstLineIndentTwips'], 0);
+      expect((cell.attrs['style'] as Map)['rightIndentTwips'], 120);
+      final graph = LayoutComposer().compose(doc);
+      final table = graph.pages.single.fragments.whereType<TableFragment>().single;
+      expect(table.rows.single.cells.single.blocks.single.lines.first.indentTwips, 0);
+    }
+    final snapshot = codec.import(bytes).snapshot;
+    final doc = PMNode.fromJSON(schema, snapshot.body);
+    verify(doc);
+    verify(PMNode.fromJSON(schema, (await codec.importAsync(bytes, includePackageResources: false)).snapshot.body));
+    final edited = doc.copy(Fragment.from([
+      doc.firstChild!.copy(Fragment.from([schema.text('Derivado editado')])),
+      ...doc.children.skip(1),
+    ]));
+    verify(PMNode.fromJSON(schema, codec.import(codec.exportEdited(snapshot, edited)).snapshot.body));
+  });
+
+  test('sumário SDT é editável e conserva envelope e ZIP intocados', () async {
+    final codec = OfficeDocxCodec(schema: schema);
+    final bytes = tocContentControlFixture();
+    final snapshot = codec.import(bytes).snapshot;
+    final doc = PMNode.fromJSON(schema, snapshot.body);
+    expect(doc.childCount, 6);
+    expect(officeTableOfContents(doc), hasLength(1));
+    expect(doc.child(1).textContent, 'Título original\t2');
+    expect(snapshot.sourceMap['expandedTocControls'], isTrue);
+    expect(codec.exportEdited(snapshot, doc), orderedEquals(bytes));
+    expect(codec.exportEditedFromDocx(bytes, snapshot.sourceMap, doc), orderedEquals(bytes));
+    expect(await codec.exportEditedFromDocxAsync(bytes, snapshot.sourceMap, doc), orderedEquals(bytes));
+    final asyncSnapshot = (await codec.importAsync(bytes, includePackageResources: false)).snapshot;
+    expect(asyncSnapshot.body, snapshot.body);
+    expect(asyncSnapshot.sourceMap, snapshot.sourceMap);
+  });
+
+  test('editar texto no sumário SDT não ressuscita cache nem apaga propriedades', () async {
+    final codec = OfficeDocxCodec(schema: schema);
+    final bytes = tocContentControlFixture();
+    final snapshot = codec.import(bytes).snapshot;
+    final doc = PMNode.fromJSON(schema, snapshot.body);
+    final children = [for (var i = 0; i < doc.childCount; i++)
+      i == 0 ? doc.child(i).copy(Fragment.from([schema.text('Índice editado')])) : doc.child(i)];
+    final edited = doc.copy(Fragment.from(children));
+    for (final saved in [codec.exportEdited(snapshot, edited),
+      codec.exportEditedFromDocx(bytes, snapshot.sourceMap, edited),
+      await codec.exportEditedFromDocxAsync(bytes, snapshot.sourceMap, edited),
+      codec.exportDocument(edited)]) {
+      final xml = ZipArchive.decodeBytes(saved).readString('word/document.xml')!;
+      final root = XmlDocument.parse(xml).rootElement;
+      expect(root.descendantsNamed('w:sdt').length, 1);
+      expect(root.descendantsNamed('w:sdtContent').single.text, contains('Índice editado'));
+      expect(root.descendantsNamed('w:sdtContent').single.text, isNot(contains('Sumário')));
+      expect(root.descendantsNamed('w:tag').single.getAttribute('w:val'), 'preservar-metadados');
+      expect(root.descendantsNamed('w:sdtEndPr').single.toXmlString(), contains('pt-BR'));
+      expect(xml, contains('XML opaco preservado'));
+      final reopened = PMNode.fromJSON(schema, codec.import(saved).snapshot.body);
+      expect(officeTableOfContents(reopened), hasLength(1));
+      expect(reopened.child(0).textContent, 'Índice editado');
+    }
+  });
+
+  for (final protection in ['<w:lock w:val="sdtContentLocked"/>', '<w:dataBinding w:xpath="/dados"/>']) {
+    test('sumário SDT com semântica protegida permanece opaco: $protection', () {
+      final codec = OfficeDocxCodec(schema: schema);
+      final bytes = tocContentControlFixture(extraProperties: protection);
+      final snapshot = codec.import(bytes).snapshot;
+      final doc = PMNode.fromJSON(schema, snapshot.body);
+      expect(doc.firstChild!.type.name, 'opaque');
+      expect(codec.exportEdited(snapshot, doc), orderedEquals(bytes));
+    });
+  }
+
+  test('snapshot antigo com sumário opaco mantém os ordinais originais', () async {
+    final codec = OfficeDocxCodec(schema: schema);
+    final bytes = tocContentControlFixture();
+    final imported = PMNode.fromJSON(schema, codec.import(bytes).snapshot.body);
+    final xml = ZipArchive.decodeBytes(bytes).readString('word/document.xml')!;
+    final control = XmlDocument.parse(xml).rootElement.descendantsNamed('w:sdt').single;
+    final legacy = schema.node('doc', null, Fragment.from([
+      schema.node('opaque', {'id': 'b0', 'insert': {'qname': 'w:sdt', 'officeXml': control.toXmlString()}}),
+      for (var i = 3; i < imported.childCount; i++)
+        schema.node(imported.child(i).type.name,
+            {...imported.child(i).attrs, 'id': 'b${i - 2}'}, imported.child(i).content),
+    ]));
+    final sourceMap = <String, dynamic>{'anchorHashMode': 'semantic-tables-v1', 'nodes': [
+      for (var i = 0; i < legacy.childCount; i++)
+        {'partUri': 'word/document.xml', 'nodeId': 'b$i', 'ordinal': i,
+          'rawHash': OfficeDocxCodec.nodeSignature(legacy.child(i))}
+    ]};
+    expect(codec.exportEditedFromDocx(bytes, sourceMap, legacy), orderedEquals(bytes));
+    expect(await codec.exportEditedFromDocxAsync(bytes, sourceMap, legacy), orderedEquals(bytes));
+  });
+  test('cor da página sobrevive aos caminhos novo, snapshot e bytes async', () async {
+    final codec = OfficeDocxCodec(schema: schema);
+    final doc = schema.node('doc', null, Fragment.from([
+      schema.node('paragraph', null, Fragment.from([schema.text('Página colorida')]))
+    ]));
+    const setup = PageSetupTwips(pageColor: '#eaf3fb');
+    final bytes = codec.exportDocument(doc, pageSetup: setup);
+    var snapshot = codec.import(bytes).snapshot;
+    expect(OfficeDocxCodec.pageSetupOf(snapshot).pageColor, '#EAF3FB');
+    final asyncSnapshot = (await codec.importAsync(bytes)).snapshot;
+    expect(OfficeDocxCodec.pageSetupOf(asyncSnapshot).pageColor, '#EAF3FB');
+    final unchanged = codec.exportEditedFromDocx(bytes, snapshot.sourceMap, doc);
+    expect(DocxReader.read(unchanged).documentBodyPrefix,
+        DocxReader.read(bytes).documentBodyPrefix);
+    final marginsOnly = codec.exportEdited(snapshot, doc,
+        pageSetup: setup.copyWith(marginTopTwips: 1701));
+    expect(DocxReader.read(marginsOnly).documentBodyPrefix,
+        DocxReader.read(bytes).documentBodyPrefix);
+    expect(OfficeDocxCodec.pageSetupOf(codec.import(marginsOnly).snapshot)
+        .marginTopTwips, 1701);
+    final changed = codec.exportEdited(snapshot, doc,
+        pageSetup: setup.copyWith(pageColor: '#fff2cc'));
+    snapshot = codec.import(changed).snapshot;
+    expect(OfficeDocxCodec.pageSetupOf(snapshot).pageColor, '#FFF2CC');
+    final cleared = await codec.exportEditedFromDocxAsync(
+        changed, snapshot.sourceMap, doc,
+        pageSetup: setup.copyWith(clearPageColor: true));
+    final reopened = codec.import(cleared).snapshot;
+    expect(OfficeDocxCodec.pageSetupOf(reopened).pageColor, isNull);
+    expect(DocxReader.read(cleared).documentBodyPrefix, isNot(contains('w:background')));
+    expect(PMNode.fromJSON(schema, reopened.body).textContent, doc.textContent);
+  });
   final etpPath = 'test/assets/docx/etp_corpus.docx';
   final hasCorpus = File(etpPath).existsSync();
   final trFiles = Directory('resources').existsSync()
@@ -2152,6 +2426,25 @@ void main() {
       expect(style['spaceAfterTwips'], 40);
     });
 
+    test('imagem da matriz de riscos permanece na página 46 como no PDF Word', () {
+      if (!hasTrCorpus) return;
+      final snapshot = OfficeDocxCodec(schema: schema).import(trCorpus()).snapshot;
+      final document = PMNode.fromJSON(schema, snapshot.body);
+      final graph = LayoutComposer(
+        setup: OfficeDocxCodec.pageSetupOf(snapshot),
+        sections: OfficeDocxCodec.pageSetupsOf(snapshot),
+        header: OfficeDocxCodec.regionOf(snapshot.headers, schema),
+        footer: OfficeDocxCodec.regionOf(snapshot.footers, schema),
+      ).compose(document, honorRenderedPageBreaks: false);
+      final images = graph.pages[45].fragments.whereType<BlockFragment>()
+          .expand((block) => block.lines).expand((line) => line.segments)
+          .where((segment) => segment.imageSrc != null).toList();
+      expect(images, hasLength(1));
+      expect(images.single.imageHeightTwips, 2717);
+      expect(visiblePageText(graph.pages[46]),
+          startsWith('IDENTIFICAÇÃO E ANÁLISE DOS PRINCIPAIS RISCOS'));
+    });
+
     test('TR mantém 140 páginas, anexos e tabela em cache e paginação natural',
         () {
       if (!hasTrCorpus) return;
@@ -2246,6 +2539,128 @@ void main() {
           reason: 'a tabela da página 53 não pode invadir o rodapé');
       expect(visiblePageText(graph.pages[139]),
           startsWith('23 Cadastro de equipamentos da obra'));
+    });
+
+    test('regiões novas não sobrescrevem partes existentes e reabrem com mídia',
+        () async {
+      final codec = OfficeDocxCodec(schema: schema);
+      final source = DocxReader.createEmpty();
+      // Orphan/vendor parts still belong to the user, even without a sectPr reference.
+      source.package
+          .setPartString('word/header1.xml', '<vendor>preservar</vendor>');
+      source.package
+          .setPartString('word/footer1.xml', '<vendor>preservar</vendor>');
+      final bytes = source.package.save();
+      final imported = codec.import(bytes).snapshot;
+      final doc = PMNode.fromJSON(schema, imported.body);
+      const imageSrc = 'data:image/png;base64,'
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6N6sAAAAASUVORK5CYII=';
+      final region = schema.node(
+          'doc',
+          null,
+          Fragment.from([
+            schema.node(
+                'paragraph',
+                null,
+                Fragment.from([
+                  schema.text('Cabeçalho com link', [
+                    schema.marks['link']!
+                        .create({'href': 'https://example.com/'})
+                  ]),
+                ])),
+            schema.node(
+                'paragraph',
+                null,
+                Fragment.from([
+                  schema.node('image',
+                      {'src': imageSrc, 'widthTwips': 300, 'heightTwips': 300}),
+                ])),
+          ]));
+      for (final saved in [
+        codec.exportEditedFromDocx(bytes, imported.sourceMap, doc,
+            headers: {'default': region, 'first': region},
+            footers: {'default': region},
+            titlePage: true,
+            evenAndOddHeaders: true),
+        await codec.exportEditedFromDocxAsync(bytes, imported.sourceMap, doc,
+            headers: {'default': region, 'first': region},
+            footers: {'default': region},
+            titlePage: true,
+            evenAndOddHeaders: true),
+      ]) {
+        final file = DocxReader.read(saved);
+        for (final kind in ['header', 'footer']) {
+          expect(file.package.partString('word/${kind}1.xml'),
+              '<vendor>preservar</vendor>');
+        }
+        for (final part in [
+          ...file.headersByType.values,
+          ...file.footersByType.values
+        ]) {
+          expect(file.package.contentTypeOf(part.partName),
+              contains('wordprocessingml.'));
+          final rels = file.package.relationshipsFor(part.partName);
+          expect(rels.firstOfType(RelType.hyperlink)!.target,
+              'https://example.com/');
+          final image = rels.firstOfType(RelType.image)!;
+          expect(
+              file.package.hasPart(
+                  file.package.resolveTarget(part.partName, image.target)),
+              isTrue);
+        }
+        expect(file.settings.evenAndOddHeaders, isTrue);
+        expect((await DocxReader.readAsync(saved)).settings.evenAndOddHeaders,
+            isTrue);
+        final reopened = codec.import(saved).snapshot;
+        expect(OfficeDocxCodec.regionVariantsOf(reopened.headers, schema).keys,
+            containsAll(['default', 'first']));
+        // Saving this file again without edits must not create duplicate parts/rels.
+        final again = codec.exportEditedFromDocx(
+            saved, reopened.sourceMap, PMNode.fromJSON(schema, reopened.body));
+        expect(
+            DocxReader.read(again).package.partNames, file.package.partNames);
+      }
+    });
+
+    test(
+        'nova variante preserva partes de região e propriedades da seção existentes',
+        () {
+      final codec = OfficeDocxCodec(schema: schema);
+      final body =
+          schema.node('doc', null, Fragment.from([schema.node('paragraph')]));
+      PMNode region(String text) => schema.node(
+          'doc',
+          null,
+          Fragment.from([
+            schema.node('paragraph', null, Fragment.from([schema.text(text)])),
+          ]));
+      final bytes = codec.exportDocument(body,
+          headers: {'default': region('Comum')},
+          footers: {'default': region('Rodapé')});
+      final imported = codec.import(bytes).snapshot;
+      final before = DocxReader.read(bytes);
+      final saved = codec.exportEditedFromDocx(
+          bytes, imported.sourceMap, PMNode.fromJSON(schema, imported.body),
+          headers: {'first': region('Primeira')}, titlePage: true);
+      final after = DocxReader.read(saved);
+      for (final part in [
+        ...before.headersByType.values,
+        ...before.footersByType.values
+      ]) {
+        expect(after.package.partBytes(part.partName),
+            before.package.partBytes(part.partName));
+      }
+      expect(after.document.section!.marginLeftTwips,
+          before.document.section!.marginLeftTwips);
+      expect(after.document.section!.titlePage, isTrue);
+      final turnedOff = codec.exportEditedFromDocx(
+          saved,
+          codec.import(saved).snapshot.sourceMap,
+          PMNode.fromJSON(schema, codec.import(saved).snapshot.body),
+          titlePage: false);
+      expect(DocxReader.read(turnedOff).document.section!.titlePage, isFalse);
+      expect(DocxReader.read(turnedOff).headersByType.keys,
+          containsAll(['default', 'first']));
     });
 
     test('edição de cabeçalho chega ao DOCX exportado', () {
@@ -2592,7 +3007,8 @@ void main() {
       expect(DocxValidator.validate(saved), isEmpty);
 
       // E o round-trip devolve a MESMA moldura ao editor.
-      final reopened = OfficeDocxCodec.pageSetupOf(codec.import(saved).snapshot);
+      final reopened =
+          OfficeDocxCodec.pageSetupOf(codec.import(saved).snapshot);
       expect(reopened.pageBorders!.top!.style, 'dashed');
       expect(reopened.pageBorders!.top!.widthTwips, 20);
     });

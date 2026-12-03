@@ -21,6 +21,10 @@
 ///       href="packages/dart_quill/assets/office_word_icons.css">
 /// ```
 ///
+/// O CSS de ícones carrega a fonte externa `assets/icons/quill/quill-icons.ttf`.
+/// Os controles usam classes `dq-icon-*`; nenhum SVG é embutido no chrome.
+/// Ao copiar os assets, preserve a pasta `icons/quill/` junto ao CSS.
+///
 /// **Arquitetura:** este arquivo é só o ORQUESTRADOR. Cada peça do chrome é
 /// um componente próprio que fala com o editor pela interface
 /// [OfficeWordController]:
@@ -56,11 +60,17 @@ import '../office/style_catalog.dart';
 import '../office/pdf_service.dart';
 import '../office/snapshot.dart';
 import '../state/index.dart';
+import '../history/history.dart' show closeHistory;
+import '../history/history.dart' as history;
+import 'style_history.dart';
+import 'page_settings_history.dart';
+import 'document_history.dart';
 import '../view/editor_view.dart';
 import '../view/extension.dart';
 import 'context_menu.dart';
 import 'controller.dart';
 import 'dialogs/link_dialog.dart';
+import 'dialogs/font_dialog.dart';
 import 'find_replace.dart';
 import 'formatting_marks.dart';
 import 'header_footer.dart';
@@ -73,8 +83,11 @@ import 'rulers.dart';
 import 'status_bar.dart';
 import 'table_adorner.dart';
 import 'text_box_session.dart';
+import '../office/text_box_identity.dart';
 import 'title_bar.dart';
 import 'word_options.dart';
+import 'view_preferences.dart';
+import 'table_of_contents.dart';
 
 export 'controller.dart'
     show OfficeWordController, OfficeDomKit, OfficeComboBox;
@@ -219,6 +232,7 @@ class OfficeWordEditor implements OfficeWordController {
   OfficeHorizontalRuler? _hRuler;
   OfficeVerticalRuler? _vRuler;
   OfficeStatusBar? _statusBar;
+  final List<void Function()> _resizeDisposers = [];
   DomElement? _hRulerSlot;
   DomElement? _vRulerSlot;
 
@@ -229,6 +243,7 @@ class OfficeWordEditor implements OfficeWordController {
   DomElement? _busyLabel;
   bool _disposed = false;
   bool _viewReady = false;
+  bool _mountingView = false;
 
   /// Falso enquanto o modo cabeçalho/rodapé está aberto: as páginas do corpo
   /// nascem SEM `contenteditable`.
@@ -253,12 +268,24 @@ class OfficeWordEditor implements OfficeWordController {
   PMNode? _footer;
   Map<String, PMNode> _headerVariants = const {};
   Map<String, PMNode> _footerVariants = const {};
+  final Set<String> _editedHeaderVariants = {};
+  final Set<String> _editedFooterVariants = {};
+  bool _headerFooterFlagsDirty = false;
   bool _titlePage = false;
   bool _evenAndOddHeaders = false;
   OfficeDocumentSnapshot? _sourceSnapshot;
   Uint8List? _sourceDocxBytes;
   Map<String, dynamic>? _sourceMap;
-  OfficeStyleCatalog? _styleCatalog;
+  OfficeStyleCatalog? _styleCatalog = OfficeStyleCatalog.newDocument();
+  OfficeStyleCatalog? _observedStyleHistory;
+  OfficePageSettings? _observedPageSettings;
+  OfficePageSettings get _pageSettings => OfficePageSettings(
+      setup: _setup,
+      sections: _sections,
+      titlePage: _titlePage,
+      evenAndOddHeaders: _evenAndOddHeaders,
+      pageSetupDirty: _pageSetupDirty,
+      headerFooterFlagsDirty: _headerFooterFlagsDirty);
 
   /// `lastRenderedPageBreak` é um cache do Word válido apenas para o estado
   /// recém-aberto. A primeira edição ou alteração de papel/margens o invalida
@@ -283,6 +310,9 @@ class OfficeWordEditor implements OfficeWordController {
   /// A edição corrente pode estar na região: comandos, undo e a quickbar
   /// seguem para lá enquanto o modo cabeçalho/rodapé está aberto. Réguas,
   /// status bar e adornos continuam usando [view] — eles falam da PÁGINA.
+  @override
+  final OfficeDocumentHistory documentHistory = OfficeDocumentHistory();
+
   @override
   OfficeEditorView get activeView =>
       _textBox.boxView ?? _headerFooter.regionView ?? _view;
@@ -314,7 +344,7 @@ class OfficeWordEditor implements OfficeWordController {
   int _selectionSectionIndex() {
     if (_sections.length <= 1 || !_viewReady) return 0;
     final doc = _view.state.doc;
-    final target = _view.state.selection.from;
+    final target = _headerFooter.bodyAnchor ?? _view.state.selection.from;
     var offset = 0;
     var section = 0;
     for (var i = 0; i < doc.childCount; i++) {
@@ -435,12 +465,19 @@ class OfficeWordEditor implements OfficeWordController {
   OfficeStyleCatalog? get styleCatalog => _styleCatalog;
 
   @override
-  void styleCatalogChanged() {
-    // Renomear/tirar da galeria não produz transação, então o `dirty` e a
-    // reconstrução do chrome precisam ser explícitos — senão a galeria
-    // mostraria o nome antigo e o Salvar acharia que nada mudou.
-    _markDirty();
-    _ribbon?.rebuildActiveTab();
+  void styleCatalogChanged({Transaction? transaction}) {
+    final current = _styleCatalog;
+    final before = officeStyleHistoryKey.getState(_view.state);
+    if (current == null || before == null) return;
+    final tr = transaction ?? _view.state.tr;
+    closeHistory(tr);
+    tr.step(OfficeStyleCatalogStep(before, current));
+    _view.dispatch(tr);
+    // A próxima digitação é outra ação, mesmo sem intervalo entre eventos.
+    _view.dispatch(closeHistory(_view.state.tr));
+    // Fechar o grupo também projeta a seleção do corpo. Restaure a seleção
+    // nativa da raiz editada; foco DOM sozinho não basta para beforeinput.
+    if (!identical(activeView, _view)) activeView.focus();
   }
 
   @override
@@ -469,19 +506,25 @@ class OfficeWordEditor implements OfficeWordController {
 
   /// O PDF da MESMA paginação que está na tela — não há segunda composição.
   @override
-  Uint8List exportPdf() =>
-      OfficePdfService(title: documentBaseName, fonts: fontSet)
-          .fromPageGraph(_view.pageGraph)
-          .bytes;
+  Uint8List exportPdf() {
+    _textBox.flush();
+    _headerFooter.flush();
+    return OfficePdfService(title: documentBaseName, fonts: fontSet)
+        .fromPageGraph(_view.pageGraph)
+        .bytes;
+  }
 
   @override
-  Future<Uint8List> exportPdfAsync({Map<String, int>? timings}) async =>
-      (await OfficePdfService(title: documentBaseName, fonts: fontSet)
-              .fromPageGraphAsync(
-        _view.pageGraph,
-        timings: timings,
-      ))
-          .bytes;
+  Future<Uint8List> exportPdfAsync({Map<String, int>? timings}) async {
+    _textBox.flush();
+    _headerFooter.flush();
+    return (await OfficePdfService(title: documentBaseName, fonts: fontSet)
+            .fromPageGraphAsync(
+      _view.pageGraph,
+      timings: timings,
+    ))
+        .bytes;
+  }
 
   @override
   Future<void> savePdf() async {
@@ -527,11 +570,25 @@ class OfficeWordEditor implements OfficeWordController {
     }
   }
 
+  List<PageSetupTwips>? get _exportSectionSetups {
+    if (_sections.isNotEmpty) return _sections;
+    if (!_pageSetupDirty) return null;
+    // Uma lista explícita também remove sectPr antigos dos parágrafos
+    // importados quando a última fronteira foi apagada durante a edição.
+    var count = 1;
+    for (var i = 0; i < _view.state.doc.childCount; i++) {
+      final style = _view.state.doc.child(i).attrs['style'];
+      if (style is Map && style['sectionBreak'] == true) count++;
+    }
+    return List<PageSetupTwips>.filled(count, _setup);
+  }
+
   /// O DOCX do documento atual. Documentos importados são gravados sobre o
   /// snapshot de origem, preservando partes e blocos que o editor não
   /// representa; documentos novos partem de um pacote mínimo.
   @override
   Uint8List exportDocx() {
+    _textBox.flush();
     final codec = OfficeDocxCodec(schema: _schema);
     final pageSetupOverride = _pageSetupDirty ? _setup : null;
     final sourceBytes = _sourceDocxBytes;
@@ -542,24 +599,47 @@ class OfficeWordEditor implements OfficeWordController {
         sourceMap,
         _view.state.doc,
         pageSetup: pageSetupOverride,
-        headers: _editedRegions(_header, _headerVariants),
-        footers: _editedRegions(_footer, _footerVariants),
+        sectionSetups: _exportSectionSetups,
+        headers:
+            _editedRegions(_header, _headerVariants, _editedHeaderVariants),
+        footers:
+            _editedRegions(_footer, _footerVariants, _editedFooterVariants),
+        titlePage: _headerFooterFlagsDirty ? _titlePage : null,
+        evenAndOddHeaders: _headerFooterFlagsDirty ? _evenAndOddHeaders : null,
         styleCatalog: _styleCatalog,
       );
     }
     final source = _sourceSnapshot;
     return source == null
-        ? codec.exportDocument(_view.state.doc, pageSetup: _setup)
+        ? codec.exportDocument(_view.state.doc,
+            pageSetup: _setup,
+            sectionSetups: _exportSectionSetups,
+            headers: _allRegions(
+                _header ?? _regionOf(options.headerText), _headerVariants),
+            footers: _allRegions(
+                _footer ?? _regionOf(options.footerText), _footerVariants),
+            titlePage: _titlePage,
+            evenAndOddHeaders: _evenAndOddHeaders,
+            styleCatalog: _styleCatalog)
         : codec.exportEdited(
             source,
             _view.state.doc,
             pageSetup: pageSetupOverride,
+            sectionSetups: _exportSectionSetups,
+            headers:
+                _editedRegions(_header, _headerVariants, _editedHeaderVariants),
+            footers:
+                _editedRegions(_footer, _footerVariants, _editedFooterVariants),
+            titlePage: _headerFooterFlagsDirty ? _titlePage : null,
+            evenAndOddHeaders:
+                _headerFooterFlagsDirty ? _evenAndOddHeaders : null,
             styleCatalog: _styleCatalog,
           );
   }
 
   @override
   Future<Uint8List> exportDocxAsync({Map<String, int>? timings}) async {
+    _textBox.flush();
     final sourceBytes = _sourceDocxBytes;
     final sourceMap = _sourceMap;
     if (sourceBytes != null && sourceMap != null) {
@@ -568,8 +648,13 @@ class OfficeWordEditor implements OfficeWordController {
         sourceMap,
         _view.state.doc,
         pageSetup: _pageSetupDirty ? _setup : null,
-        headers: _editedRegions(_header, _headerVariants),
-        footers: _editedRegions(_footer, _footerVariants),
+        sectionSetups: _exportSectionSetups,
+        headers:
+            _editedRegions(_header, _headerVariants, _editedHeaderVariants),
+        footers:
+            _editedRegions(_footer, _footerVariants, _editedFooterVariants),
+        titlePage: _headerFooterFlagsDirty ? _titlePage : null,
+        evenAndOddHeaders: _headerFooterFlagsDirty ? _evenAndOddHeaders : null,
         styleCatalog: _styleCatalog,
         timings: timings,
       );
@@ -585,10 +670,20 @@ class OfficeWordEditor implements OfficeWordController {
   /// comum chegar ao arquivo. As variantes, quando existem, mandam sozinhas
   /// — `_header` nesse caso é apenas um apelido da `default`.
   Map<String, PMNode> _editedRegions(
-      PMNode? single, Map<String, PMNode> variants) {
-    if (variants.isNotEmpty) return variants;
-    return single == null ? const {} : {'default': single};
+      PMNode? single, Map<String, PMNode> variants, Set<String> edited) {
+    final regions = _allRegions(single, variants);
+    return {
+      for (final entry in regions.entries)
+        if (edited.contains(entry.key)) entry.key: entry.value
+    };
   }
+
+  Map<String, PMNode> _allRegions(
+          PMNode? single, Map<String, PMNode> variants) =>
+      {
+        if (single != null) 'default': single,
+        ...variants,
+      };
 
   /// Caminho único de Save usado pelo botão DOCX e por Ctrl/Cmd+S.
   @override
@@ -692,65 +787,85 @@ class OfficeWordEditor implements OfficeWordController {
   /// porque o `EditorState` é reaproveitado.
   @override
   void setZoom(double zoom) {
-    if (_disposed || zoom <= 0) return;
-    _zoom = zoom;
-    _remountPreservingState();
+    if (_disposed || !zoom.isFinite || zoom <= 0) return;
+    _zoom = zoom.clamp(0.1, 5.0);
+    _rebuildRulers();
+    _view.setProjectionScale(96 / 72 * _zoom);
+    _headerFooter.regionView?.setProjectionScale(96 / 72 * _zoom);
+    _textBox.boxView?.setProjectionScale(96 / 72 * _zoom);
+    _refresh();
   }
 
   /// Troca a geometria da página (aba Layout). Diferente do zoom, o
-  /// documento REPAGINA de verdade; conteúdo e histórico ficam intactos.
+  /// documento repagina e a mudança entra no histórico, preservando o texto.
   @override
   void setPageSetup(PageSetupTwips setup) {
     if (_disposed) return;
-    _renderedPageBreakHintsValid = false;
-    _markDirty();
-
+    final before = _pageSettings;
     if (_sections.length <= 1) {
-      // Documento de uma seção: o setup É o do documento, e a exportação
-      // regenera o `sectPr` final com ele.
-      _setup = setup;
-      _sections = const [];
-      _pageSetupDirty = true;
-      _remountPreservingState();
+      if (before.sameAs(before.copyWith(setup: setup))) return;
+      _recordPageSettings(before.copyWith(
+          setup: setup, sections: const [], pageSetupDirty: true));
       return;
     }
-
-    // Documento com várias seções (B3): a escolha vale para a seção do
-    // cursor, e as outras ficam como estavam. Descartar a lista inteira —
-    // o que este método fazia — jogava fora a paisagem do anexo por causa
-    // de uma troca de margem feita na capa.
     final index = _selectionSectionIndex();
+    final pageColorChanged = setup.pageColor != _sections[index].pageColor;
     final updated = List<PageSetupTwips>.of(_sections);
     updated[index] = setup;
-    _sections = List.unmodifiable(updated);
-    if (index == _sections.length - 1) {
-      // Só a ÚLTIMA seção chega ao arquivo: `_editedFile` aplica o override
-      // ao `sectPr` do corpo, que é o da última seção. Marcar sujo ao editar
-      // uma seção intermediária faria a geometria dela ser gravada por cima
-      // da última — corrupção silenciosa, pior que a limitação.
-      _setup = setup;
-      _pageSetupDirty = true;
+    if (pageColorChanged) {
+      for (var i = 0; i < updated.length; i++) {
+        updated[i] = updated[i].copyWith(
+            pageColor: setup.pageColor,
+            clearPageColor: setup.pageColor == null);
+      }
     }
-    _remountPreservingState();
+    final changesFinal = index == updated.length - 1 || pageColorChanged;
+    final next = before.copyWith(
+        sections: updated, setup: changesFinal ? updated.last : null);
+    if (before.sameAs(next)) return;
+    _recordPageSettings(
+        next.copyWith(pageSetupDirty: changesFinal ? true : null));
   }
 
   @override
-  void insertSectionAfterSelection() {
+  void insertSectionAfterSelection({Transaction? transaction}) {
     if (_disposed) return;
-    // A geometria de partida é a da seção onde o cursor está — inclusive
-    // quando ainda não há lista nenhuma, caso em que a primeira seção é o
-    // setup do documento.
     final base = pageSetup;
     final index = _sections.isEmpty ? 0 : _selectionSectionIndex();
     final updated = _sections.isEmpty
         ? <PageSetupTwips>[base, base]
         : (List<PageSetupTwips>.of(_sections)..insert(index + 1, base));
-    _sections = List.unmodifiable(updated);
-    // Os hints de quebra do Word descrevem a paginação ANTIGA; uma seção
-    // nova muda onde as páginas terminam.
+    _recordPageSettings(_pageSettings.copyWith(sections: updated),
+        transaction: transaction);
+  }
+
+  void _recordPageSettings(OfficePageSettings next,
+      {Transaction? transaction}) {
+    // Sincronize texto antes de obter a transação do corpo: flush pode mudá-lo.
+    if (transaction == null) _textBox.flush(focus: false);
+    final before = officePageSettingsKey.getState(_view.state)!;
+    if (before.sameAs(next) && transaction == null) return;
+    final tr = closeHistory(transaction ?? _view.state.tr);
+    tr.step(OfficePageSettingsStep(before, next));
+    _view.dispatch(tr);
+    _view.dispatch(closeHistory(_view.state.tr));
+    activeView.focus();
+  }
+
+  void _applyPageSettings(OfficePageSettings value) {
+    final flagsChanged = _titlePage != value.titlePage ||
+        _evenAndOddHeaders != value.evenAndOddHeaders;
+    _setup = value.setup;
+    _sections = value.sections;
+    _titlePage = value.titlePage;
+    _evenAndOddHeaders = value.evenAndOddHeaders;
+    _pageSetupDirty = value.pageSetupDirty;
+    _headerFooterFlagsDirty = value.headerFooterFlagsDirty;
+    if (flagsChanged) _ensureHeaderFooterVariants();
     _renderedPageBreakHintsValid = false;
     _markDirty();
     _remountPreservingState();
+    _ribbon?.rebuildActiveTab();
   }
 
   // -- cabeçalho/rodapé (F6) --------------------------------------------------
@@ -776,7 +891,9 @@ class OfficeWordEditor implements OfficeWordController {
     return OfficeRegionRef(
       isHeader: isHeader,
       variant: null,
-      doc: isHeader ? _header : _footer,
+      doc: isHeader
+          ? (_header ?? _regionOf(options.headerText))
+          : (_footer ?? _regionOf(options.footerText)),
     );
   }
 
@@ -785,6 +902,8 @@ class OfficeWordEditor implements OfficeWordController {
       {bool recompose = false}) {
     if (_disposed) return;
     final variant = ref.variant;
+    (ref.isHeader ? _editedHeaderVariants : _editedFooterVariants)
+        .add(variant ?? 'default');
     if (variant == null) {
       if (ref.isHeader) {
         _header = doc;
@@ -817,25 +936,59 @@ class OfficeWordEditor implements OfficeWordController {
   @override
   void setHeaderFooterFlags({bool? titlePage, bool? evenAndOddHeaders}) {
     if (_disposed) return;
-    if (titlePage == null && evenAndOddHeaders == null) return;
-    if (titlePage != null) _titlePage = titlePage;
-    if (evenAndOddHeaders != null) _evenAndOddHeaders = evenAndOddHeaders;
-    _renderedPageBreakHintsValid = false;
-    _markDirty();
-    _remountPreservingState();
+    if ((titlePage == null || titlePage == _titlePage) &&
+        (evenAndOddHeaders == null || evenAndOddHeaders == _evenAndOddHeaders))
+      return;
+    final wasActive = _headerFooter.isActive;
+    final wasHeader = _headerFooter.isHeader;
+    final pageIndex = _headerFooter.pageIndex;
+    _textBox.flush();
+    if (wasActive) _headerFooter.exit();
+    _recordPageSettings(_pageSettings.copyWith(
+        titlePage: titlePage,
+        evenAndOddHeaders: evenAndOddHeaders,
+        headerFooterFlagsDirty: true));
+    if (wasActive) _headerFooter.enter(header: wasHeader, pageIndex: pageIndex);
+  }
+
+  void _ensureHeaderFooterVariants() {
+    // A new first/even region starts blank; it must not edit the default
+    // region by fallback, nor erase an existing variant when toggled again.
+    Map<String, PMNode> ensureVariants(
+        PMNode? single, Map<String, PMNode> variants, Set<String> edited) {
+      final result = _allRegions(single, variants);
+      for (final key in [
+        if (_titlePage) 'first',
+        if (_evenAndOddHeaders) 'even'
+      ]) {
+        if (!result.containsKey(key)) {
+          result[key] = _schema.node(
+              'doc', null, Fragment.from([_schema.node('paragraph')]));
+          edited.add(key);
+        }
+      }
+      return Map.unmodifiable(result);
+    }
+
+    _headerVariants = ensureVariants(_header ?? _regionOf(options.headerText),
+        _headerVariants, _editedHeaderVariants);
+    _footerVariants = ensureVariants(_footer ?? _regionOf(options.footerText),
+        _footerVariants, _editedFooterVariants);
   }
 
   @override
   void setBodyEditingSuspended(bool suspended) {
     if (_disposed) return;
+    final changed = _bodyEditable == suspended;
     _bodyEditable = !suspended;
-    if (suspended) {
+    if (suspended && _headerFooter.isActive) {
       host.classes.add('dq-office-app-hf');
     } else {
       host.classes.remove('dq-office-app-hf');
     }
-    if (!_viewReady) return;
+    if (!_viewReady || !changed) return;
     _renderer.editable = _rendererEditable;
+    _view.nativeSelectionEnabled = _bodyEditable;
     // Só a projeção muda; o grafo é o mesmo, então nada é recomposto.
     _view.reproject();
   }
@@ -863,6 +1016,7 @@ class OfficeWordEditor implements OfficeWordController {
   }) {
     if (_disposed) return;
     _changeRevision++;
+    documentHistory.clear();
     // O modo cabeçalho/rodapé descreve o documento que está saindo: manter a
     // sessão viva editaria uma região que não existe mais.
     _headerFooter.dispose();
@@ -884,14 +1038,19 @@ class OfficeWordEditor implements OfficeWordController {
     _sections = sections == null
         ? const []
         : List<PageSetupTwips>.unmodifiable(sections);
-    _header = header;
-    _footer = footer;
+    _header = header == null ? null : officeIdentifyTextBoxes(header);
+    _footer = footer == null ? null : officeIdentifyTextBoxes(footer);
+    _headerFooterFlagsDirty = false;
+    _editedHeaderVariants.clear();
+    _editedFooterVariants.clear();
     _headerVariants = headerVariants == null
         ? const {}
-        : Map<String, PMNode>.unmodifiable(headerVariants);
+        : Map<String, PMNode>.unmodifiable(headerVariants.map(
+            (key, value) => MapEntry(key, officeIdentifyTextBoxes(value))));
     _footerVariants = footerVariants == null
         ? const {}
-        : Map<String, PMNode>.unmodifiable(footerVariants);
+        : Map<String, PMNode>.unmodifiable(footerVariants.map(
+            (key, value) => MapEntry(key, officeIdentifyTextBoxes(value))));
     _titlePage = titlePage;
     _evenAndOddHeaders = evenAndOddHeaders;
     _sourceSnapshot = sourceSnapshot;
@@ -904,7 +1063,7 @@ class OfficeWordEditor implements OfficeWordController {
     // (que importa sem as partes) passa o catálogo por parâmetro.
     _styleCatalog = styleCatalog ??
         (sourceSnapshot == null
-            ? null
+            ? OfficeStyleCatalog.newDocument()
             : OfficeStyleCatalog.fromSnapshot(sourceSnapshot));
     _pageSetupDirty = sourceSnapshot == null && sourceDocxBytes == null;
     _setDirty(false);
@@ -915,8 +1074,12 @@ class OfficeWordEditor implements OfficeWordController {
     _lastCanvasScrollLeft = 0;
     _rebuildRulers();
     _mountView(EditorState.create(EditorStateConfig(
-      doc: doc,
-      plugins: OfficeExtensionSet(_extensions).plugins,
+      doc: officeIdentifyTextBoxes(doc),
+      plugins: [
+        ...OfficeExtensionSet(_extensions).plugins,
+        officePageSettingsPlugin(_pageSettings),
+        if (_styleCatalog != null) officeStyleHistoryPlugin(_styleCatalog!),
+      ],
     )));
     // A galeria de estilos é construída a partir do CATÁLOGO, e o catálogo
     // acabou de ser trocado: sem refazer a aba, abrir um DOCX deixaria na
@@ -1038,7 +1201,6 @@ class OfficeWordEditor implements OfficeWordController {
       }
       _canvas.addEventListener('scroll', (_) {
         _lastCanvasScrollLeft = _canvas.scrollLeft;
-        _positionVerticalRuler();
       });
       _canvas.addEventListener(
           'mouseup', (_) => ribbon_actions.maybeApplyFormatPainter(this));
@@ -1061,10 +1223,15 @@ class OfficeWordEditor implements OfficeWordController {
       // `closeTransient` e não `closeAll`: quem rolou o documento pode ter
       // sido o próprio painel Localizar, indo até a ocorrência seguinte.
       _overlay.closeTransient();
-      _objectAdorner.refresh();
-      _tableAdorner.refresh();
+      // A régua e as alças leem a geometria das superfícies. Atualizá-las
+      // antes da região fazia o deslocamento da rolagem entrar duas vezes.
       _headerFooter.reposition();
       _textBox.reposition();
+      _restoreRegionAfterPagination();
+      _objectAdorner.refresh();
+      _tableAdorner.refresh();
+      _hRuler?.positionMarkers();
+      _positionVerticalRuler();
     });
 
     if (options.mode != OfficeWordMode.view) {
@@ -1077,6 +1244,7 @@ class OfficeWordEditor implements OfficeWordController {
       // As duas sessões filtram o alvo (só uma projeção de documento entra ou
       // sai), então o gesto continua não valendo para ribbon e réguas.
       host.addEventListener('dblclick', _handleDoubleClick);
+      host.addEventListener('pointerdown', _textBox.handlePointerDown);
     }
 
     if (options.mode != OfficeWordMode.view) {
@@ -1094,6 +1262,8 @@ class OfficeWordEditor implements OfficeWordController {
       // moram no overlay (que não borbulha para o canvas) e soltar o ponteiro
       // fora do objeto ainda tem de aplicar o redimensionamento.
       host.addEventListener('pointermove', _objectAdorner.handlePointerMove);
+      host.addEventListener(
+          'pointermove', (event) => _vRuler?.handlePointerMove(event));
       // O `pointerup` é do DOCUMENTO, não do host: soltar o botão fora do
       // editor (ou fora da janela, com o ponteiro voltando depois) nunca
       // chegava ao host, e a guia tracejada da coluna — ou a moldura do
@@ -1102,6 +1272,7 @@ class OfficeWordEditor implements OfficeWordController {
         _tableAdorner.handlePointerUp(event);
         _objectAdorner.handlePointerUp(event);
         _hRuler?.handlePointerUp(event);
+        _vRuler?.handlePointerUp(event);
       };
       // No host E no documento: o browser entrega o evento aos dois (o
       // segundo é no-op, cada handler zera o arrasto antes de agir), e um
@@ -1122,7 +1293,9 @@ class OfficeWordEditor implements OfficeWordController {
     if (options.mode != OfficeWordMode.view) {
       _quickbar = OfficeSelectionQuickbar(this);
       _contextMenu = OfficeContextMenu(this);
-      _contextMenuListener = installContextMenu(this, _canvas, _contextMenu!);
+      _contextMenuListener = installContextMenu(this, _canvas, _contextMenu!,
+          accepts: _insideProjection);
+      _overlay.layer.addEventListener('contextmenu', _contextMenuListener!);
       // A quickbar nasce quando o usuário TERMINA de selecionar — durante o
       // arrasto ela cobriria justamente o texto que ele está mirando.
       //
@@ -1138,17 +1311,56 @@ class OfficeWordEditor implements OfficeWordController {
     }
 
     _mountView(EditorState.create(EditorStateConfig(
-      doc: document,
-      plugins: OfficeExtensionSet(_extensions).plugins,
+      doc: officeIdentifyTextBoxes(document),
+      plugins: [
+        ...OfficeExtensionSet(_extensions).plugins,
+        officePageSettingsPlugin(_pageSettings),
+        if (_styleCatalog != null) officeStyleHistoryPlugin(_styleCatalog!),
+      ],
     )));
 
     // A página corrente muda com clique e navegação, não só com transação.
     _canvas.addEventListener('click', (_) => _refresh());
+    _canvas.addEventListener('click', (event) {
+      if (event is! DomMouseEvent || (!event.ctrlKey && !event.metaKey)) return;
+      DomNode? node = event.target;
+      while (node != null && node != _canvas) {
+        if (node is DomElement) {
+          final href = node.getAttribute('data-link');
+          if (href != null && followOfficeBookmark(this, href)) {
+            event.preventDefault();
+            return;
+          }
+        }
+        node = node.parentNode;
+      }
+    });
     _canvas.addEventListener('keyup', (_) => _refresh());
+    final resize = adapter;
+    if (resize is DomResizeObserverAdapter) {
+      for (final element in [_canvas, _pagesHost]) {
+        _resizeDisposers.add((resize as DomResizeObserverAdapter)
+            .observeElementResize(element, () {
+          if (_disposed || !_viewReady) return;
+          officeViewPreferences(this).refreshLayout();
+          _headerFooter.reposition();
+          _textBox.reposition();
+          _restoreRegionAfterPagination();
+          _objectAdorner.refresh();
+          _tableAdorner.refresh();
+          _hRuler?.positionMarkers();
+          _positionVerticalRuler();
+          officeFindPanel(this).refreshLayout();
+        }));
+      }
+    }
   }
 
   void _mountView(EditorState state) {
+    _mountingView = true;
     _observedDoc = state.doc;
+    _observedStyleHistory = officeStyleHistoryKey.getState(state);
+    _observedPageSettings = officePageSettingsKey.getState(state);
     _renderer = PageGraphDomRenderer(
       document: adapter.document,
       editable: _rendererEditable,
@@ -1182,9 +1394,45 @@ class OfficeWordEditor implements OfficeWordController {
       scrollContainer: _canvas,
       honorRenderedPageBreaks: _renderedPageBreakHintsValid,
       onStateChange: _handleStateChange,
-      onVisiblePageChange: (_) => _statusBar?.update(),
+      onVisiblePageChange: (_) {
+        _statusBar?.update();
+        officeFindPanel(this).refresh();
+      },
       onPaginationProgress: _handlePaginationProgress,
     );
+    _mountingView = false;
+    _view.transformCopiedSlice =
+        (slice) => officeCopySectionGeometry(_view.state, slice);
+    _view.onProjection = () => decorateOfficeToc(this);
+    decorateOfficeToc(this);
+    _view.nativeSelectionEnabled = _bodyEditable;
+    if (_headerFooter.isActive) {
+      _view.pinDocumentPosition(_headerFooter.bodyAnchor);
+    }
+    documentHistory.resolveWithoutActivation = (root, redo) {
+      if (root != 'body' || (!_headerFooter.isActive && !_textBox.isActive)) {
+        return null;
+      }
+      // Ler a transação inversa não a aplica. Eventos mistos (por exemplo,
+      // quebra de seção + configuração) continuam ativando o corpo.
+      var settingsOnly = false;
+      final command = redo ? history.redoNoScroll : history.undoNoScroll;
+      command(_view.state, (tr) {
+        settingsOnly = tr.steps.isNotEmpty &&
+            tr.steps.every((step) => step is OfficePageSettingsStep);
+      });
+      return settingsOnly ? _view : null;
+    };
+    documentHistory.afterRun = () {
+      _textBox.flush(focus: false);
+      activeView.focus();
+      _revealHistorySelection();
+    };
+    documentHistory.attach(_view, 'body', activate: () {
+      _textBox.exit();
+      _headerFooter.exit();
+      return _view;
+    });
     _viewReady = true;
     if (options.progressivePagination != null) {
       host.setAttribute(
@@ -1203,16 +1451,132 @@ class OfficeWordEditor implements OfficeWordController {
       'data-dq-office-pagination',
       complete ? 'complete' : 'partial',
     );
+    if (_viewReady && !_mountingView) {
+      officeViewPreferences(this).refreshLayout();
+    }
     _statusBar?.update();
+    if (_viewReady && !_mountingView && _headerFooter.isActive) {
+      _headerFooter.reposition();
+      _textBox.reposition();
+      _restoreRegionAfterPagination();
+      _hRuler?.positionMarkers();
+      _positionVerticalRuler();
+    }
   }
 
   void _handleStateChange(EditorState state) {
+    final settings = officePageSettingsKey.getState(state);
+    if (settings != null && !identical(settings, _observedPageSettings)) {
+      _observedPageSettings = settings;
+      _applyPageSettings(settings);
+    }
+    final styles = officeStyleHistoryKey.getState(state);
+    if (styles != null && !identical(styles, _observedStyleHistory)) {
+      final previous = _observedStyleHistory;
+      _observedStyleHistory = styles;
+      _styleCatalog = styles.copy();
+      if (previous != null) {
+        _textBox.retargetStyles(previous, styles);
+        _retargetRegionStyles(previous, styles);
+        if (_textBox.isActive) _textBox.boxView?.focus();
+      }
+      _markDirty();
+      _ribbon?.rebuildActiveTab();
+    }
     if (!identical(_observedDoc, state.doc)) {
       _observedDoc = state.doc;
       _renderedPageBreakHintsValid = false;
       _markDirty();
     }
     _refresh();
+  }
+
+  /// Regiões não pertencem ao doc do corpo. Re-resolver o conteúdo ATUAL
+  /// (também no undo) preserva edições feitas nelas depois da mudança de estilo.
+  void _retargetRegionStyles(
+      OfficeStyleCatalog before, OfficeStyleCatalog after) {
+    var changed = false;
+    _headerFooter.retargetStoredStyles(before, after);
+    final active = _headerFooter.regionView;
+    if (active != null) {
+      final tr = active.state.tr;
+      ribbon_actions.retargetCatalogStyles(this, tr, before, after);
+      if (tr.docChanged) {
+        // A ação global já tem um evento no histórico do catálogo. Não
+        // acrescente um segundo undo local só para a projeção da cascata.
+        active.dispatch(tr..setMeta('addToHistory', false));
+        changed = true;
+      }
+    }
+    final resolved = Map<PMNode, PMNode>.identity();
+    PMNode? resolve(PMNode? doc, bool header, String? variant) {
+      if (doc == null) return null;
+      final cached = resolved[doc];
+      final tr = cached == null
+          ? EditorState.create(EditorStateConfig(doc: doc)).tr
+          : null;
+      if (tr != null) {
+        ribbon_actions.retargetCatalogStyles(this, tr, before, after);
+      }
+      final next = cached ?? tr!.doc;
+      resolved[doc] = next;
+      if (!identical(next, doc)) {
+        (header ? _editedHeaderVariants : _editedFooterVariants)
+            .add(variant ?? 'default');
+        changed = true;
+      }
+      return next;
+    }
+
+    _header = resolve(_header ?? _regionOf(options.headerText), true, null);
+    _footer = resolve(_footer ?? _regionOf(options.footerText), false, null);
+    _headerVariants = Map.unmodifiable({
+      for (final entry in _headerVariants.entries)
+        entry.key: resolve(entry.value, true, entry.key)!,
+    });
+    _footerVariants = Map.unmodifiable({
+      for (final entry in _footerVariants.entries)
+        entry.key: resolve(entry.value, false, entry.key)!,
+    });
+    if (changed) {
+      _renderedPageBreakHintsValid = false;
+      _remountPreservingState();
+    }
+  }
+
+  void _restoreRegionAfterPagination() {
+    _headerFooter.restoreFocusAfterPagination();
+    if (_headerFooter.takePaginationReveal()) _revealHistorySelection();
+  }
+
+  /// Focar um overlay não rola o canvas irmão até ele. Depois de undo/redo,
+  /// mantenha a linha restaurada dentro da área visível do documento.
+  void _revealHistorySelection() {
+    final target = activeView;
+    final position = const OfficeDomPositionMap()
+        .domPositionFor(target.host, target.state.selection.from);
+    DomNode? node = position?.node;
+    while (node != null && node is! DomElement) {
+      node = node.parentNode;
+    }
+    if (node is! DomElement) return;
+    final bounds = adapter.getElementBounds(node, relativeTo: _canvas);
+    final viewport = adapter.getElementBounds(_canvas);
+    if (bounds == null || viewport == null) return;
+    final top = (bounds['top'] as num?)?.toDouble() ?? 0;
+    final bottom = (bounds['bottom'] as num?)?.toDouble() ?? top;
+    final height = (viewport['height'] as num?)?.toDouble() ?? 0;
+    if (height <= 32) return;
+    final delta = top < 16
+        ? top - 16
+        : bottom > height - 16
+            ? bottom - height + 16
+            : 0.0;
+    if (delta == 0) return;
+    _canvas.scrollTop = (_canvas.scrollTop + delta).round().clamp(0, 1 << 30);
+    _headerFooter.reposition();
+    _textBox.reposition();
+    _restoreRegionAfterPagination();
   }
 
   void _handleSaveShortcut(DomEvent event) {
@@ -1228,7 +1592,7 @@ class OfficeWordEditor implements OfficeWordController {
     unawaited(saveDocx());
   }
 
-  /// Ctrl+F, Ctrl+H e Ctrl+K.
+  /// Ctrl+F, Ctrl+H, Ctrl+K e Ctrl+D (Fonte).
   ///
   /// Estes três NÃO passam pelo keymap das extensões: lá vivem comandos que
   /// agem sobre o `EditorState` (`view/extension.dart`), e abrir um painel ou
@@ -1237,12 +1601,31 @@ class OfficeWordEditor implements OfficeWordController {
   /// browser abriria a busca da PÁGINA por cima do documento.
   void _handleChromeShortcut(DomEvent event) {
     if (_disposed || event is! DomKeyboardEvent || event.isComposing) return;
+    if (event.key == 'F9' && !event.ctrlKey && !event.metaKey && !event.altKey &&
+        !event.shiftKey && _insideProjection(event) &&
+        !_headerFooter.isActive && !_textBox.isActive &&
+        officeCurrentToc(this, atSelectionOnly: true) != null) {
+      event.preventDefault();
+      event.stopPropagation();
+      openUpdateTocDialog(this);
+      return;
+    }
+    if (event.key == 'Escape' && (_vRuler?.cancelDrag() ?? false)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if ((!event.ctrlKey && !event.metaKey) || event.altKey) return;
     final key = event.key.toLowerCase();
-    if (key != 'f' && key != 'h' && key != 'k') return;
+    if (key != 'f' && key != 'h' && key != 'k' && key != 'd') return;
     if (event.shiftKey) return;
     event.preventDefault();
     event.stopPropagation();
+    if (key == 'd') {
+      syncSelection();
+      openFontDialog(this);
+      return;
+    }
     if (key == 'k') {
       openLinkDialog(this);
       return;
@@ -1304,12 +1687,23 @@ class OfficeWordEditor implements OfficeWordController {
   void _handleSelectionFinishedByKeyboard(DomEvent event) {
     if (_disposed || event is! DomKeyboardEvent) return;
     if (!_insideProjection(event)) return;
-    final selecting = event.shiftKey ||
+    final selecting = (event.shiftKey &&
+            const {
+              'ArrowLeft',
+              'ArrowRight',
+              'ArrowUp',
+              'ArrowDown',
+              'Home',
+              'End',
+              'PageUp',
+              'PageDown',
+            }.contains(event.key)) ||
         ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() == 'a');
     if (!selecting) return;
     final target = activeView;
     target.syncSelectionFromDom();
-    if (target.state.selection.empty) {
+    if (target.state.selection.empty ||
+        target.state.selection is NodeSelection) {
       _quickbar?.hide();
       return;
     }
@@ -1406,9 +1800,13 @@ class OfficeWordEditor implements OfficeWordController {
 
   void _remountPreservingState() {
     final state = _view.state;
+    final restoreFocus = adapter.hasFocus(_view.host);
     _view.dispose();
     _rebuildRulers();
     _mountView(state);
+    // A superfície focada foi removida. Sem restaurar o foco, Ctrl+Z
+    // funciona uma vez e o Ctrl+Y seguinte fica fora do editor.
+    if (restoreFocus && _bodyEditable) _view.focus();
   }
 
   /// Réguas refletem geometria E zoom: mudou um dos dois, são reconstruídas
@@ -1430,6 +1828,7 @@ class OfficeWordEditor implements OfficeWordController {
   /// contextual e marcadores da régua.
   void _refresh() {
     if (_disposed || !_viewReady) return;
+    officeViewPreferences(this).refreshLayout();
     _statusBar?.update();
     _ribbon?.refreshState();
     _ribbon?.refreshContextual();
@@ -1440,8 +1839,10 @@ class OfficeWordEditor implements OfficeWordController {
     // ela reacompanha a página exatamente como os adornos.
     _headerFooter.reposition();
     _textBox.reposition();
+    _restoreRegionAfterPagination();
     _hRuler?.positionMarkers();
     _positionVerticalRuler();
+    officeFindPanel(this).refresh();
   }
 
   /// Coloca a única régua vertical na página que contém o cursor/seleção.
@@ -1452,28 +1853,32 @@ class OfficeWordEditor implements OfficeWordController {
     final slot = _vRulerSlot;
     if (slot == null || !_viewReady || _view.pageGraph.pages.isEmpty) return;
     final pages = _view.pageGraph.pages;
-    var pageIndex =
-        _view.pageGraph.positionMap.pageOf(_view.state.selection.from);
+    var pageIndex = _headerFooter.isActive
+        ? _headerFooter.pageIndex
+        : _view.pageGraph.positionMap.pageOf(_view.state.selection.from);
     pageIndex = pageIndex.clamp(0, pages.length - 1);
-    var top = 26.0;
-    for (var i = 0; i < pageIndex; i++) {
-      top += pages[i].setup.heightTwips * pxPerTwip + 26.0;
-    }
+    final top = _view.projectedPageTop(pageIndex);
     slot.setAttribute(
       'style',
       'top:${top.toStringAsFixed(2)}px;left:${_lastCanvasScrollLeft}px;',
     );
     slot.setAttribute('data-page', '$pageIndex');
+    _vRuler?.update(pageIndex);
   }
 
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    for (final cancel in _resizeDisposers) {
+      cancel();
+    }
+    _resizeDisposers.clear();
     host.removeEventListener('keydown', _saveShortcut);
     host.removeEventListener('keydown', _chromeShortcut);
     final contextMenu = _contextMenuListener;
     if (contextMenu != null) {
       _canvas.removeEventListener('contextmenu', contextMenu);
+      _overlay.layer.removeEventListener('contextmenu', contextMenu);
     }
     final pointerUp = _documentPointerUp;
     if (pointerUp != null) {
@@ -1490,6 +1895,7 @@ class OfficeWordEditor implements OfficeWordController {
     _kit.clear(host);
     host.classes.remove('dq-office-app');
     host.classes.remove('dq-office-app-flow');
+    host.classes.remove('dq-office-app-nav');
     host.classes.remove(officeFormattingMarksClass);
   }
 }

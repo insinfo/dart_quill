@@ -21,6 +21,7 @@
 library;
 
 import '../../platform/dom.dart';
+import '../state/index.dart';
 import 'controller.dart';
 import 'layout_options.dart';
 import 'menu.dart';
@@ -218,14 +219,14 @@ class OfficeSelectionQuickbar {
     row.append(_kit.button(
         '⧉',
         'Mesclar células',
-        () => run(() =>
-            table_ops.mergeSelectedCells(state(), controller.dispatch)),
+        () => run(
+            () => table_ops.mergeSelectedCells(state(), controller.dispatch)),
         icon: 'merge-cells'));
     row.append(_kit.button(
         '⫯',
         'Dividir célula',
-        () =>
-            run(() => table_ops.splitSelectedCell(state(), controller.dispatch)),
+        () => run(
+            () => table_ops.splitSelectedCell(state(), controller.dispatch)),
         icon: 'rows-and-columns'));
     row.append(_kit.el('span', 'dq-office-ribbon-sep'));
     row.append(menuButton(
@@ -280,15 +281,15 @@ class OfficeSelectionQuickbar {
     // A view ATIVA: a seleção que a barra formata pode estar dentro do
     // cabeçalho ou de uma caixa de texto.
     final selection = controller.activeView.state.selection;
-    if (selection.empty) {
+    if (selection.empty || selection is NodeSelection) {
       hide();
       return;
     }
     final bounds = _selectionBounds();
-    // Sem geometria (VM/fake DOM) a barra abre ancorada no ponteiro; sem
-    // nenhum dos dois ela ainda abre, no canto da camada — o que importa é
-    // que os controles existam e ajam sobre a seleção.
+    // Sem geometria válida, use o ponteiro quando disponível. Nunca invente
+    // uma âncora (0, 0): ela cobre os controles da ribbon e não a seleção.
     hide();
+    if (bounds == null && (anchorX == null || anchorY == null)) return;
     _handle = controller.overlay.open(
       officeQuickbarGroup,
       _build(),

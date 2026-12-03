@@ -13,6 +13,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import 'package:dart_quill/dart_quill_office.dart';
+import 'package:dart_quill/src/office/document/fonts/font_registry.dart';
 
 import '../../../support/pdf_reader.dart';
 
@@ -69,6 +70,101 @@ void main() {
       expect(times.width, isNot(arial.width));
       expect(courier.width, isNot(arial.width));
       expect(calibri.width, isNot(arial.width));
+    });
+
+    test('cache e tabulações respeitam métricas de negrito e itálico', () {
+      final cache = LayoutMeasurementCache();
+      final registry = FontRegistry.instance;
+      const label = 'MMMMiiii';
+      for (final variant in [(false, false), (true, false), (false, true), (true, true)]) {
+        final marks = [
+          if (variant.$1) schema.marks['bold']!.create(),
+          if (variant.$2) schema.marks['italic']!.create(),
+        ];
+        final doc = docOf([schema.node('paragraph', {'style': {
+          'family': 'Times New Roman', 'sizePt': 14,
+          'tabs': [{'posTwips': 9000, 'val': 'right'}],
+        }}, Fragment.from([schema.text('$label\t23', marks)]))]);
+        final graph = LayoutComposer(measurementCache: cache).compose(doc);
+        final line = (graph.pages.single.fragments.single as BlockFragment).lines.single;
+        final metrics = registry.lookup('Times New Roman', bold: variant.$1, italic: variant.$2)!;
+        expect(line.segments.first.widthTwips, (metrics.measureWidth(label, 14) * 20).round());
+        expect(line.widthTwips, 9000);
+      }
+      expect(cache.length, 8, reason: 'duas palavras para cada uma das quatro faces');
+    });
+
+    test('espaçamento múltiplo não multiplica a altura da imagem inline', () {
+      final image = schema.node('image', {
+        'src': 'data:image/png;base64,AA==',
+        'width': 1200,
+        'height': 2700,
+      });
+      BlockFragment composeImage(int line, String rule) {
+        final document = docOf([
+          schema.node('paragraph', {
+            'style': {'family': 'Arial', 'sizePt': 10,
+              'lineTwips': line, 'lineRule': rule},
+          }, Fragment.from([image])),
+        ]);
+        return LayoutComposer().compose(document).pages.single.fragments.single
+            as BlockFragment;
+      }
+      for (final spacing in [240, 276, 360, 480]) {
+        final line = composeImage(spacing, 'auto').lines.single;
+        expect(line.heightTwips, 2700,
+            reason: 'a imagem reserva sua altura física; o múltiplo regula o texto');
+        expect(line.segments.single.imageHeightTwips, 2700);
+      }
+      expect(composeImage(3000, 'atLeast').lines.single.heightTwips, 3000);
+      expect(composeImage(2000, 'atLeast').lines.single.heightTwips, 2700);
+      expect(composeImage(240, 'exact').lines.single.heightTwips, 240,
+          reason: 'a altura exata continua explícita mesmo com objeto maior');
+    });
+
+    test('imagem com texto usa baseline e reserva descendentes como no Word', () {
+      for (final spacing in [240, 276, 480]) {
+        final paragraph = schema.node('paragraph', {'style': {
+          'family': 'Arial', 'sizePt': 10, 'lineTwips': spacing, 'lineRule': 'auto',
+        }}, Fragment.from([
+          schema.text('Aa '),
+          schema.node('image', {'src': 'data:image/png;base64,AA==',
+            'width': 600, 'height': 900}),
+          schema.text(' gyp'),
+        ]));
+        final line = (LayoutComposer().compose(docOf([paragraph])).pages.single
+            .fragments.single as BlockFragment).lines.single;
+        expect(line.ascentTwips, 900, reason: 'a base da imagem é a baseline');
+        expect(line.heightTwips, {240: 946, 276: 981, 480: 1176}[spacing],
+            reason: 'descendentes e entrelinha ficam abaixo da imagem');
+      }
+    });
+
+    test('sobrescrito e subscrito reduzem glifos sem alterar o tamanho fonte do modelo', () {
+      final size = schema.marks['size']!.create({'value': '20pt'});
+      final normal = schema.text('2', [size]);
+      final superText = schema.text('2', [size, schema.marks['script']!.create({'value': 'super'})]);
+      final subText = schema.text('2', [size, schema.marks['script']!.create({'value': 'sub'})]);
+      final paragraph = schema.node('paragraph', {'style': {
+        'family': 'Arial', 'sizePt': 20,
+      }}, Fragment.from([normal, superText, subText]));
+      final doc = docOf([paragraph]);
+      final before = doc.toJSON();
+      final line = (LayoutComposer().compose(doc).pages.single.fragments.single
+          as BlockFragment).lines.single;
+      expect(line.segments[1].widthTwips, lessThan(line.segments[0].widthTwips));
+      expect(line.segments[2].widthTwips, line.segments[1].widthTwips);
+      expect(line.segments[1].style.baselineShiftPt, greaterThan(0));
+      expect(line.segments[2].style.baselineShiftPt, lessThan(0));
+      expect(line.segments[1].style.sizePt, closeTo(12.96, .1),
+          reason: 'referência Arial 20 pt exportada pelo Word');
+      expect(doc.toJSON(), before);
+      final codec = OfficeDocxCodec(schema: schema);
+      final snapshot = codec.import(codec.exportDocument(doc)).snapshot;
+      final restored = PMNode.fromJSON(schema, snapshot.body);
+      final restoredLine = (LayoutComposer().compose(restored).pages.single
+          .fragments.single as BlockFragment).lines.single;
+      expect(restoredLine.segments.map((s) => s.style.baselineShiftPt), [0, 7, -2]);
     });
 
     test('muitos parágrafos fragmentam em várias páginas', () {

@@ -35,6 +35,7 @@ class OfficeDialogField {
     this.max,
     this.hint,
     this.group,
+    this.radioGroup,
   });
 
   final String key;
@@ -48,8 +49,9 @@ class OfficeDialogField {
   /// de uma vez — trocar de aba não pode descartar o que já foi preenchido
   /// na anterior.
   final String? group;
+  final String? radioGroup;
 
-  /// `text`, `number`, `select` ou `check`.
+  /// `text`, `number`, `select`, `check`, `radio` ou `statistic`.
   final String kind;
 
   /// Valor inicial (para `check`, `'true'`/`'false'`).
@@ -74,16 +76,37 @@ class OfficeDialog {
     required this.fields,
     required this.onApply,
     this.initialGroup,
+    this.initialField,
+    this.onFieldChanged,
+    this.closeOnly = false,
   }) : _kit = OfficeDomKit(controller.adapter);
 
   final OfficeWordController controller;
   final String title;
+  final bool closeOnly;
   final List<OfficeDialogField> fields;
 
   /// A aba que abre selecionada. Serve ao comando que TEM um assunto — o
   /// botão "Margens da Célula…" abre Propriedades da Tabela já na aba
   /// Célula, em vez de largar o usuário na primeira.
   final String? initialGroup;
+
+  /// Campo que recebe o foco quando o diálogo abre.
+  final String? initialField;
+  final void Function(String key)? onFieldChanged;
+
+  void setFieldValue(String key, String value) {
+    final input = _inputs[key];
+    if (input == null) return;
+    final field = fields.firstWhere((f) => f.key == key);
+    if (field.kind == 'statistic') {
+      _kit.setText(input, value);
+    } else if (field.kind == 'radio' || field.kind == 'check') {
+      input.checked = value == 'true';
+    } else {
+      input.value = value;
+    }
+  }
 
   /// Chamado UMA vez, no OK, com todos os valores. Cancelar não chama nada.
   final void Function(Map<String, String> values) onApply;
@@ -93,15 +116,30 @@ class OfficeDialog {
   final Map<String, DomElement> _panels = {};
   final Map<String, DomElement> _tabs = {};
   OfficePopupHandle? _handle;
+  String? _activeGroup;
+  final List<DomElement> _footerButtons = [];
 
   bool get isOpen => _handle?.isOpen ?? false;
 
   void open() {
+    controller.syncSelection();
     controller.overlay.closeAll();
+    _inputs.clear();
+    _panels.clear();
+    _tabs.clear();
+    _footerButtons.clear();
+    _activeGroup = null;
     final veil = _kit.el('div', 'dq-office-dialog-veil');
     final dialog = _kit.el('div', 'dq-office-dialog');
     dialog.setAttribute('role', 'dialog');
     dialog.setAttribute('aria-modal', 'true');
+    dialog.setAttribute('aria-label', title);
+    dialog.addEventListener('keydown', _handleKeyDown);
+    // Os campos do modal precisam receber foco por clique.
+    dialog.addEventListener('pointerdown', (event) => event.stopPropagation());
+    // Preserve a ativação nativa de checkboxes, rádios e seus rótulos.
+    // Só cliques no véu devem cancelar a ação padrão do navegador.
+    dialog.addEventListener('click', (event) => event.stopPropagation());
 
     final header = _kit.el('div', 'dq-office-dialog-title');
     header.appendText(title);
@@ -120,6 +158,7 @@ class OfficeDialog {
     } else {
       final active =
           groups.contains(initialGroup) ? initialGroup! : groups.first;
+      _activeGroup = active;
       dialog.append(_buildTabs(groups, active));
       for (final group in groups) {
         final panel = _kit.el('div', 'dq-office-dialog-panel');
@@ -138,10 +177,20 @@ class OfficeDialog {
     dialog.append(body);
 
     final footer = _kit.el('div', 'dq-office-dialog-footer');
-    footer.append(_kit.button('Cancelar', 'Cancelar', close,
-        extraClass: 'dq-office-dialog-button'));
-    footer.append(_kit.button('OK', 'Aplicar', _apply,
-        extraClass: 'dq-office-dialog-button dq-office-dialog-primary'));
+    _footerButtons.addAll(closeOnly
+        ? [
+            _kit.button('Fechar', 'Fechar', close,
+                extraClass: 'dq-office-dialog-button dq-office-dialog-primary'),
+          ]
+        : [
+            _kit.button('Cancelar', 'Cancelar', close,
+                extraClass: 'dq-office-dialog-button'),
+            _kit.button('OK', 'Aplicar', _apply,
+                extraClass: 'dq-office-dialog-button dq-office-dialog-primary'),
+          ]);
+    for (final button in _footerButtons) {
+      footer.append(button);
+    }
     dialog.append(footer);
 
     // O véu ENGOLE o clique: um formulário meio preenchido não pode se
@@ -157,15 +206,22 @@ class OfficeDialog {
       x: 0,
       y: 0,
       extraClass: 'dq-office-dialog-popup',
+      persistent: true,
     );
+    final initial = _inputs[initialField] ?? _visibleInputs.firstOrNull;
+    controller.adapter.focus(initial ?? _footerButtons.first);
   }
 
   void close() {
+    final wasOpen = isOpen;
     controller.overlay.closeGroup(officeDialogGroup);
     _handle = null;
     _inputs.clear();
     _panels.clear();
     _tabs.clear();
+    _footerButtons.clear();
+    _activeGroup = null;
+    if (wasOpen) controller.activeView.focus();
   }
 
   /// A régua de abas do diálogo (Tabela / Linha / Coluna / Célula).
@@ -177,6 +233,7 @@ class OfficeDialog {
       tab.setAttribute('type', 'button');
       tab.setAttribute('role', 'tab');
       tab.setAttribute('data-tab', group);
+      tab.setAttribute('aria-selected', '${group == active}');
       if (group == active) tab.classes.add('dq-office-dialog-tab-active');
       tab.appendText(group);
       tab.addEventListener('mousedown', (event) => event.preventDefault());
@@ -191,10 +248,12 @@ class OfficeDialog {
   }
 
   void _showGroup(String group) {
+    _activeGroup = group;
     _panels.forEach((key, panel) {
       panel.setAttribute('style', key == group ? '' : 'display:none;');
     });
     _tabs.forEach((key, tab) {
+      tab.setAttribute('aria-selected', '${key == group}');
       if (key == group) {
         tab.classes.add('dq-office-dialog-tab-active');
       } else {
@@ -203,11 +262,78 @@ class OfficeDialog {
     });
   }
 
+  List<DomElement> get _visibleInputs {
+    final visible = fields.where((field) =>
+        (field.group == null || field.group == _activeGroup) &&
+        field.kind != 'statistic' &&
+        _inputs[field.key] != null);
+    final radioTargets = <String, DomElement>{};
+    for (final field in visible.where((field) => field.kind == 'radio')) {
+      final group = field.radioGroup ?? field.key;
+      final input = _inputs[field.key]!;
+      // Um grupo sem seleção ainda precisa ser alcançável por Tab.
+      if (!radioTargets.containsKey(group) || input.checked) {
+        radioTargets[group] = input;
+      }
+    }
+    return [
+      for (final field in visible)
+        if (field.kind != 'radio' ||
+            identical(radioTargets[field.radioGroup ?? field.key],
+                _inputs[field.key]))
+          _inputs[field.key]!,
+    ];
+  }
+
+  void _handleKeyDown(DomEvent event) {
+    if (event is! DomKeyboardEvent) return;
+    // Nenhum atalho do documento deve atravessar um modal aberto.
+    event.stopPropagation();
+    if (event.isComposing) return;
+    if (event.key == 'Escape') {
+      event.preventDefault();
+      close();
+    } else if (event.key == 'Tab') {
+      event.preventDefault();
+      if (event.ctrlKey && _tabs.isNotEmpty) {
+        final groups = _tabs.keys.toList();
+        final index = groups.indexOf(_activeGroup ?? groups.first);
+        final next = (index + (event.shiftKey ? -1 : 1)) % groups.length;
+        _showGroup(groups[next]);
+        controller.adapter.focus(_tabs[groups[next]]!);
+        return;
+      }
+      final controls = [..._tabs.values, ..._visibleInputs, ..._footerButtons];
+      final index = controls.indexWhere(controller.adapter.hasFocus);
+      final next = index < 0
+          ? (event.shiftKey ? controls.length - 1 : 0)
+          : (index + (event.shiftKey ? -1 : 1)) % controls.length;
+      controller.adapter.focus(controls[next]);
+    } else if (event.key == 'Enter' &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey) {
+      event.preventDefault();
+      if (controller.adapter.hasFocus(_footerButtons.first)) {
+        close();
+      } else {
+        _apply();
+      }
+    }
+  }
+
   void _apply() {
+    if (closeOnly) {
+      close();
+      return;
+    }
     final values = <String, String>{};
-    _inputs.forEach((key, element) {
-      values[key] = element.value;
-    });
+    for (final field in fields) {
+      final element = _inputs[field.key]!;
+      values[field.key] = field.kind == 'radio' || field.kind == 'check'
+          ? '${element.checked}'
+          : element.value;
+    }
     close();
     // A seleção é ressincronizada ANTES de aplicar: o usuário passou pelo
     // formulário, e o comando tem de agir em onde ele estava, não onde o
@@ -224,6 +350,9 @@ class OfficeDialog {
 
     late final DomElement input;
     switch (field.kind) {
+      case 'statistic':
+        input = _kit.el('output', 'dq-office-dialog-statistic');
+        input.appendText(field.value);
       case 'select':
         input = _kit.el('select', 'dq-office-dialog-input');
         for (final option in field.options) {
@@ -237,29 +366,36 @@ class OfficeDialog {
         }
         input.value = field.value;
       case 'check':
+      case 'radio':
         input = _kit.el('input', 'dq-office-dialog-check');
-        input.setAttribute('type', 'checkbox');
-        // Um checkbox devolve `value` fixo; guardamos o estado no próprio
-        // atributo para o `_apply` ler de forma uniforme com os outros
-        // campos, sem um caminho especial por tipo.
-        input.value = field.value;
-        input.addEventListener('change', (_) {
-          input.value = input.value == 'true' ? 'false' : 'true';
-        });
-        if (field.value == 'true') input.setAttribute('checked', 'checked');
+        input.setAttribute(
+            'type', field.kind == 'radio' ? 'radio' : 'checkbox');
+        if (field.radioGroup != null)
+          input.setAttribute('name', field.radioGroup!);
+        input.checked = field.value == 'true';
+        if (field.kind == 'radio') wrap.classes.add('dq-office-dialog-radio');
       case 'number':
         input = _kit.el('input', 'dq-office-dialog-input');
         input.setAttribute('type', 'number');
-        if (field.step != null) input.setAttribute('step', field.step!);
-        if (field.min != null) input.setAttribute('min', field.min!);
-        if (field.max != null) input.setAttribute('max', field.max!);
-        input.value = field.value;
+        if (field.step != null) {
+          input.setAttribute('step', field.step!.replaceAll(',', '.'));
+        }
+        if (field.min != null) {
+          input.setAttribute('min', field.min!.replaceAll(',', '.'));
+        }
+        if (field.max != null) {
+          input.setAttribute('max', field.max!.replaceAll(',', '.'));
+        }
+        // A apresentação pode ser localizada, mas value/step HTML exigem ponto.
+        input.value = field.value.replaceAll(',', '.');
       default:
         input = _kit.el('input', 'dq-office-dialog-input');
         input.setAttribute('type', 'text');
         input.value = field.value;
     }
     input.setAttribute('data-field', field.key);
+    input.addEventListener(field.kind == 'number' ? 'input' : 'change',
+        (_) => onFieldChanged?.call(field.key));
     _inputs[field.key] = input;
     wrap.append(input);
 

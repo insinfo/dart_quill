@@ -3,8 +3,8 @@
 /// Cada teste aqui nasceu de uma captura de tela do editor com um DOCX de
 /// produção aberto, e protege a correção correspondente:
 ///
-/// * ícones da ribbon como blocos pretos — a fonte de ícones não representa
-///   `fill-rule="evenodd"`; hoje cada ícone é o SVG como `mask-image`;
+/// * ícones da ribbon: a fonte Quill Icons precisa carregar e seus glifos
+///   devem vir das classes CSS, com tamanhos próprios para cada botão;
 /// * menus saindo pela borda da janela — o overlay encaixa o popup na camada;
 /// * um CLIQUE parado na divisa da coluna reescrevia a grade da tabela e
 ///   repaginava o documento; a guia tracejada ficava presa na tela;
@@ -55,28 +55,75 @@ void main() {
                 width: r.width, height: r.height};
       }''');
 
-  test('os ícones da ribbon são SVGs em máscara, com o desenho do ONLYOFFICE',
-      () async {
+  test('os ícones da ribbon usam a fonte Quill Icons e classes CSS', () async {
     await showTab(2);
-    final icon = await app.page.evaluate<Map<String, dynamic>>('''() => {
+    final icon = await app.page.evaluate<Map<String, dynamic>>('''async () => {
+      await document.fonts.load('20px "Quill Icons"');
+      await document.fonts.ready;
       const el = document.querySelector('.dq-icon-bold');
       const cs = getComputedStyle(el);
-      const mask = cs.maskImage && cs.maskImage !== 'none'
-          ? cs.maskImage : cs.webkitMaskImage;
+      const glyph = getComputedStyle(el, '::before');
+      const large = document.querySelector('.dq-office-btn-big .dq-icon');
+      const missing = [...document.querySelectorAll('.dq-icon')].filter(icon => {
+        const content = getComputedStyle(icon, '::before').content;
+        return !content || content === 'none' || content === 'normal';
+      });
       return {
         width: el.getBoundingClientRect().width,
         height: el.getBoundingClientRect().height,
-        mask: (mask || '').slice(0, 40),
-        fontIcons: [...document.fonts].some(f => f.family.includes('dq-office')),
+        mask: cs.maskImage,
+        background: cs.backgroundImage,
+        family: glyph.fontFamily,
+        glyph: glyph.content.codePointAt(1),
+        fontSize: cs.fontSize,
+        largeFontSize: getComputedStyle(large).fontSize,
+        loaded: [...document.fonts].some(f =>
+          f.family.replaceAll('"', '') === 'Quill Icons' && f.status === 'loaded'),
+        fontRequests: performance.getEntriesByType('resource').filter(r =>
+          r.name.endsWith('/icons/quill/quill-icons.ttf')).length,
+        missing: missing.map(icon => icon.className),
+        svgCount: document.querySelectorAll('.dq-office-ribbon svg').length,
+        hidden: el.getAttribute('aria-hidden'),
+        underlineDecoration: getComputedStyle(
+          document.querySelector('.dq-office-u')).textDecorationLine,
+        strikeDecoration: getComputedStyle(
+          document.querySelector('.dq-office-s')).textDecorationLine,
       };
     }''');
-    expect(icon['mask'], startsWith('url("data:image/svg+xml'),
-        reason: 'o ícone é o SVG oficial, não um glifo de fonte');
+    expect(icon['mask'], 'none');
+    expect(icon['background'], 'none');
+    expect(icon['family'], contains('Quill Icons'));
+    expect(icon['glyph'], 0xe016);
     expect(icon['width'], closeTo(20, 1));
     expect(icon['height'], closeTo(20, 1));
-    expect(icon['fontIcons'], isFalse,
-        reason: 'a fonte de ícones (que fechava os furos do evenodd) sumiu');
+    expect(icon['fontSize'], '20px');
+    expect(icon['largeFontSize'], '28px');
+    expect(icon['loaded'], isTrue);
+    expect(icon['fontRequests'], 1);
+    expect(icon['missing'], isEmpty);
+    expect(icon['svgCount'], 0);
+    expect(icon['hidden'], 'true');
+    expect(icon['underlineDecoration'], 'none');
+    expect(icon['strikeDecoration'], 'none');
     await app.screenshot('chrome-bugs-ribbon-icons');
+    await showTab(1);
+    final files = await app.page.evaluate<List<dynamic>>('''() =>
+      [...document.querySelectorAll('.dq-office-ribbon-group button')].map(b => {
+        const icon = b.querySelector('.dq-icon');
+        return {
+          title: b.title,
+          glyph: icon ? getComputedStyle(icon, '::before').content : null,
+          label: b.textContent.trim(),
+        };
+      })
+    ''');
+    expect(files, hasLength(5));
+    for (final file in files) {
+      expect(file['glyph'], isNot(anyOf(null, 'none', 'normal', '""')));
+      expect(file['label'], isNotEmpty);
+      expect(file['title'], isNotEmpty);
+    }
+    await app.screenshot('chrome-bugs-file-icons');
   });
 
   test('o menu de contexto perto da borda fica INTEIRO na janela', () async {

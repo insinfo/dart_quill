@@ -140,6 +140,31 @@ void main() {
     fail('parágrafo "$text" não encontrado');
   }
 
+  test('cor da página é global sem mudar a geometria das seções', () {
+    final e = mountThreeSections();
+    placeCursorIn(e, 'capa');
+    actions.setPageColor(e, '#EAF3FB');
+    for (final text in ['capa', 'corpo', 'anexo']) {
+      placeCursorIn(e, text);
+      expect(e.pageSetup.pageColor, '#EAF3FB');
+      expect(e.pageSetup.widthTwips,
+          text == 'anexo' ? paisagem.widthTwips : retrato.widthTwips);
+    }
+    expect(e.pageGraph.pages.every((p) => p.setup.pageColor == '#EAF3FB'), isTrue);
+    final codec = OfficeDocxCodec(schema: schema);
+    final reopened = codec.import(e.exportDocx()).snapshot;
+    expect(OfficeDocxCodec.pageSetupOf(reopened).pageColor, '#EAF3FB');
+
+    // Retirar a cor a partir de uma seção intermediária também é global.
+    placeCursorIn(e, 'corpo');
+    actions.setPageColor(e, null);
+    expect(e.pageGraph.pages.every((p) => p.setup.pageColor == null), isTrue);
+    placeCursorIn(e, 'anexo');
+    expect(e.pageSetup.widthTwips, paisagem.widthTwips);
+    expect(OfficeDocxCodec.pageSetupOf(codec.import(e.exportDocx()).snapshot)
+        .pageColor, isNull);
+  });
+
   group('leitura', () {
     test('pageSetup segue a seção do cursor, não o setup do documento', () {
       final e = mountThreeSections();

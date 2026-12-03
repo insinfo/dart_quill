@@ -246,10 +246,15 @@ class PdfContentBuilder {
 
   /// Posiciona um XObject de imagem ([resourceName], ex.: `Im1`) no retângulo
   /// dado em px do canvas.
-  void drawImage(String resourceName, double x, double y, double w, double h) {
+  void drawImage(String resourceName, double x, double y, double w, double h,
+      {double? clipTop, double? clipBottom}) {
     if (w <= 0 || h <= 0) return;
+    _ops.writeln('q');
+    if (clipTop != null && clipBottom != null) {
+      _ops.writeln('${_n(_x(x))} ${_n(_y(clipBottom))} '
+          '${_n(w * k)} ${_n((clipBottom - clipTop) * k)} re W n');
+    }
     _ops
-      ..writeln('q')
       ..writeln('${_n(w * k)} 0 0 ${_n(h * k)} '
           '${_n(_x(x))} ${_n(_y(y + h))} cm')
       ..writeln('/$resourceName Do')

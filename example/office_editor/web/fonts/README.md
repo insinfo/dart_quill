@@ -2,8 +2,9 @@
 
 O editor funciona **sem nenhum arquivo aqui**: quando não encontra a face, ele
 mede pela métrica compatível mais próxima e o PDF sai com as fontes-padrão do
-formato (Helvetica/Times/Courier). É o comportamento histórico, e continua
-correto.
+formato (Helvetica/Times/Courier). É um fallback aproximado: as métricas
+consideram regular, negrito e itálico, mas a fonte instalada no navegador
+pode ter diferenças de versão, kerning ou cobertura de caracteres.
 
 Colocar fontes aqui muda uma coisa importante: **as três pontas passam a usar
 a mesma face**. O compositor mede pela `hmtx` real, a projeção desenha com a

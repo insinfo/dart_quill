@@ -1,0 +1,2660 @@
+@TestOn('browser')
+library;
+
+import 'dart:async';
+import 'package:dart_quill/src/document_engine/history/history.dart' as history;
+import 'dart:js_interop';
+
+import 'package:dart_quill/dart_quill_office.dart';
+import 'package:dart_quill/src/document_engine/ui/dialogs/dialog.dart';
+import 'package:dart_quill/src/document_engine/ui/dialogs/style_dialog.dart';
+import 'package:dart_quill/src/document_engine/ui/dialogs/word_count_dialog.dart';
+import 'package:dart_quill/src/document_engine/ui/dialogs/page_setup_dialog.dart';
+import 'package:dart_quill/src/document_engine/ui/table_ops.dart';
+import 'package:dart_quill/src/document_engine/ui/table_of_contents.dart';
+import 'package:dart_quill/src/document_engine/ui/view_preferences.dart';
+import 'package:dart_quill/src/platform/dom.dart';
+import 'package:dart_quill/src/platform/platform.dart';
+import 'package:dart_quill/src/office/document/fonts/font_registry.dart';
+import 'package:test/test.dart';
+import 'package:web/web.dart' as web;
+import '../support/test_helpers.dart' show tocContentControlFixture, paragraphIndentOverrideFixture;
+
+/// Regressões descobertas usando a interface real em 02/12/2026.
+/// O DOM nativo é essencial: o fake não reproduz o roubo de foco por Range.
+void main() {
+  final schema = officeQuillSchema();
+  final adapter = domBindings.adapter;
+  late DomElement host;
+  late web.HTMLElement nativeHost;
+  late OfficeWordEditor editor;
+
+  setUpAll(() async {
+    for (final href in [
+      'packages/dart_quill/assets/office_word_editor.css',
+      'packages/dart_quill/assets/office_word_icons.css'
+    ]) {
+      final link = web.HTMLLinkElement()
+        ..rel = 'stylesheet'
+        ..href = href;
+      final loaded = Completer<void>();
+      link.addEventListener('load', ((web.Event _) => loaded.complete()).toJS);
+      link.addEventListener('error',
+          ((web.Event _) => loaded.completeError(StateError(href))).toJS);
+      web.document.head!.append(link);
+      await loaded.future;
+    }
+  });
+
+  void mount(
+      {int paragraphs = 3,
+      OfficeWordMode mode = OfficeWordMode.word,
+      OfficeProgressivePagination? progressive}) {
+    host = adapter.document.createElement('div');
+    adapter.document.body.append(host);
+    nativeHost = web.document.body!.lastElementChild! as web.HTMLElement;
+    editor = OfficeWordEditor.mount(
+      host: host,
+      adapter: adapter,
+      schema: schema,
+      options: OfficeWordEditorOptions(
+          mode: mode, progressivePagination: progressive),
+      document: schema.node(
+          'doc',
+          null,
+          Fragment.from([
+            for (var i = 0; i < paragraphs; i++)
+              schema.node('paragraph', null,
+                  Fragment.from([schema.text('alfa beta $i alfa')])),
+          ])),
+    );
+  }
+
+  tearDown(() {
+    editor.dispose();
+    host.remove();
+  });
+
+  web.HTMLInputElement field(String key) =>
+      nativeHost.querySelector('input[data-field="$key"]')!
+          as web.HTMLInputElement;
+
+  void input(web.HTMLInputElement field, String value) {
+    field.value = value;
+    field.setSelectionRange(value.length, value.length);
+    field.dispatchEvent(web.Event('input', web.EventInit(bubbles: true)));
+  }
+
+  web.KeyboardEvent key(String value, {bool ctrl = false, bool shift = false}) {
+    final event = web.KeyboardEvent(
+        'keydown',
+        web.KeyboardEventInit(
+          key: value,
+          ctrlKey: ctrl,
+          shiftKey: shift,
+          bubbles: true,
+          cancelable: true,
+        ));
+    web.document.activeElement!.dispatchEvent(event);
+    return event;
+  }
+
+  void tocDocument() {
+    mount();
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('paragraph'),
+      schema.node('heading', {'level': 1}, Fragment.from([schema.text('Introdução')])),
+      schema.node('paragraph', null, Fragment.from([schema.text('Corpo do documento')])),
+      schema.node('heading', {'level': 2, 'style': {'pageBreakBefore': true}},
+          Fragment.from([schema.text('Detalhes')])),
+    ])));
+  }
+
+  test('sumário SDT importado projeta entradas e atualiza pelo diálogo', () async {
+    mount();
+    final codec = OfficeDocxCodec(schema: schema);
+    final bytes = tocContentControlFixture();
+    final snapshot = (await codec.importAsync(bytes, includePackageResources: false)).snapshot;
+    editor.openDocument(PMNode.fromJSON(schema, snapshot.body),
+        sourceDocxBytes: bytes, sourceMap: snapshot.sourceMap);
+    expect(nativeHost.querySelectorAll('.dq-office-toc-result').length, 2);
+    expect(nativeHost.querySelector('.dq-office-toc-result')!.textContent, contains('Título original'));
+    final range = officeTableOfContents(editor.state.doc).single;
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, range.from + 4)));
+    editor.view.focus();
+    expect(key('F9').defaultPrevented, isTrue);
+    field('entire').click();
+    (nativeHost.querySelector('[aria-label="Aplicar"]')! as web.HTMLElement).click();
+    expect(nativeHost.querySelector('[role="dialog"]'), isNull);
+    final reopened = PMNode.fromJSON(schema, codec.import(await editor.exportDocxAsync()).snapshot.body);
+    expect(officeTableOfContents(reopened), hasLength(1));
+    expect(officeTableOfContents(reopened).single.titleFrom, 0);
+    expect(nativeHost.querySelector('.dq-office-toc-result')!.textContent, contains('Título original'));
+  });
+
+  test('recuo zerado na célula não herda primeira linha fora da borda', () async {
+    mount();
+    final codec = OfficeDocxCodec(schema: schema);
+    final bytes = paragraphIndentOverrideFixture();
+    final imported = await codec.importAsync(bytes, includePackageResources: false);
+    editor.openDocument(PMNode.fromJSON(schema, imported.snapshot.body),
+        sourceDocxBytes: bytes, sourceMap: imported.snapshot.sourceMap,
+        styleCatalog: imported.styleCatalog);
+    double verify() {
+      final cell = nativeHost.querySelector('.dq-office-table-cell')!;
+      final run = cell.querySelector('.dq-office-run')!;
+      final margin = num.parse(cell.getAttribute('data-margin-left-twips')!) / 15;
+      final delta = run.getBoundingClientRect().left - cell.getBoundingClientRect().left;
+      expect(delta, closeTo(margin, 1), reason: 'o texto deve começar dentro da célula');
+      expect(run.textContent, 'Texto dentro da célula');
+      return delta;
+    }
+    final before = verify();
+    final saved = await editor.exportDocxAsync();
+    final reopened = await codec.importAsync(saved, includePackageResources: false);
+    editor.openDocument(PMNode.fromJSON(schema, reopened.snapshot.body),
+        sourceDocxBytes: saved, sourceMap: reopened.snapshot.sourceMap,
+        styleCatalog: reopened.styleCatalog);
+    expect(verify(), before);
+  });
+
+  void clickButton(String title) =>
+      (nativeHost.querySelector('button[title="$title"]')! as web.HTMLElement).click();
+
+  test('paleta de realce pinta seleção, remove cor e desfaz', () {
+    mount(paragraphs: 1);
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(TextSelection.create(editor.state.doc, 1, 5)));
+    clickButton('Cor do Realce do Texto');
+    clickButton('#ffff00');
+    web.Element firstRun() => nativeHost.querySelector('.dq-office-run')!;
+    expect(firstRun().textContent, 'alfa');
+    expect(web.window.getComputedStyle(firstRun()).backgroundColor, 'rgb(255, 255, 0)');
+    clickButton('Cor do Realce do Texto');
+    clickButton('Sem cor');
+    expect(web.window.getComputedStyle(firstRun()).backgroundColor, 'rgba(0, 0, 0, 0)');
+    clickButton('Desfazer (Ctrl+Z)');
+    expect(web.window.getComputedStyle(firstRun()).backgroundColor, 'rgb(255, 255, 0)');
+    expect(editor.state.doc.textContent, 'alfa beta 0 alfa');
+  });
+
+  test('botões de sobrescrito e subscrito mudam geometria e desfazer restaura', () {
+    mount();
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('paragraph', {'id': 'script-test', 'style': {
+        'family': 'Arial', 'sizePt': 20,
+      }}, Fragment.from([schema.text('x2 H2O')])),
+    ])));
+    final original = editor.state.doc.toJSON();
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(TextSelection.create(editor.state.doc, 2, 3)));
+    clickButton('Sobrescrito');
+    final runs = nativeHost.querySelectorAll('[data-node-id="script-test"] .dq-office-run');
+    final normal = (runs.item(0)! as web.Element).getBoundingClientRect();
+    final raised = (runs.item(1)! as web.Element).getBoundingClientRect();
+    expect(raised.height, lessThan(normal.height));
+    expect(raised.top, lessThan(normal.top));
+    expect(raised.bottom, lessThan(normal.bottom));
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(TextSelection.create(editor.state.doc, 5, 6)));
+    clickButton('Subscrito');
+    final sub = nativeHost.querySelectorAll('[data-node-id="script-test"] .dq-office-run').item(3)! as web.Element;
+    expect(sub.getBoundingClientRect().top, greaterThan(normal.top));
+    expect(sub.getBoundingClientRect().height, lessThan(normal.height));
+    clickButton('Desfazer (Ctrl+Z)');
+    clickButton('Desfazer (Ctrl+Z)');
+    expect(editor.state.doc.toJSON(), original);
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(TextSelection.create(editor.state.doc, 2, 3)));
+    editor.view.focus();
+    expect(key('+', ctrl: true, shift: true).defaultPrevented, isTrue);
+    expect(editor.state.doc.firstChild!.child(1).marks
+        .any((m) => m.type.name == 'script' && m.attrs['value'] == 'super'), isTrue);
+    expect(key('_', ctrl: true, shift: true).defaultPrevented, isTrue);
+    expect(editor.state.doc.firstChild!.child(1).marks
+        .any((m) => m.type.name == 'script' && m.attrs['value'] == 'sub'), isTrue);
+  });
+
+  test('imagem inline acompanha baseline e recorta espaçamento exato', () {
+    mount();
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      for (final rule in ['auto', 'exact'])
+        schema.node('paragraph', {'id': 'image-$rule', 'style': {
+          'family': 'Arial', 'sizePt': 10, 'lineTwips': 240, 'lineRule': rule,
+        }}, Fragment.from([
+          schema.text('Aa '),
+          schema.node('image', {'src': 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+            'width': 600, 'height': 900}),
+          schema.text(' gyp'),
+        ])),
+    ])));
+    final before = editor.state.doc.toJSON();
+    for (final zoom in [1.0, .57, 1.5]) {
+      editor.setZoom(zoom);
+      for (final rule in ['auto', 'exact']) {
+        final line = nativeHost.querySelector('[data-node-id="image-$rule"] .dq-office-line')!;
+        final image = line.querySelector('img')!.getBoundingClientRect();
+        final range = web.document.createRange()
+          ..selectNodeContents(line.querySelector('.dq-office-run')!);
+        final text = range.getBoundingClientRect();
+        expect(image.bottom - text.top, closeTo(FontRegistry.instance.lookup('Arial')!.ascentPx(10) * 4 / 3 * zoom, 1.1),
+            reason: 'texto próximo da base da imagem, não do topo ou centro');
+        final bounds = line.getBoundingClientRect();
+        if (rule == 'auto') {
+          expect(image.top, closeTo(bounds.top, .1));
+          expect(text.bottom, lessThanOrEqualTo(bounds.bottom + 1));
+        } else {
+          expect(image.top, lessThan(bounds.top));
+          expect(web.window.getComputedStyle(line).overflow, 'clip');
+          expect(image.bottom, lessThanOrEqualTo(bounds.bottom));
+        }
+      }
+    }
+    expect(editor.state.doc.toJSON(), before);
+  });
+
+  test('zoom reduzido mantém a linha da tabela e o texto na mesma escala', () {
+    mount();
+    final paragraph = schema.node('paragraph', {'id': 'zoom-cell', 'style': {
+      'family': 'Arial', 'sizePt': 10, 'bold': true,
+    }}, Fragment.from([schema.text('CLASSIFICAÇÃO')]));
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('table', null, Fragment.from([
+        schema.node('tableRow', null, Fragment.from([
+          schema.node('tableCell', null, Fragment.from([paragraph])),
+        ])),
+      ])),
+    ])));
+    final before = editor.state.doc.toJSON();
+    double textOffset(double zoom) {
+      editor.setZoom(zoom);
+      final line = nativeHost.querySelector('[data-node-id="zoom-cell"] .dq-office-line')!;
+      final range = web.document.createRange()
+        ..selectNodeContents(line.querySelector('.dq-office-run')!);
+      final text = range.getBoundingClientRect();
+      final bounds = line.getBoundingClientRect();
+      expect(text.bottom, lessThanOrEqualTo(bounds.bottom + 1),
+          reason: 'o texto não deve atravessar a borda inferior com zoom $zoom');
+      return text.top - bounds.top;
+    }
+    final original = textOffset(1);
+    for (final zoom in [.57, .3, .75, 1.5, 2.0]) {
+      // Chromium rounds font bounding boxes to CSS pixels at small sizes.
+      expect(textOffset(zoom), closeTo(original * zoom, 1.1));
+    }
+    expect(editor.state.doc.toJSON(), before,
+        reason: 'zoom altera a projeção, não o conteúdo');
+  });
+
+  test('lista sem recuo separa o número e célula estreita mantém a frase', () {
+    mount();
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('paragraph', {'id': 'zero-number', 'style': {
+        'family': 'Arial', 'sizePt': 10, 'marker': '1.1. ',
+        'markerSuffix': 'tab', 'indentTwips': 0, 'firstLineIndentTwips': 0,
+      }}, Fragment.from([schema.text('Texto numerado que ocupa mais de uma linha.')])),
+      schema.node('paragraph', {'id': 'rounding-phrase', 'style': {
+        'family': 'Arial', 'sizePt': 10, 'align': 'justify',
+      }}, Fragment.from([schema.text(
+        'Migração / Implantação / Capacitação / Treinamento',
+        [schema.marks['letterSpacing']!.create({'twips': -2})],
+      )])),
+    ])), setup: const PageSetupTwips(
+      widthTwips: 2015, heightTwips: 10000,
+      marginTopTwips: 0, marginBottomTwips: 0,
+      marginLeftTwips: 0, marginRightTwips: 0,
+    ));
+    final numbered = nativeHost.querySelector('[data-node-id="zero-number"]')!;
+    final marker = numbered.querySelector('.dq-office-marker')!;
+    final firstText = numbered.querySelector('.dq-office-run')!;
+    expect(firstText.getBoundingClientRect().left - marker.getBoundingClientRect().left,
+        closeTo(708 / 15, .1));
+    final markerRange = web.document.createRange()..selectNodeContents(marker);
+    expect(firstText.getBoundingClientRect().left,
+        greaterThan(markerRange.getBoundingClientRect().right));
+    final phrase = nativeHost.querySelector('[data-node-id="rounding-phrase"]')!;
+    final lines = phrase.querySelectorAll('.dq-office-line');
+    expect(lines.length, 3);
+    expect(lines.item(0)!.textContent!.trimRight(), 'Migração / Implantação');
+    // The model retains a trailing separator for selection mapping; measure
+    // the painted words, not that separator beyond the justified line edge.
+    final textNode = (lines.item(0)! as web.Element)
+        .querySelector('.dq-office-run')!.firstChild!;
+    final range = web.document.createRange()
+      ..setStart(textNode, 0)
+      ..setEnd(textNode, textNode.textContent!.trimRight().length);
+    expect(range.getBoundingClientRect().right,
+        lessThanOrEqualTo(phrase.getBoundingClientRect().right + 1));
+  });
+
+  test('tabulação direita alinha as quatro variantes de três famílias', () {
+    mount();
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      for (final family in ['Arial', 'Times New Roman', 'Courier New'])
+        for (final variant in [(false, false), (true, false), (false, true), (true, true)])
+          schema.node('paragraph', {'style': {
+            'family': family, 'sizePt': 14,
+            'tabs': [{'posTwips': 8500, 'val': 'right'}],
+          }}, Fragment.from([schema.text('MMMMiiii\t23', [
+            if (variant.$1) schema.marks['bold']!.create(),
+            if (variant.$2) schema.marks['italic']!.create(),
+          ])])),
+    ])));
+    final nodes = nativeHost.querySelectorAll('.dq-office-run');
+    final numbers = List.generate(nodes.length, (i) => nodes.item(i)! as web.Element)
+        .where((e) => e.textContent == '23').toList();
+    expect(numbers, hasLength(12));
+    final right = numbers.first.getBoundingClientRect().right;
+    for (final number in numbers) {
+      expect(number.getBoundingClientRect().right, closeTo(right, .25),
+          reason: '${web.window.getComputedStyle(number).fontFamily} ${web.window.getComputedStyle(number).fontWeight} ${web.window.getComputedStyle(number).fontStyle}');
+    }
+  });
+
+  test('sumário mantém fonte, cor e recuo por nível após atualizar e reabrir', () async {
+    mount();
+    final codec = OfficeDocxCodec(schema: schema);
+    final bytes = tocContentControlFixture(customTocStyles: true);
+    final imported = await codec.importAsync(bytes, includePackageResources: false);
+    editor.openDocument(PMNode.fromJSON(schema, imported.snapshot.body),
+        sourceDocxBytes: bytes, sourceMap: imported.snapshot.sourceMap,
+        styleCatalog: imported.styleCatalog);
+    List<Object> appearance(String label) {
+      final nodes = nativeHost.querySelectorAll('.dq-office-toc-result [data-link]');
+      final element = List.generate(nodes.length, (i) => nodes.item(i)! as web.Element)
+          .firstWhere((e) => e.textContent == label);
+      final style = web.window.getComputedStyle(element);
+      return [style.fontFamily, style.fontSize, style.color, style.fontStyle,
+        style.fontWeight, element.getBoundingClientRect().left,
+        element.getBoundingClientRect().right];
+    }
+    final level1 = appearance('Título original');
+    final level2 = appearance('Detalhes');
+    final page2 = appearance('2');
+    final page3 = appearance('3');
+    expect((page2.last as num) - (page3.last as num), closeTo(0, .25),
+        reason: 'tabulações direitas devem terminar no mesmo ponto, mesmo com fontes distintas');
+    expect(level1[0], contains('Times New Roman'));
+    expect(level1[2], 'rgb(112, 48, 160)');
+    expect(level2[2], 'rgb(0, 128, 64)');
+    expect(level2[3], 'italic');
+    openUpdateTocDialog(editor);
+    field('entire').click();
+    (nativeHost.querySelector('[aria-label="Aplicar"]')! as web.HTMLElement).click();
+    expect(appearance('Título original'), level1);
+    expect(appearance('Detalhes'), level2);
+    expect(appearance('2'), page2);
+    expect(appearance('3'), page3);
+    final saved = await editor.exportDocxAsync();
+    final reopened = await codec.importAsync(saved, includePackageResources: false);
+    editor.openDocument(PMNode.fromJSON(schema, reopened.snapshot.body),
+        sourceDocxBytes: saved, sourceMap: reopened.snapshot.sourceMap,
+        styleCatalog: reopened.styleCatalog);
+    expect(appearance('Título original'), level1);
+    expect(appearance('Detalhes'), level2);
+    expect(appearance('2'), page2);
+    expect(appearance('3'), page3);
+  });
+
+  test('sumário na ribbon atualiza por F9 e desfaz em uma etapa', () {
+    tocDocument();
+    final original = editor.state.doc;
+    final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+    (List.generate(tabs.length, (i) => tabs.item(i))
+        .firstWhere((e) => e!.textContent == 'Referências') as web.HTMLElement).click();
+    expect((nativeHost.querySelector('button[title="Atualizar Sumário"]')!
+        as web.HTMLButtonElement).disabled, isTrue);
+    clickButton('Sumário');
+    (nativeHost.querySelector('[role="menuitem"]')! as web.HTMLElement).click();
+    final range = officeTableOfContents(editor.state.doc).single;
+    expect(editor.state.doc.textBetween(range.from, range.to), contains('Detalhes\t2'));
+    final inserted = editor.state.doc;
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, range.from + 4)));
+    editor.view.focus();
+    expect(key('F9').defaultPrevented, isTrue);
+    expect(nativeHost.querySelector('[role="dialog"]')!.getAttribute('aria-label'), 'Atualizar Sumário');
+    expect(field('pagesOnly').checked, isTrue);
+    key('Escape');
+    expect(nativeHost.querySelector('[role="dialog"]'), isNull);
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(original), isTrue);
+    key('y', ctrl: true);
+    expect(editor.state.doc.eq(inserted), isTrue);
+    editor.view.dispatch(editor.state.tr..setSelection(Selection.atEnd(editor.state.doc)));
+    editor.view.focus();
+    expect(key('F9').defaultPrevented, isFalse, reason: 'F9 fora do campo não atualiza um sumário distante');
+    expect(nativeHost.querySelector('[role="dialog"]'), isNull);
+  });
+
+  test('sumário preserva visual e links após DOCX e navega por Ctrl+clique', () async {
+    tocDocument();
+    insertOfficeToc(editor);
+    editor.openDocument(PMNode.fromJSON(schema,
+        OfficeDocxCodec(schema: schema).import(editor.exportDocx()).snapshot.body));
+    final link = nativeHost.querySelector('.dq-office-toc-result [data-link]')!;
+    expect(web.window.getComputedStyle(link).textDecorationLine, 'none');
+    final nodes = nativeHost.querySelectorAll('.dq-office-toc-result [data-link]');
+    final links = List.generate(nodes.length, (i) => nodes.item(i)! as web.Element);
+    final details = links.firstWhere((e) => e.textContent == 'Detalhes');
+    final href = details.getAttribute('data-link');
+    final event = web.MouseEvent('click', web.MouseEventInit(bubbles: true, cancelable: true, ctrlKey: true));
+    details.dispatchEvent(event);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(event.defaultPrevented, isTrue);
+    expect(editor.state.selection.fromRes.parent.textContent, 'Detalhes');
+    expect(editor.pageGraph.positionMap.pageOf(editor.state.selection.from), 1);
+    expect(href, startsWith('#_TocDq'));
+    expect(nativeHost.querySelector('.dq-office-toc-result'), isNotNull,
+        reason: 'a classe sobrevive à projeção disparada pela seleção');
+  });
+
+  test('sumário personalizado sem páginas respeita níveis e cancelar', () {
+    tocDocument();
+    final original = editor.state.doc;
+    openCustomTocDialog(editor);
+    field('levels').value = '1';
+    field('pages').checked = false;
+    (nativeHost.querySelector('[aria-label="Cancelar"]')! as web.HTMLElement).click();
+    expect(editor.state.doc.eq(original), isTrue);
+    openCustomTocDialog(editor);
+    field('levels').value = '1';
+    field('pages').checked = false;
+    (nativeHost.querySelector('[aria-label="Aplicar"]')! as web.HTMLElement).click();
+    final range = officeTableOfContents(editor.state.doc).single;
+    expect(range.options.pageNumbers, isFalse);
+    expect(range.options.levels, 1);
+    expect(editor.state.doc.textBetween(range.from, range.to), 'Introdução');
+    expect(nativeHost.querySelector('[role="dialog"]'), isNull);
+  });
+
+  test('sumário oferece Atualizar Campo no contexto e preserva foco do diálogo', () {
+    tocDocument();
+    insertOfficeToc(editor);
+    final range = officeTableOfContents(editor.state.doc).single;
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, range.from + 4)));
+    editor.view.focus();
+    nativeHost.querySelector('.dq-office-toc-result')!.dispatchEvent(
+        web.MouseEvent('contextmenu', web.MouseEventInit(bubbles: true, cancelable: true, clientX: 100, clientY: 150)));
+    final items = nativeHost.querySelectorAll('[role="menuitem"]');
+    final update = List.generate(items.length, (i) => items.item(i)! as web.HTMLElement)
+        .firstWhere((e) => e.textContent!.contains('Atualizar Campo'));
+    update.click();
+    expect(nativeHost.querySelectorAll('[role="dialog"]').length, 1);
+    expect(key('F9').defaultPrevented, isFalse);
+    expect(nativeHost.querySelectorAll('[role="dialog"]').length, 1);
+    key('Escape');
+    expect(editor.state.selection.from, range.from + 4);
+  });
+
+  test('Ctrl+Z e Ctrl+Y restauram definição e parágrafos do estilo', () {
+    mount();
+    openModifyStyleDialog(editor, 'Normal');
+    field('size').value = '16';
+    (nativeHost.querySelector('[aria-label="Aplicar"]')! as web.HTMLElement)
+        .click();
+    expect(editor.styleCatalog!['Normal']!.formatting.sizePt, 16);
+    editor.view.focus();
+    key('z', ctrl: true);
+    expect(editor.styleCatalog!['Normal']!.formatting.sizePt, 12);
+    final saved = OfficeDocxCodec(schema: schema).import(editor.exportDocx());
+    expect(
+        OfficeStyleCatalog.fromSnapshot(saved.snapshot)!['Normal']!
+            .formatting
+            .sizePt,
+        12);
+    openModifyStyleDialog(editor, 'Normal');
+    expect(field('size').value, '12');
+    (nativeHost.querySelector('[aria-label="Cancelar"]')! as web.HTMLElement)
+        .click();
+    editor.view.focus();
+    key('y', ctrl: true);
+    expect(editor.styleCatalog!['Normal']!.formatting.sizePt, 16);
+    expect((editor.state.doc.firstChild!.attrs['style'] as Map)['sizePt'], 16);
+  });
+
+  test('estilo atualiza cabeçalho e rodapé na tela e pelo undo global', () {
+    mount();
+    final region = schema.node(
+        'doc',
+        null,
+        Fragment.from([
+          schema.node('paragraph', {'align': 'center'},
+              Fragment.from([schema.text('Região centralizada')]))
+        ]));
+    editor.openDocument(editor.state.doc, header: region, footer: region);
+    void check(num points) {
+      for (final region in ['header', 'footer']) {
+        final element =
+            nativeHost.querySelector('.dq-office-$region .dq-office-run')!;
+        expect(element.textContent, 'Região centralizada');
+        expect(
+            double.parse(web.window
+                .getComputedStyle(element)
+                .fontSize
+                .replaceAll('px', '')),
+            closeTo(points * 96 / 72, 0.1));
+        final bounds = element.getBoundingClientRect();
+        final page = nativeHost
+            .querySelector('.dq-office-page')!
+            .getBoundingClientRect();
+        expect((bounds.left + bounds.right) / 2,
+            closeTo((page.left + page.right) / 2, 1));
+      }
+    }
+
+    check(12);
+    openModifyStyleDialog(editor, 'Normal');
+    field('size').value = '15';
+    (nativeHost.querySelector('[aria-label="Aplicar"]')! as web.HTMLElement)
+        .click();
+    check(15);
+    editor.view.focus();
+    key('z', ctrl: true);
+    check(12);
+    key('y', ctrl: true);
+    check(15);
+    editor.headerFooter.enter(header: true, pageIndex: 0);
+    openModifyStyleDialog(editor, 'Normal');
+    field('size').value = '18';
+    (nativeHost.querySelector('[aria-label="Aplicar"]')! as web.HTMLElement)
+        .click();
+    final live =
+        nativeHost.querySelector('.dq-office-hf-surface .dq-office-run')!;
+    expect(web.window.getComputedStyle(live).fontSize, '24px');
+    expect(editor.headerFooter.isActive, isTrue);
+    editor.headerFooter.exit();
+    check(18);
+  });
+
+  for (final header in [true, false]) {
+    test(
+        'Ctrl+Z/Ctrl+Y continuam após reabrir ${header ? 'cabeçalho' : 'rodapé'}',
+        () {
+      mount();
+      final region = schema.node(
+          'doc',
+          null,
+          Fragment.from([
+            schema.node(
+                'paragraph', null, Fragment.from([schema.text('original')]))
+          ]));
+      editor.openDocument(editor.state.doc, header: region, footer: region);
+      final body = editor.state.doc;
+      editor.headerFooter.enter(header: header, pageIndex: 0);
+      web.document.activeElement!.dispatchEvent(web.InputEvent(
+          'beforeinput',
+          web.InputEventInit(
+              bubbles: true,
+              cancelable: true,
+              inputType: 'insertText',
+              data: 'novo ')));
+      editor.headerFooter.exit();
+      editor.headerFooter.enter(header: header, pageIndex: 0);
+      expect(editor.activeView.state.doc.textContent, 'novo original');
+      key('z', ctrl: true);
+      expect(editor.activeView.state.doc.textContent, 'original');
+      editor.headerFooter.exit();
+      editor.headerFooter.enter(header: header, pageIndex: 0);
+      key('y', ctrl: true);
+      expect(editor.activeView.state.doc.textContent, 'novo original');
+      expect(editor.state.doc.eq(body), isTrue);
+      final surface = nativeHost.querySelector('.dq-office-hf-surface')!;
+      expect(surface.contains(web.window.getSelection()!.anchorNode), isTrue);
+    });
+  }
+
+  test('atalhos percorrem corpo e cabeçalho em ordem sem refocar entre eventos',
+      () {
+    mount(paragraphs: 100);
+    nativeHost.style.height = '650px';
+    void type(String text) =>
+        web.document.activeElement!.dispatchEvent(web.InputEvent(
+            'beforeinput',
+            web.InputEventInit(
+                bubbles: true,
+                cancelable: true,
+                inputType: 'insertText',
+                data: text)));
+    editor.view.focus();
+    type('corpo novo ');
+    editor.headerFooter.enter(header: true, pageIndex: 0);
+    type('cabeçalho novo');
+    editor.headerFooter.exit();
+    editor.view.focus();
+    key('z', ctrl: true);
+    expect(editor.headerFooter.isActive, isTrue);
+    expect(editor.activeView.state.doc.textContent, '');
+    key('z', ctrl: true);
+    expect(editor.headerFooter.isActive, isFalse);
+    expect(editor.state.doc.textContent, isNot(contains('corpo novo')));
+    key('y', ctrl: true);
+    expect(editor.state.doc.textContent, contains('corpo novo'));
+    key('z', ctrl: true, shift: true);
+    expect(editor.headerFooter.isActive, isTrue);
+    expect(editor.activeView.state.doc.textContent, 'cabeçalho novo');
+    final run = nativeHost
+        .querySelector('.dq-office-hf-surface .dq-office-run')!
+        .getBoundingClientRect();
+    final canvas =
+        nativeHost.querySelector('.dq-office-canvas')!.getBoundingClientRect();
+    expect(run.top, greaterThanOrEqualTo(canvas.top));
+    expect(run.bottom, lessThanOrEqualTo(canvas.bottom));
+    expect(
+        nativeHost
+            .querySelector('.dq-office-hf-surface')!
+            .contains(web.window.getSelection()!.anchorNode),
+        isTrue);
+  });
+
+  test(
+      'desfazer estilo a partir do cabeçalho mantém os próximos atalhos ativos',
+      () {
+    mount();
+    editor.headerFooter.enter(header: true, pageIndex: 0);
+    editor.activeView
+        .dispatch(editor.activeView.state.tr..insertText('cabeçalho'));
+    openModifyStyleDialog(editor, 'Normal');
+    field('size').value = '18';
+    (nativeHost.querySelector('[aria-label="Aplicar"]')! as web.HTMLElement)
+        .click();
+    key('z', ctrl: true);
+    expect(editor.styleCatalog!['Normal']!.formatting.sizePt, 12);
+    key('z', ctrl: true);
+    expect(editor.regionForPage(0, isHeader: true).doc!.textContent, '');
+    key('y', ctrl: true);
+    expect(
+        editor.regionForPage(0, isHeader: true).doc!.textContent, 'cabeçalho');
+    key('y', ctrl: true);
+    expect(editor.styleCatalog!['Normal']!.formatting.sizePt, 18);
+  });
+
+  test('listas do diálogo gravam fonte, base, alinhamento e entrelinha', () {
+    mount();
+    openCreateStyleDialog(editor);
+    input(field('name'), 'Corpo novo');
+    void select(String name, String value) {
+      final control = nativeHost.querySelector('select[data-field="$name"]')!
+          as web.HTMLSelectElement;
+      control.value = value;
+      control.dispatchEvent(web.Event('change', web.EventInit(bubbles: true)));
+    }
+
+    select('family', 'Verdana');
+    select('basedOn', 'Normal');
+    select('align', 'Centralizado');
+    select('lineSpacing', 'Duplo');
+    field('size').value = '15';
+    (nativeHost.querySelector('[aria-label="Aplicar"]')! as web.HTMLElement)
+        .click();
+    final definition = editor.styleCatalog!['Corponovo']!;
+    expect(definition.formatting.family, 'Verdana');
+    expect(definition.basedOn, 'Normal');
+    expect(definition.formatting.align, 'center');
+    expect(definition.formatting.lineTwips, 480);
+    final result = OfficeDocxCodec(schema: schema).import(editor.exportDocx());
+    final saved =
+        OfficeStyleCatalog.fromSnapshot(result.snapshot)!['Corponovo']!;
+    expect(saved.formatting.family, 'Verdana');
+    expect(saved.formatting.align, 'center');
+    expect(saved.formatting.sizePt, 15);
+    expect(saved.formatting.lineTwips, 480);
+    expect(saved.basedOn, 'Normal');
+    openModifyStyleDialog(editor, 'Corponovo');
+    final family = host
+        .querySelectorAll('select')
+        .firstWhere((e) => e.getAttribute('data-field') == 'family');
+    family.value = 'Cambria';
+    expect(
+        (nativeHost.querySelector('select[data-field="family"]')!
+                as web.HTMLSelectElement)
+            .value,
+        'Cambria');
+  });
+
+  test('trocar variante mantém foco na região e DOCX reabre com texto e flags',
+      () async {
+    mount();
+    editor.headerFooter.enter(header: true, pageIndex: 0);
+    editor.activeView
+        .dispatch(editor.activeView.state.tr..insertText('Cabeçalho padrão'));
+    (nativeHost.querySelector('.dq-office-hf-titlepage')! as web.HTMLElement)
+        .click();
+    expect(editor.headerFooter.regionRef!.variant, 'first');
+    expect(editor.activeView.state.doc.textContent, isEmpty);
+    final surface = nativeHost.querySelector('.dq-office-hf-surface')!;
+    expect(surface.contains(web.document.activeElement), isTrue);
+    editor.activeView
+        .dispatch(editor.activeView.state.tr..insertText('Primeira página'));
+    (nativeHost.querySelector('.dq-office-hf-evenodd')! as web.HTMLElement)
+        .click();
+    expect(editor.activeView.state.doc.textContent, 'Primeira página');
+    editor.headerFooter.goTo(header: false);
+    editor.activeView
+        .dispatch(editor.activeView.state.tr..insertText('Rodapé da primeira'));
+    // Save while the header/footer editing session is still active.
+    final codec = OfficeDocxCodec(schema: schema);
+    final bytes = await editor.exportDocxAsync();
+    final snapshot = codec.import(bytes).snapshot;
+    final headers = OfficeDocxCodec.regionVariantsOf(snapshot.headers, schema);
+    final footers = OfficeDocxCodec.regionVariantsOf(snapshot.footers, schema);
+    expect(headers['default']!.textContent, 'Cabeçalho padrão');
+    expect(headers['first']!.textContent, 'Primeira página');
+    expect(footers['first']!.textContent, 'Rodapé da primeira');
+    editor.openDocument(PMNode.fromJSON(schema, snapshot.body),
+        setup: OfficeDocxCodec.pageSetupOf(snapshot),
+        sourceDocxBytes: bytes,
+        sourceMap: snapshot.sourceMap,
+        headerVariants: headers,
+        footerVariants: footers,
+        titlePage: OfficeDocxCodec.titlePageOf(snapshot),
+        evenAndOddHeaders: OfficeDocxCodec.evenAndOddHeadersOf(snapshot));
+    expect(nativeHost.querySelector('.dq-office-header')!.textContent,
+        'Primeira página');
+    expect(nativeHost.querySelector('.dq-office-footer')!.textContent,
+        'Rodapé da primeira');
+    editor.headerFooter.enter(header: true, pageIndex: 0);
+    expect(editor.titlePage, isTrue);
+    expect(editor.evenAndOddHeaders, isTrue);
+    (nativeHost.querySelector('.dq-office-hf-titlepage')! as web.HTMLElement)
+        .click();
+    expect(editor.activeView.state.doc.textContent, 'Cabeçalho padrão');
+  });
+
+  for (final tabCase in [('Arquivo', 5), ('Design', 3)]) {
+    test(
+        '${tabCase.$1} carrega glifos e mantém rótulos visíveis sem sobreposição',
+        () async {
+      mount();
+      final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+      for (var i = 0; i < tabs.length; i++) {
+        final tab = tabs.item(i)! as web.HTMLElement;
+        if (tab.textContent == tabCase.$1) tab.click();
+      }
+      await web.document.fonts.load('28px "Quill Icons"').toDart;
+      expect(web.document.fonts.check('28px "Quill Icons"'), isTrue);
+      final buttons =
+          nativeHost.querySelectorAll('.dq-office-ribbon-group .dq-office-btn');
+      expect(buttons.length, tabCase.$2);
+      for (final width in [560, 1100]) {
+        nativeHost.style.width = '${width}px';
+        double? previousRight;
+        double? previousTop;
+        for (var i = 0; i < buttons.length; i++) {
+          final button = buttons.item(i)! as web.HTMLElement;
+          final icon = button.querySelector('.dq-icon')!;
+          final label = button.querySelector('.dq-office-btn-text')!;
+          final glyph = web.window.getComputedStyle(icon, '::before').content;
+          expect(glyph, isNot(anyOf('none', 'normal', '""')));
+          final bounds = button.getBoundingClientRect();
+          final iconBounds = icon.getBoundingClientRect();
+          final labelBounds = label.getBoundingClientRect();
+          expect(iconBounds.width, 28);
+          expect(iconBounds.height, 28);
+          expect(labelBounds.width, greaterThan(0));
+          expect(labelBounds.height, greaterThan(0));
+          expect(iconBounds.bottom, lessThanOrEqualTo(labelBounds.top));
+          expect(labelBounds.left, greaterThanOrEqualTo(bounds.left));
+          expect(labelBounds.right, lessThanOrEqualTo(bounds.right));
+          expect(labelBounds.bottom, lessThanOrEqualTo(bounds.bottom));
+          if (previousRight != null) {
+            expect(bounds.left, greaterThanOrEqualTo(previousRight));
+            expect(bounds.top, previousTop);
+          }
+          previousRight = bounds.right;
+          previousTop = bounds.top;
+          expect(button.getAttribute('aria-label'), isNotEmpty);
+        }
+      }
+    });
+  }
+
+  test('busca mantém foco e caret ao digitar, navegar e reprojetar', () async {
+    mount(paragraphs: 120);
+    final before = editor.state.doc;
+    officeFindPanel(editor).open();
+    final query = field('find');
+    for (final value in ['a', 'al', 'alf', 'alfa']) {
+      input(query, value);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(web.document.activeElement, query);
+      expect(query.selectionStart, value.length);
+      expect(query.selectionEnd, value.length);
+    }
+    expect(officeFindPanel(editor).matches, hasLength(240));
+    key('Enter');
+    expect(officeFindPanel(editor).currentIndex, 1);
+    expect(web.document.activeElement, query);
+    key('Enter', shift: true);
+    expect(officeFindPanel(editor).currentIndex, 0);
+    // A paginação/rolagem posterior à consulta também escreve seleção.
+    editor.setZoom(1.2);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(web.document.activeElement, query);
+    expect(editor.state.doc, same(before));
+    key('Escape');
+    expect(officeFindPanel(editor).isOpen, isFalse);
+    expect((web.document.activeElement as web.HTMLElement).isContentEditable,
+        isTrue);
+  });
+
+  test('navegação mantém painel, geometria e busca ao trocar abas', () async {
+    mount(paragraphs: 120);
+    final before = editor.state.doc;
+    nativeHost.style.height = '700px';
+    final pane = officeFindPanel(editor);
+    pane.openNavigation();
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    final canvas = nativeHost.querySelector('.dq-office-canvas')!;
+    final ruler = nativeHost.querySelector('.dq-office-ruler-wrap')!;
+    final nav = nativeHost.querySelector('.dq-office-navigation')!;
+    expect(canvas.getBoundingClientRect().left,
+        closeTo(nav.getBoundingClientRect().right, 1));
+    expect(ruler.getBoundingClientRect().left,
+        closeTo(canvas.getBoundingClientRect().left, 1));
+    expect(
+        nativeHost
+            .querySelectorAll('.dq-office-navigation-preview .dq-office-page')
+            .length,
+        greaterThan(0));
+    pane.navigation.goToPage(1);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(canvas.scrollTop, greaterThan(100));
+    expect(editor.view.visiblePageIndex, 1);
+    pane.open();
+    input(field('find'), 'alfa');
+    expect(nativeHost.querySelectorAll('.dq-office-find-result').length, 50);
+    (nativeHost.querySelector('.dq-office-find-result')! as web.HTMLElement)
+        .click();
+    expect(editor.state.selection.empty, isFalse);
+    (nativeHost.querySelectorAll('.dq-office-ribbon-tab').item(4)
+            as web.HTMLElement)
+        .click();
+    expect(pane.isOpen, isTrue);
+    expect(field('find').value, 'alfa');
+    pane.close();
+    expect(nativeHost.classList.contains('dq-office-app-nav'), isFalse);
+    expect(editor.state.doc, same(before));
+  });
+
+  test('mapa de títulos exclui títulos de tabelas e navega sem editar', () {
+    mount();
+    PMNode heading(String text, int level) => schema.node(
+        'heading', {'level': level}, Fragment.from([schema.text(text)]));
+    final first = heading('Introdução', 1);
+    final second = heading('Detalhes', 2);
+    final last = heading('Conclusão', 1);
+    final table = schema.node(
+        'table',
+        null,
+        Fragment.from([
+          schema.node(
+              'tableRow',
+              null,
+              Fragment.from([
+                schema.node('tableCell', null,
+                    Fragment.from([heading('Dentro da tabela', 1)]))
+              ]))
+        ]));
+    editor.openDocument(
+        schema.node('doc', null, Fragment.from([first, second, table, last])));
+    final pane = officeFindPanel(editor);
+    pane.openNavigation(section: 'headings');
+    expect(nativeHost.querySelectorAll('[data-heading-pos]').length, 3);
+    (nativeHost.querySelector('button[title="Recolher Introdução"]')!
+            as web.HTMLElement)
+        .click();
+    expect(nativeHost.querySelectorAll('[data-heading-pos]').length, 2);
+    (nativeHost.querySelector('button[title="Conclusão"]')! as web.HTMLElement)
+        .click();
+    expect(editor.state.selection.from,
+        first.nodeSize + second.nodeSize + table.nodeSize + 1);
+    expect(pane.isOpen, isTrue);
+  });
+
+  test('painel em somente leitura permite buscar sem substituir', () {
+    mount(mode: OfficeWordMode.view);
+    final before = editor.state.doc;
+    final panel = officeFindPanel(editor);
+    panel.open(withReplace: true);
+    input(field('find'), 'alfa');
+    expect(panel.matches, isNotEmpty);
+    expect(panel.isReplaceVisible, isFalse);
+    expect(nativeHost.querySelector('.dq-office-find-toggle-replace'), isNull);
+    field('replace').value = 'alterado';
+    panel.replaceCurrent();
+    expect(panel.replaceAll(), 0);
+    expect(editor.state.doc, same(before));
+  });
+
+  test('contagem detalhada respeita seleção e fecha sem alterar documento', () {
+    mount();
+    final before = editor.state.doc;
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(TextSelection.create(editor.state.doc, 1, 10)));
+    openWordCountDialog(editor);
+    expect(nativeHost.querySelector('output[data-field="words"]')!.textContent,
+        '2');
+    expect(
+        nativeHost
+            .querySelector('output[data-field="characters"]')!
+            .textContent,
+        '8');
+    expect(
+        nativeHost
+            .querySelector('output[data-field="charactersWithSpaces"]')!
+            .textContent,
+        '9');
+    expect(
+        nativeHost
+            .querySelector('output[data-field="paragraphs"]')!
+            .textContent,
+        '1');
+    expect(nativeHost.querySelector('output[data-field="lines"]')!.textContent,
+        '1');
+    key('Tab');
+    expect(
+        (web.document.activeElement as web.HTMLElement).textContent, 'Fechar');
+    key('Enter');
+    expect(nativeHost.querySelector('[role="dialog"]'), isNull);
+    expect(editor.state.doc, same(before));
+    expect(editor.state.selection.from, 1);
+    expect(editor.state.selection.to, 10);
+  });
+
+  test('contagem de linhas não inclui linha anterior à seleção', () {
+    mount();
+    editor.openDocument(schema.node(
+        'doc',
+        null,
+        Fragment.from([
+          schema.node(
+              'paragraph',
+              null,
+              Fragment.from(
+                  [schema.text(List.filled(100, 'palavra').join(' '))]))
+        ])));
+    final block =
+        editor.view.pageGraph.pages.first.fragments.first as BlockFragment;
+    expect(block.lines.length, greaterThan(1));
+    final second = block.lines[1];
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(TextSelection.create(editor.state.doc,
+          block.docPos + second.charStart, block.docPos + second.charEnd)));
+    expect(officeWordStatistics(editor).lines, 1);
+  });
+
+  test('contagem inclui caixa selecionada e permite excluí-la do total', () {
+    mount();
+    final pos = insertTextBox(editor, enterEditing: false)!;
+    final node = editor.state.doc.nodeAt(pos)!;
+    editor.view.dispatch(editor.state.tr
+      ..setNodeMarkup(pos, null, {
+        ...node.attrs,
+        'text': 'um dois',
+        'textBoxDoc': null,
+      }));
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(NodeSelection.create(editor.state.doc, pos)));
+    expect(officeWordStatistics(editor).words, 2);
+    expect(officeWordStatistics(editor).paragraphs, 1);
+    expect(officeWordStatistics(editor).lines, 1);
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(TextSelection.create(editor.state.doc, 1)));
+    final withBoxes = officeWordStatistics(editor);
+    final withoutBoxes = officeWordStatistics(editor, includeTextBoxes: false);
+    expect(withBoxes.words - withoutBoxes.words, 2);
+    expect(
+        withBoxes.charactersWithSpaces - withoutBoxes.charactersWithSpaces, 7);
+  });
+
+  test('substituir preserva o foco do campo e desfazer restaura o texto', () {
+    mount();
+    final before = editor.state.doc.textContent;
+    officeFindPanel(editor).open(withReplace: true);
+    input(field('find'), 'alfa');
+    final replacement = field('replace')..focus();
+    replacement.value = 'teste';
+    key('Enter');
+    expect(web.document.activeElement, replacement);
+    expect(editor.state.doc.textContent, startsWith('teste beta'));
+    officeFindPanel(editor).close();
+    editor.runCommand('undo');
+    expect(editor.state.doc.textContent, before);
+  });
+
+  test('modal foca endereço, contém Tab e Shift+Tab e Escape retorna ao texto',
+      () {
+    mount();
+    final before = editor.state.doc;
+    openLinkDialog(editor);
+    expect(web.document.activeElement, field('href'));
+    final cancel = nativeHost.querySelector('button[title="Cancelar"]')!;
+    final apply = nativeHost.querySelector('button[title="Aplicar"]')!;
+    key('Tab');
+    expect(web.document.activeElement, cancel);
+    key('Tab');
+    expect(web.document.activeElement, apply);
+    key('Tab');
+    expect(web.document.activeElement, field('text'));
+    key('Tab', shift: true);
+    expect(web.document.activeElement, apply);
+    key('Escape');
+    expect(nativeHost.querySelector('[role="dialog"]'), isNull);
+    expect(editor.state.doc, same(before));
+    expect((web.document.activeElement as web.HTMLElement).isContentEditable,
+        isTrue);
+  });
+
+  test('Enter confirma link uma vez; Cancelar com Enter não aplica', () {
+    mount();
+    openLinkDialog(editor);
+    field('text').value = 'exemplo';
+    field('href').value = 'https://example.com';
+    key('Enter');
+    expect(nativeHost.querySelector('[role="dialog"]'), isNull);
+    expect(editor.state.doc.textContent, startsWith('exemplo'));
+    expect(officeLinkAt(editor.state)?.href, 'https://example.com');
+    editor.runCommand('undo');
+    expect(editor.state.doc.textContent, startsWith('alfa'));
+    openLinkDialog(editor);
+    field('text').value = 'não inserir';
+    field('href').value = 'https://example.com';
+    key('Tab'); // Cancelar.
+    key('Enter');
+    expect(editor.state.doc.textContent, isNot(contains('não inserir')));
+  });
+
+  test('Ctrl+Tab troca abas do diálogo sem perder campos ou aplicar', () {
+    mount();
+    var applied = 0;
+    OfficeDialog(
+      controller: editor,
+      title: 'Teste de abas',
+      fields: const [
+        OfficeDialogField(
+            key: 'first', label: 'Primeiro', kind: 'text', group: 'A'),
+        OfficeDialogField(
+            key: 'second', label: 'Segundo', kind: 'text', group: 'B'),
+      ],
+      onApply: (_) => applied++,
+    ).open();
+    field('first').value = 'preservado';
+    key('Tab', ctrl: true);
+    expect(
+        nativeHost
+            .querySelector('[data-tab="B"]')!
+            .getAttribute('aria-selected'),
+        'true');
+    key('Tab');
+    expect(web.document.activeElement, field('second'));
+    key('Tab', ctrl: true, shift: true);
+    expect(field('first').value, 'preservado');
+    expect(applied, 0);
+    key('Escape');
+  });
+
+  for (final context in ['corpo', 'cabeçalho', 'caixa']) {
+    test('digitar após Ctrl+A mantém caret após cada inserção ($context)',
+        () async {
+      mount(paragraphs: 120);
+      if (context == 'cabeçalho') {
+        editor.headerFooter.enter(header: true, pageIndex: 0);
+        editor.activeView
+            .dispatch(editor.activeView.state.tr..insertText('Texto anterior'));
+      } else if (context == 'caixa') {
+        insertTextBox(editor, enterEditing: true);
+        editor.activeView
+            .dispatch(editor.activeView.state.tr..insertText('Texto anterior'));
+      }
+      final view = editor.activeView;
+      view.focus();
+      key('a', ctrl: true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(view.state.selection, isA<AllSelection>());
+      var expected = '';
+      for (final chunk in ['T', 'es', 'te', ' 😀']) {
+        web.document.activeElement!.dispatchEvent(web.InputEvent(
+            'beforeinput',
+            web.InputEventInit(
+                inputType: 'insertText',
+                data: chunk,
+                bubbles: true,
+                cancelable: true)));
+        expected += chunk;
+        expect(view.state.doc.textContent, expected);
+        expect(view.state.selection.from, 1 + expected.length,
+            reason:
+                'o caret deve ficar após o texto, incluindo wrappers criados pelo replace');
+        expect(view.readNativeSelection(),
+            (from: 1 + expected.length, to: 1 + expected.length));
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    });
+  }
+
+  for (final inputType in ['insertParagraph', 'insertLineBreak']) {
+    test('quebra após Ctrl+A permite continuar digitando ($inputType)',
+        () async {
+      mount(paragraphs: 120);
+      editor.activeView.focus();
+      key('a', ctrl: true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      web.document.activeElement!.dispatchEvent(web.InputEvent(
+          'beforeinput',
+          web.InputEventInit(
+              inputType: inputType, bubbles: true, cancelable: true)));
+      expect(editor.state.doc.textContent, isEmpty);
+      expect(editor.state.selection.empty, isTrue);
+      expect(editor.state.selection.fromRes.parent.inlineContent, isTrue);
+      web.document.activeElement!.dispatchEvent(web.InputEvent(
+          'beforeinput',
+          web.InputEventInit(
+              inputType: 'insertText',
+              data: 'Novo texto',
+              bubbles: true,
+              cancelable: true)));
+      expect(editor.state.doc.textContent, 'Novo texto');
+      expect(editor.state.doc.lastChild!.textContent, 'Novo texto');
+      final selection = editor.state.selection;
+      expect(editor.view.readNativeSelection(),
+          (from: selection.from, to: selection.to));
+      if (inputType == 'insertLineBreak') {
+        expect(editor.state.doc.childCount, 1);
+        expect(editor.state.doc.firstChild!.firstChild!.type.name, 'hardBreak');
+      }
+    });
+  }
+
+  test('Ctrl+A cria seleção nativa total e Backspace apaga com undo', () async {
+    mount(paragraphs: 120);
+    final before = editor.state.doc.textContent;
+    editor.activeView.focus();
+    key('a', ctrl: true);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(editor.state.selection, isA<AllSelection>());
+    expect(web.document.getSelection()!.isCollapsed, isFalse);
+    expect(editor.view.readNativeSelection(),
+        (from: 0, to: editor.state.doc.content.size));
+    expect((web.document.activeElement as web.HTMLElement).isContentEditable,
+        isTrue);
+    final deletion = key('Backspace');
+    if (!deletion.defaultPrevented) {
+      web.document.activeElement!.dispatchEvent(web.InputEvent(
+          'beforeinput',
+          web.InputEventInit(
+              inputType: 'deleteContentBackward',
+              bubbles: true,
+              cancelable: true)));
+    }
+    expect(editor.state.doc.textContent, isEmpty);
+    key('z', ctrl: true);
+    expect(editor.state.doc.textContent, before);
+  });
+  test('Ctrl+D abre Fonte e Enter confirma no texto selecionado', () {
+    mount();
+    editor.activeView.focus();
+    editor.dispatch(editor.state.tr
+      ..setSelection(TextSelection.create(editor.state.doc, 1, 5)));
+    final event = key('d', ctrl: true);
+    expect(event.defaultPrevented, isTrue);
+    expect(
+        nativeHost.querySelector('[role="dialog"]')!.getAttribute('aria-label'),
+        'Fonte');
+    final size = field('size')..focus();
+    size.value = '18';
+    key('Enter');
+    expect(nativeHost.querySelector('[role="dialog"]'), isNull);
+    expect(editor.state.doc.rangeHasMark(1, 5, schema.marks['size']!), isTrue);
+    editor.runCommand('undo');
+    expect(editor.state.doc.rangeHasMark(1, 5, schema.marks['size']!), isFalse);
+  });
+  test('medidas de página aparecem e confirmar sem editar não arredonda twips',
+      () {
+    mount();
+    final before = editor.pageSetup;
+    openPageSetupDialog(editor);
+    for (final key in [
+      'marginTop',
+      'marginBottom',
+      'marginLeft',
+      'marginRight',
+      'width',
+      'height',
+      'headerDistance',
+      'footerDistance'
+    ]) {
+      expect(field(key).value, isNotEmpty, reason: key);
+      expect(double.tryParse(field(key).value), isNotNull, reason: key);
+      expect(field(key).step, '0.1');
+    }
+    key('Enter');
+    expect(editor.pageSetup.widthTwips, before.widthTwips);
+    expect(editor.pageSetup.heightTwips, before.heightTwips);
+    expect(editor.pageSetup.marginTopTwips, before.marginTopTwips);
+    expect(editor.pageSetup.headerDistanceTwips, before.headerDistanceTwips);
+  });
+
+  test('orientação pela ribbon desfaz e refaz mantendo o foco após repaginar',
+      () {
+    mount();
+    editor.view.focus();
+    final buttons = nativeHost.querySelectorAll('button');
+    for (var i = 0; i < buttons.length; i++) {
+      final button = buttons.item(i)!;
+      if (button.textContent == 'Layout') (button as web.HTMLElement).click();
+    }
+    (nativeHost.querySelector('button[title="Orientação da Página"]')!
+            as web.HTMLElement)
+        .click();
+    (nativeHost.querySelector('[role="menuitem"][aria-label="Paisagem"]')!
+            as web.HTMLElement)
+        .click();
+    expect(editor.pageSetup.widthTwips, 16838);
+    key('z', ctrl: true);
+    expect(editor.pageSetup.widthTwips, 11906);
+    key('y', ctrl: true);
+    expect(editor.pageSetup.widthTwips, 16838);
+    expect((web.document.activeElement as web.HTMLElement).isContentEditable,
+        isTrue);
+    web.document.activeElement!.dispatchEvent(web.InputEvent(
+        'beforeinput',
+        web.InputEventInit(
+            bubbles: true,
+            cancelable: true,
+            inputType: 'insertText',
+            data: 'depois ')));
+    expect(editor.state.doc.textContent, startsWith('depois alfa'));
+    key('z', ctrl: true);
+    expect(editor.state.doc.textContent, startsWith('alfa'));
+    expect(editor.pageSetup.widthTwips, 16838);
+  });
+
+  test('página larga e zoom mantêm ambas as bordas alcançáveis por rolagem',
+      () {
+    mount();
+    nativeHost.style.width = '800px';
+    nativeHost.style.height = '650px';
+    editor.setPageSetup(
+        editor.pageSetup.copyWith(widthTwips: 16838, heightTwips: 11906));
+    final canvas =
+        nativeHost.querySelector('.dq-office-canvas')! as web.HTMLElement;
+    void checkEdges() {
+      canvas.scrollLeft = 0;
+      final page = nativeHost.querySelector('.dq-office-page')!;
+      final left = page.getBoundingClientRect().left;
+      final bounds = canvas.getBoundingClientRect();
+      expect(left - bounds.left, greaterThanOrEqualTo(25));
+      expect(canvas.scrollWidth, greaterThan(canvas.clientWidth));
+      canvas.scrollLeft = canvas.scrollWidth.toDouble();
+      expect(page.getBoundingClientRect().right,
+          lessThanOrEqualTo(bounds.left + canvas.clientWidth));
+      canvas.scrollLeft = 0;
+    }
+
+    checkEdges();
+    editor.setZoom(2);
+    checkEdges();
+    editor.setZoom(1);
+    editor.runCommand('undo');
+    expect(editor.pageSetup.widthTwips, 11906);
+    checkEdges();
+    // Ao ampliar a janela, a folha volta a ficar centralizada.
+    nativeHost.style.width = '1300px';
+    final page =
+        nativeHost.querySelector('.dq-office-page')!.getBoundingClientRect();
+    final bounds = canvas.getBoundingClientRect();
+    expect((page.left - bounds.left) - (canvas.clientWidth - page.width) / 2,
+        closeTo(0, 1));
+  });
+
+  test('diálogo aplica margem e distância como uma operação reversível', () {
+    mount();
+    final before = editor.pageSetup;
+    editor.view.focus();
+    openPageSetupDialog(editor);
+    field('marginLeft').value = '3';
+    field('headerDistance').value = '1';
+    key('Enter');
+    expect(editor.pageSetup.marginLeftTwips, 1701);
+    expect(editor.pageSetup.headerDistanceTwips, 567);
+    key('z', ctrl: true);
+    expect(editor.pageSetup.marginLeftTwips, before.marginLeftTwips);
+    expect(editor.pageSetup.headerDistanceTwips, before.headerDistanceTwips);
+    key('y', ctrl: true);
+    expect(editor.pageSetup.marginLeftTwips, 1701);
+    expect(editor.pageSetup.headerDistanceTwips, 567);
+    openPageSetupDialog(editor);
+    field('marginLeft').value = '4';
+    key('Escape');
+    key('z', ctrl: true);
+    expect(editor.pageSetup.marginLeftTwips, before.marginLeftTwips);
+  });
+
+  for (final header in [true, false]) {
+    test('margem recompõe região aberta e mantém caret, cabeçalho=$header', () {
+      mount();
+      final region = schema.node(
+          'doc',
+          null,
+          Fragment.from([
+            schema.node(
+                'paragraph',
+                null,
+                Fragment.from(
+                    [schema.text(List.filled(24, 'texto de teste').join(' '))]))
+          ]));
+      editor.openDocument(editor.state.doc, header: region, footer: region);
+      editor.headerFooter.enter(header: header, pageIndex: 0);
+      final view = editor.activeView;
+      final selection = view.state.selection;
+      final count = nativeHost
+          .querySelectorAll('.dq-office-hf-surface .dq-office-line')
+          .length;
+      editor.setPageSetup(editor.pageSetup
+          .copyWith(marginLeftTwips: 4000, marginRightTwips: 4000));
+      expect(editor.activeView, same(view));
+      expect(view.state.selection, same(selection));
+      expect(
+          nativeHost
+              .querySelectorAll('.dq-office-hf-surface .dq-office-line')
+              .length,
+          greaterThan(count));
+      expect(
+          nativeHost
+              .querySelector('.dq-office-hf-surface')!
+              .contains(web.window.getSelection()!.anchorNode),
+          isTrue);
+      web.document.activeElement!.dispatchEvent(web.InputEvent(
+          'beforeinput',
+          web.InputEventInit(
+              bubbles: true,
+              cancelable: true,
+              inputType: 'insertText',
+              data: 'continua ')));
+      expect(editor.activeView.state.doc.textContent, startsWith('continua '));
+      key('z', ctrl: true);
+      expect(editor.activeView.state.doc.textContent, region.textContent);
+      key('z', ctrl: true);
+      expect(editor.pageSetup.marginLeftTwips, 1134);
+      key('y', ctrl: true);
+      key('y', ctrl: true);
+      expect(editor.activeView.state.doc.textContent, startsWith('continua '));
+      expect(
+          nativeHost
+              .querySelector('.dq-office-hf-surface')!
+              .contains(web.window.getSelection()!.anchorNode),
+          isTrue);
+    });
+  }
+
+  test('margem com caixa no cabeçalho mantém seleção nativa e aceita texto',
+      () {
+    mount();
+    editor.headerFooter.enter(header: true, pageIndex: 0);
+    final pos = insertTextBox(editor)!;
+    editor.dispatch(editor.activeView.state.tr..insertText('caixa'));
+    editor.setPageSetup(editor.pageSetup.copyWith(marginLeftTwips: 2500));
+    expect(
+        nativeHost
+            .querySelector('.dq-office-tb-surface')!
+            .contains(web.window.getSelection()!.anchorNode),
+        isTrue);
+    web.document.activeElement!.dispatchEvent(web.InputEvent(
+        'beforeinput',
+        web.InputEventInit(
+            bubbles: true,
+            cancelable: true,
+            inputType: 'insertText',
+            data: ' preservada')));
+    key('Escape');
+    expect(editor.headerFooter.regionView!.state.doc.nodeAt(pos)!.attrs['text'],
+        'caixa preservada');
+  });
+
+  for (final header in [true, false]) {
+    for (final box in [false, true]) {
+      test(
+          'região distante aguarda paginação sem trocar página ou perder foco, cabeçalho=$header, caixa=$box',
+          () async {
+        mount(
+            paragraphs: 300,
+            progressive: const OfficeProgressivePagination(
+                initialPages: 1, pagesPerSlice: 1));
+        while (editor.pageGraph.isPartial)
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        final oldPage = editor.pageGraph.pages.length - 1;
+        expect(oldPage, greaterThan(3));
+        editor.headerFooter.enter(header: header, pageIndex: oldPage);
+        final anchor = editor.headerFooter.bodyAnchor!;
+        final bodySelection = editor.state.selection;
+        if (box) insertTextBox(editor);
+        editor.dispatch(editor.activeView.state.tr..insertText('antes'));
+        final view = editor.activeView;
+        editor.setPageSetup(editor.pageSetup.copyWith(heightTwips: 22000));
+        expect(editor.pageGraph.isPartial, isTrue);
+        expect(
+            nativeHost
+                .querySelector('.dq-office-hf-surface')!
+                .classList
+                .contains('dq-office-hf-offscreen'),
+            isTrue);
+        if (box)
+          expect(
+              nativeHost
+                  .querySelector('.dq-office-tb-surface')!
+                  .classList
+                  .contains('dq-office-tb-offscreen'),
+              isTrue);
+        while (editor.pageGraph.isPartial)
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        final page = editor.pageGraph.positionMap.pageOf(anchor);
+        expect(editor.headerFooter.pageIndex, page);
+        expect(page, lessThan(oldPage));
+        expect(editor.state.selection.toJSON(), bodySelection.toJSON());
+        expect(editor.activeView, same(view));
+        final surface = nativeHost.querySelector(
+            box ? '.dq-office-tb-surface' : '.dq-office-hf-surface')!;
+        expect(
+            surface.classList.contains(
+                box ? 'dq-office-tb-offscreen' : 'dq-office-hf-offscreen'),
+            isFalse);
+        expect(surface.contains(web.document.activeElement), isTrue);
+        expect(surface.contains(web.window.getSelection()!.anchorNode), isTrue);
+        final canvasBounds = nativeHost
+            .querySelector('.dq-office-canvas')!
+            .getBoundingClientRect();
+        final textBounds =
+            surface.querySelector('.dq-office-line')!.getBoundingClientRect();
+        expect(textBounds.top, greaterThanOrEqualTo(canvasBounds.top));
+        expect(textBounds.bottom, lessThanOrEqualTo(canvasBounds.bottom));
+        expect(
+            nativeHost
+                .querySelector('.dq-office-hf-surface')!
+                .getAttribute('data-dq-office-region-page'),
+            '$page');
+        web.document.activeElement!.dispatchEvent(web.InputEvent(
+            'beforeinput',
+            web.InputEventInit(
+                bubbles: true,
+                cancelable: true,
+                inputType: 'insertText',
+                data: ' depois')));
+        expect(editor.activeView.state.doc.textContent, 'antes depois');
+        key('z', ctrl: true);
+        expect(editor.activeView.state.doc.textContent, 'antes');
+        final selection = view.state.selection.toJSON();
+        for (final redo in [false, true]) {
+          key(redo ? 'y' : 'z', ctrl: true);
+          while (editor.pageGraph.isPartial) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+          expect(editor.headerFooter.isActive, isTrue);
+          expect(editor.headerFooter.isHeader, header);
+          expect(editor.headerFooter.pageIndex, redo ? page : oldPage);
+          expect(editor.textBoxSession.isActive, box);
+          expect(editor.activeView, same(view));
+          expect(view.state.selection.toJSON(), selection);
+          expect(surface.contains(web.document.activeElement), isTrue);
+          expect(
+              surface.contains(web.window.getSelection()!.anchorNode), isTrue);
+          final canvas = nativeHost
+              .querySelector('.dq-office-canvas')!
+              .getBoundingClientRect();
+          final line =
+              surface.querySelector('.dq-office-line')!.getBoundingClientRect();
+          expect(line.top, greaterThanOrEqualTo(canvas.top));
+          expect(line.bottom, lessThanOrEqualTo(canvas.bottom));
+        }
+        key('y', ctrl: true);
+        expect(view.state.doc.textContent, 'antes depois');
+        web.document.activeElement!.dispatchEvent(web.InputEvent(
+            'beforeinput',
+            web.InputEventInit(
+                bubbles: true,
+                cancelable: true,
+                inputType: 'insertText',
+                data: ' continua')));
+        expect(view.state.doc.textContent, 'antes depois continua');
+      });
+    }
+  }
+
+  void mountSections() {
+    mount();
+    final portrait = const PageSetupTwips();
+    final landscape = portrait.copyWith(
+        widthTwips: portrait.heightTwips, heightTwips: portrait.widthTwips);
+    editor.openDocument(
+        schema.node(
+            'doc',
+            null,
+            Fragment.from([
+              schema.node(
+                  'paragraph',
+                  {
+                    'style': {'sectionBreak': true}
+                  },
+                  Fragment.from([schema.text('antes')])),
+              schema.node(
+                  'paragraph', null, Fragment.from([schema.text('depois')])),
+            ])),
+        setup: portrait,
+        sections: [landscape, portrait]);
+  }
+
+  List<int> savedWidths() => OfficeDocxCodec.pageSetupsOf(
+          OfficeDocxCodec(schema: schema).import(editor.exportDocx()).snapshot)
+      .map((s) => s.widthTwips)
+      .toList();
+
+  for (final beforeInput in [true, false]) {
+    for (final backward in [true, false]) {
+      test(
+          '${backward ? 'Backspace' : 'Delete'} real une seções com geometria seguinte, undo e redo, beforeinput=$beforeInput',
+          () {
+        mountSections();
+        editor.view.dispatch(editor.state.tr
+          ..setSelection(TextSelection.create(editor.state.doc,
+              editor.state.doc.child(0).nodeSize + (backward ? 1 : -1))));
+        editor.view.focus();
+        if (beforeInput) {
+          web.document.activeElement!.dispatchEvent(web.InputEvent(
+              'beforeinput',
+              web.InputEventInit(
+                  bubbles: true,
+                  cancelable: true,
+                  inputType: backward
+                      ? 'deleteContentBackward'
+                      : 'deleteContentForward')));
+        } else {
+          expect(
+              key(backward ? 'Backspace' : 'Delete').defaultPrevented, isTrue);
+        }
+        expect(editor.state.doc.textContent, 'antesdepois');
+        expect(savedWidths(), [11906]);
+        final rect = nativeHost
+            .querySelector('.dq-office-page')!
+            .getBoundingClientRect();
+        expect(rect.height, greaterThan(rect.width));
+        key('z', ctrl: true);
+        expect(savedWidths(), [16838, 11906]);
+        key('y', ctrl: true);
+        expect(savedWidths(), [11906]);
+        expect(
+            nativeHost
+                .querySelector('.dq-office-pages')!
+                .contains(web.window.getSelection()!.anchorNode),
+            isTrue);
+      });
+    }
+  }
+  test('Enter real mantém somente uma fronteira na seção', () {
+    mountSections();
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(TextSelection.create(editor.state.doc, 3)));
+    editor.view.focus();
+    web.document.activeElement!.dispatchEvent(web.InputEvent(
+        'beforeinput',
+        web.InputEventInit(
+            bubbles: true, cancelable: true, inputType: 'insertParagraph')));
+    expect(savedWidths(), [16838, 11906]);
+    expect(editor.state.doc.childCount, 3);
+    key('z', ctrl: true);
+    expect(editor.state.doc.childCount, 2);
+    key('y', ctrl: true);
+    expect(savedWidths(), [16838, 11906]);
+  });
+
+  test('clipboard nativo leva quebra e geometria para outro documento', () {
+    mountSections();
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(TextSelection.create(
+          editor.state.doc, 1, editor.state.doc.child(0).nodeSize + 1)));
+    editor.view.focus();
+    final data = web.DataTransfer();
+    web.document.activeElement!.dispatchEvent(web.ClipboardEvent(
+        'copy',
+        web.ClipboardEventInit(
+            bubbles: true, cancelable: true, clipboardData: data)));
+    expect(data.getData('text/html'), contains('officeCopiedSectionSetup'));
+    editor.openDocument(
+        schema.node(
+            'doc',
+            null,
+            Fragment.from([
+              schema.node(
+                  'paragraph', null, Fragment.from([schema.text('destino')]))
+            ])),
+        setup: const PageSetupTwips());
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(TextSelection.create(editor.state.doc, 1)));
+    editor.view.focus();
+    web.document.activeElement!.dispatchEvent(web.ClipboardEvent(
+        'paste',
+        web.ClipboardEventInit(
+            bubbles: true, cancelable: true, clipboardData: data)));
+    expect(savedWidths(), [16838, 11906]);
+    expect(editor.state.doc.textContent, 'antesdestino');
+    key('z', ctrl: true);
+    expect(savedWidths(), [11906]);
+    key('y', ctrl: true);
+    expect(savedWidths(), [16838, 11906]);
+  });
+
+  test('opção de primeira página no cabeçalho participa dos atalhos globais',
+      () {
+    mount();
+    editor.headerFooter.enter(header: true, pageIndex: 0);
+    editor.dispatch(editor.activeView.state.tr..insertText('cabeçalho'));
+    (nativeHost.querySelector('.dq-office-hf-titlepage')! as web.HTMLElement)
+        .click();
+    expect(editor.titlePage, isTrue);
+    expect(editor.activeView.state.doc.textContent, '');
+    key('z', ctrl: true);
+    expect(editor.titlePage, isFalse);
+    key('z', ctrl: true);
+    expect(editor.regionForPage(0, isHeader: true).doc!.textContent, '');
+    key('y', ctrl: true);
+    key('y', ctrl: true);
+    expect(editor.titlePage, isTrue);
+    expect(
+        editor.regionForPage(1, isHeader: true).doc!.textContent, 'cabeçalho');
+  });
+
+  test('contagem separa parágrafos e células; Tab acrescenta linha com undo',
+      () {
+    mount();
+    PMNode p(String text) =>
+        schema.node('paragraph', null, Fragment.from([schema.text(text)]));
+    PMNode cell(String text) =>
+        schema.node('tableCell', null, Fragment.from([p(text)]));
+    final table = schema.node(
+        'table',
+        null,
+        Fragment.from([
+          schema.node(
+              'tableRow', null, Fragment.from([cell('três'), cell('quatro')])),
+        ]));
+    editor.openDocument(
+        schema.node('doc', null, Fragment.from([p('um'), p('dois'), table])));
+    expect(nativeHost.querySelector('.dq-office-statusbar')!.textContent,
+        contains('4 palavras'));
+    final tablePos =
+        editor.state.doc.child(0).nodeSize + editor.state.doc.child(1).nodeSize;
+    final before = editor.state.doc;
+    expect(tableAppendRow(editor.state, editor.dispatch, tablePos: tablePos),
+        isTrue);
+    expect(editor.state.doc.child(2).childCount, 2);
+    expect(editor.state.doc.child(2).child(1).childCount, 2);
+    editor.runCommand('undo');
+    expect(editor.state.doc.eq(before), isTrue);
+  });
+
+  test('selecionar caixa preserva o alvo do duplo clique e Escape grava texto',
+      () {
+    mount();
+    final pos = insertTextBox(editor, enterEditing: false)!;
+    editor.openDocument(editor.state.doc);
+    final box = nativeHost.querySelector('.dq-office-text-box')!;
+    box.dispatchEvent(web.MouseEvent(
+        'pointerdown', web.MouseEventInit(bubbles: true, cancelable: true)));
+    expect(editor.state.selection, isA<NodeSelection>());
+    expect(box.isConnected, isTrue,
+        reason: 'remontar no pointerdown impede o dblclick real');
+    expect(nativeHost.querySelector('.dq-office-node-selection'), isNotNull);
+    box.dispatchEvent(web.MouseEvent(
+        'dblclick', web.MouseEventInit(bubbles: true, cancelable: true)));
+    expect(editor.textBoxSession.isActive, isTrue);
+    final view = editor.activeView;
+    expect(view, same(editor.textBoxSession.boxView));
+    view.dispatch(view.state.tr..insertText('Texto editado dentro da caixa'));
+    view.focus();
+    key('Escape');
+    expect(editor.textBoxSession.isActive, isFalse);
+    expect(editor.state.doc.nodeAt(pos)!.attrs['text'],
+        'Texto editado dentro da caixa');
+    expect(editor.state.selection, isA<NodeSelection>());
+    editor.runCommand('undo');
+    expect(editor.state.doc.nodeAt(pos)!.attrs['text'], '');
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(TextSelection.create(editor.state.doc, pos + 1)));
+    expect(nativeHost.querySelector('.dq-office-node-selection'), isNull);
+  });
+
+  test('clique fora da caixa grava texto e devolve seleção ao corpo', () {
+    mount();
+    final pos = insertTextBox(editor, enterEditing: true)!;
+    editor.activeView
+        .dispatch(editor.activeView.state.tr..insertText('texto preservado'));
+    expect(nativeHost.classList.contains('dq-office-app-hf'), isFalse);
+    expect(nativeHost.querySelectorAll('.dq-office-objhandle').length, 8);
+    final lines =
+        nativeHost.querySelectorAll('.dq-office-canvas .dq-office-line');
+    final target = lines.item(lines.length - 1)! as web.Element;
+    final bounds = target.getBoundingClientRect();
+    target.dispatchEvent(web.MouseEvent(
+        'pointerdown',
+        web.MouseEventInit(
+            bubbles: true,
+            cancelable: true,
+            clientX: bounds.left.round() + 2,
+            clientY: bounds.top.round() + 5)));
+    expect(editor.textBoxSession.isActive, isFalse);
+    expect(editor.state.doc.nodeAt(pos)!.attrs['text'], 'texto preservado');
+    expect(editor.activeView, same(editor.view));
+    expect(editor.state.selection.from, greaterThan(pos + 1));
+    editor.dispatch(editor.state.tr..insertText('fora '));
+    expect(editor.state.doc.textContent, contains('fora '));
+    expect(editor.state.doc.nodeAt(pos)!.attrs['text'], 'texto preservado');
+  });
+
+  for (final inHeader in [false, true]) {
+    test(
+        'modificar estilo com caixa aberta ${inHeader ? 'no cabeçalho' : 'no corpo'} mantém digitação',
+        () async {
+      mount(
+          paragraphs: 160,
+          progressive: const OfficeProgressivePagination(
+              initialPages: 1, pagesPerSlice: 1));
+      if (inHeader) editor.headerFooter.enter(header: true, pageIndex: 0);
+      final pos = insertTextBox(editor, enterEditing: true)!;
+      void type(String value) {
+        web.document.activeElement!.dispatchEvent(web.InputEvent(
+            'beforeinput',
+            web.InputEventInit(
+                bubbles: true,
+                cancelable: true,
+                inputType: 'insertText',
+                data: value)));
+      }
+
+      type('antes ');
+      final beforePos = editor.activeView.state.selection.from;
+      openModifyStyleDialog(editor, 'Normal');
+      field('size').value = '18';
+      (nativeHost.querySelector('[aria-label="Aplicar"]')! as web.HTMLElement)
+          .click();
+      final surface = nativeHost.querySelector('.dq-office-tb-surface')!;
+      expect(surface.contains(web.document.activeElement), isTrue);
+      expect(editor.activeView.state.selection.from, beforePos);
+      expect(
+          web.window
+              .getComputedStyle(surface.querySelector('.dq-office-run')!)
+              .fontSize,
+          '24px');
+      while (editor.view.pageGraph.isPartial) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      final content = surface.querySelector('.dq-office-page-content')!;
+      expect(surface.scrollTop, 0);
+      expect(content.getBoundingClientRect().top,
+          closeTo(surface.getBoundingClientRect().top, 1));
+      expect(surface.contains(web.window.getSelection()!.anchorNode), isTrue);
+      type('depois');
+      expect(editor.activeView.state.doc.textContent, 'antes depois');
+      editor.setZoom(1.25);
+      editor.activeView.focus();
+      key('Escape');
+      final root = inHeader
+          ? editor.regionForPage(0, isHeader: true).doc!
+          : editor.state.doc;
+      expect(root.nodeAt(pos)!.attrs['text'], 'antes depois');
+      final inner =
+          PMNode.fromJSON(schema, root.nodeAt(pos)!.attrs['textBoxDoc'] as Map);
+      expect((inner.firstChild!.attrs['style'] as Map)['sizePt'], 18);
+    });
+  }
+
+  test('controles de fonte preservam edição da caixa; alça encerra e seleciona',
+      () {
+    mount();
+    final pos = insertTextBox(editor, enterEditing: true)!;
+    editor.activeView
+        .dispatch(editor.activeView.state.tr..insertText('na caixa'));
+    final font = nativeHost.querySelector('input[aria-label="Fonte"]')!;
+    font.dispatchEvent(
+        web.MouseEvent('pointerdown', web.MouseEventInit(bubbles: true)));
+    expect(editor.textBoxSession.isActive, isTrue);
+    final handle = nativeHost.querySelector('.dq-office-objhandle-se')!;
+    final bounds = handle.getBoundingClientRect();
+    handle.dispatchEvent(web.MouseEvent(
+        'pointerdown',
+        web.MouseEventInit(
+            bubbles: true,
+            cancelable: true,
+            clientX: bounds.left.round(),
+            clientY: bounds.top.round())));
+    nativeHost.dispatchEvent(web.MouseEvent(
+        'pointerup',
+        web.MouseEventInit(
+            bubbles: true,
+            clientX: bounds.left.round(),
+            clientY: bounds.top.round())));
+    expect(editor.textBoxSession.isActive, isFalse);
+    expect(editor.state.selection, isA<NodeSelection>());
+    expect(editor.state.doc.nodeAt(pos)!.attrs['text'], 'na caixa');
+  });
+
+  test(
+      'caixa do cabeçalho sai por clique em imagem e duplo clique volta ao corpo',
+      () {
+    mount();
+    editor.headerFooter.enter(header: true, pageIndex: 0);
+    final region = editor.headerFooter.regionView!;
+    final image = schema.node('image',
+        {'src': 'data:image/png;base64,AAAA', 'width': 720, 'height': 720});
+    region.dispatch(region.state.tr..insert(1, image));
+    final pos = insertTextBox(editor, enterEditing: true)!;
+    editor.activeView.dispatch(
+        editor.activeView.state.tr..insertText('cabeçalho preservado'));
+    final picture =
+        nativeHost.querySelector('.dq-office-hf-surface .dq-office-image')!;
+    picture.dispatchEvent(web.MouseEvent(
+        'pointerdown', web.MouseEventInit(bubbles: true, cancelable: true)));
+    expect(editor.textBoxSession.isActive, isFalse);
+    expect(editor.headerFooter.isActive, isTrue);
+    expect(region.state.selection, isA<NodeSelection>());
+    expect((region.state.selection as NodeSelection).node.type.name, 'image');
+    expect(region.state.doc.nodeAt(pos)!.attrs['text'], 'cabeçalho preservado');
+    final content =
+        nativeHost.querySelector('.dq-office-canvas .dq-office-line')!;
+    expect(web.window.getComputedStyle(content).pointerEvents, isNot('none'));
+    final bounds = content.getBoundingClientRect();
+    content.dispatchEvent(web.MouseEvent(
+        'dblclick',
+        web.MouseEventInit(
+            bubbles: true,
+            cancelable: true,
+            clientX: bounds.left.round() + 2,
+            clientY: bounds.top.round() + 5)));
+    expect(editor.headerFooter.isActive, isFalse);
+    expect(editor.activeView, same(editor.view));
+    expect((web.document.activeElement as web.HTMLElement).isContentEditable,
+        isTrue);
+  });
+
+  for (final inHeader in [false, true]) {
+    test(
+        'atalhos reabrem caixa e preservam grupos internos, cabeçalho=$inHeader',
+        () {
+      mount();
+      if (inHeader) editor.headerFooter.enter(header: true, pageIndex: 0);
+      final pos = insertTextBox(editor)!;
+      void type(String text) =>
+          web.document.activeElement!.dispatchEvent(web.InputEvent(
+              'beforeinput',
+              web.InputEventInit(
+                  bubbles: true,
+                  cancelable: true,
+                  inputType: 'insertText',
+                  data: text)));
+      type('primeiro');
+      editor.dispatch(history.closeHistory(editor.activeView.state.tr));
+      type(' segundo');
+      key('Escape');
+      if (inHeader) editor.headerFooter.exit();
+      editor.view.focus();
+      type('corpo ');
+      key('z', ctrl: true);
+      key('z', ctrl: true);
+      expect(editor.textBoxSession.isActive, isTrue);
+      expect(editor.activeView.state.doc.textContent, 'primeiro');
+      final surface = nativeHost.querySelector('.dq-office-tb-surface')!;
+      expect(surface.contains(web.window.getSelection()!.anchorNode), isTrue);
+      key('z', ctrl: true);
+      expect(editor.activeView.state.doc.textContent, '');
+      key('y', ctrl: true);
+      key('z', ctrl: true, shift: true);
+      expect(editor.activeView.state.doc.textContent, 'primeiro segundo');
+      expect(
+          editor.textBoxSession.ownerView.state.doc.nodeAt(pos)!.attrs['text'],
+          'primeiro segundo');
+      expect(
+          nativeHost
+              .querySelector('.dq-office-tb-surface')!
+              .contains(web.window.getSelection()!.anchorNode),
+          isTrue);
+      type(' terceiro');
+      key('Escape');
+      final owner = inHeader ? editor.headerFooter.regionView! : editor.view;
+      expect(owner.state.doc.nodeAt(pos)!.attrs['text'],
+          'primeiro segundo terceiro');
+    });
+  }
+
+  test('Escape e Ctrl+Z separam texto da caixa de sua inserção', () {
+    mount();
+    final pos = insertTextBox(editor)!;
+    final view = editor.activeView;
+    view.dispatch(view.state.tr..insertText('texto para desfazer'));
+    key('Escape');
+    expect(editor.textBoxSession.isActive, isFalse);
+    expect(editor.state.selection, isA<NodeSelection>());
+    key('z', ctrl: true);
+    expect(editor.state.doc.nodeAt(pos)?.type.name, 'textBox');
+    expect(editor.state.doc.nodeAt(pos)?.attrs['text'], '');
+    expect(nativeHost.querySelector('.dq-office-text-box'), isNotNull);
+    key('z', ctrl: true);
+    expect(nativeHost.querySelector('.dq-office-text-box'), isNull);
+    key('y', ctrl: true);
+    key('y', ctrl: true);
+    web.document.activeElement!.dispatchEvent(web.KeyboardEvent(
+        'keyup',
+        web.KeyboardEventInit(
+            key: 'Z', metaKey: true, shiftKey: true, bubbles: true)));
+    expect(nativeHost.querySelector('.dq-office-quickbar'), isNull,
+        reason: 'Cmd+Shift+Z não é um gesto de seleção textual');
+    expect(editor.state.doc.nodeAt(pos)?.attrs['text'], 'texto para desfazer');
+    expect(nativeHost.querySelector('.dq-office-text-box')!.textContent,
+        contains('texto para desfazer'));
+  });
+
+  test('menu de margens navega por teclado e mostra miniaturas', () {
+    mount();
+    final buttons = nativeHost.querySelectorAll('button');
+    for (var i = 0; i < buttons.length; i++) {
+      final button = buttons.item(i)! as web.HTMLButtonElement;
+      if (button.textContent == 'Layout') {
+        button.click();
+        break;
+      }
+    }
+    (nativeHost.querySelector('button[title="Margens"]')!
+            as web.HTMLButtonElement)
+        .click();
+    expect(nativeHost.querySelectorAll('.dq-office-page-preview').length, 4);
+    expect(web.document.activeElement!.getAttribute('aria-label'), 'Normal');
+    key('ArrowDown');
+    expect(web.document.activeElement!.getAttribute('aria-label'), 'Estreita');
+    key('Enter');
+    expect(editor.pageSetup.marginLeftTwips, 720);
+    expect(nativeHost.querySelector('[role="menu"]'), isNull);
+  });
+
+  test('caixa no cabeçalho grava ao exportar e ao fechar a região', () {
+    mount();
+    editor.headerFooter.enter(header: true, pageIndex: 0);
+    final pos = insertTextBox(editor, enterEditing: false)!;
+    final box =
+        nativeHost.querySelector('.dq-office-hf-surface .dq-office-text-box')!;
+    box.dispatchEvent(web.MouseEvent(
+        'pointerdown', web.MouseEventInit(bubbles: true, cancelable: true)));
+    box.dispatchEvent(web.MouseEvent(
+        'contextmenu', web.MouseEventInit(bubbles: true, cancelable: true)));
+    final editText = nativeHost
+        .querySelector('[role="menuitem"][aria-label="Editar Texto"]');
+    expect(editText, isNotNull,
+        reason: 'botão direito também funciona no cabeçalho');
+    (editText! as web.HTMLElement).click();
+    expect(editor.textBoxSession.isActive, isTrue);
+    final view = editor.activeView;
+    view.dispatch(view.state.tr..insertText('Texto da caixa no cabeçalho'));
+    editor.exportDocx();
+    expect(editor.textBoxSession.isActive, isTrue);
+    expect(editor.headerFooter.regionView!.state.doc.nodeAt(pos)!.attrs['text'],
+        'Texto da caixa no cabeçalho');
+    expect(
+        (web.document.activeElement as web.Element)
+            .closest('.dq-office-tb-surface'),
+        isNotNull);
+    view.dispatch(view.state.tr..insertText(' atualizado'));
+    editor.headerFooter.exit();
+    expect(editor.textBoxSession.isActive, isFalse);
+    final header = editor.regionForPage(0, isHeader: true).doc!;
+    expect(header.nodeAt(pos)!.attrs['text'],
+        'Texto da caixa no cabeçalho atualizado');
+  });
+
+  test('Zoom tem presets e mantém estado, seleção e texto da caixa', () {
+    mount();
+    final pos = insertTextBox(editor)!;
+    final boxView = editor.activeView;
+    boxView.dispatch(boxView.state.tr..insertText('um dois três'));
+    final before = boxView.state;
+    openZoomDialog(editor);
+    final preset = nativeHost.querySelector('input[data-field="zoom150"]')!
+        as web.HTMLInputElement;
+    preset.click();
+    expect(field('percentage').value, '150');
+    key('Enter');
+    expect(editor.zoom, 1.5);
+    expect(editor.activeView, same(boxView));
+    expect(editor.activeView.state, same(before));
+    expect(
+        nativeHost.querySelector('.dq-office-zoom-label')!.textContent, '150%');
+    expect(
+        nativeHost
+            .querySelector('.dq-office-ruler-center')!
+            .getAttribute('data-ruler-context'),
+        'textBox');
+    editor.textBoxSession.exit();
+    expect(editor.state.doc.nodeAt(pos)!.attrs['text'], 'um dois três');
+    openZoomDialog(editor);
+    field('percentage').value = '300';
+    field('percentage')
+        .dispatchEvent(web.Event('input', web.EventInit(bubbles: true)));
+    key('Tab', shift: true);
+    expect(web.document.activeElement, field('zoom200'));
+    key('Escape');
+    expect(editor.zoom, 1.5);
+  });
+
+  test('status conta texto selecionado, caixa e retorna ao total', () {
+    mount(paragraphs: 1);
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(TextSelection.create(editor.state.doc, 1, 5)));
+    expect(nativeHost.querySelector('.dq-office-statusbar')!.textContent,
+        contains('1 palavra'));
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(TextSelection.create(editor.state.doc, 1)));
+    expect(nativeHost.querySelector('.dq-office-statusbar')!.textContent,
+        contains('4 palavras'));
+    final pos = insertTextBox(editor)!;
+    final view = editor.activeView;
+    view.dispatch(view.state.tr..insertText('texto da caixa'));
+    view.dispatch(view.state.tr..setSelection(AllSelection(view.state.doc)));
+    expect(nativeHost.querySelector('.dq-office-statusbar')!.textContent,
+        contains('3 palavras'));
+    editor.textBoxSession.exit();
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(NodeSelection.create(editor.state.doc, pos)));
+    expect(nativeHost.querySelector('.dq-office-statusbar')!.textContent,
+        contains('3 palavras'));
+  });
+
+  test('redimensionar viewport realinha moldura, superfície e régua', () async {
+    mount();
+    nativeHost.style.width = '1100px';
+    nativeHost.style.height = '650px';
+    editor.headerFooter.enter(header: true, pageIndex: 0);
+    insertTextBox(editor, enterEditing: false);
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    for (final width in ['900px', '1200px']) {
+      nativeHost.style.width = width;
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      final page = nativeHost
+          .querySelector('.dq-office-pages > .dq-office-page')!
+          .getBoundingClientRect();
+      for (final selector in [
+        '.dq-office-hf-frame',
+        '.dq-office-hf-surface',
+        '.dq-office-ruler-center'
+      ]) {
+        final rect =
+            nativeHost.querySelector(selector)!.getBoundingClientRect();
+        expect(rect.left, closeTo(page.left, 0.2), reason: selector);
+        expect(rect.width, closeTo(page.width, 0.2), reason: selector);
+      }
+    }
+  });
+
+  test('caixa movida para margem superior não perde texto por recorte', () {
+    mount();
+    editor.headerFooter.enter(header: true, pageIndex: 0);
+    final pos = insertTextBox(editor)!;
+    final boxView = editor.activeView;
+    boxView
+        .dispatch(boxView.state.tr..insertText('Texto preservado na margem'));
+    editor.textBoxSession.exit();
+    final owner = editor.activeView;
+    final node = owner.state.doc.nodeAt(pos)!;
+    owner.dispatch(owner.state.tr
+      ..setNodeMarkup(
+          pos, null, {...node.attrs, 'offsetY': -300, 'height': 1800}));
+    final surface = nativeHost
+        .querySelector('.dq-office-hf-surface')!
+        .getBoundingClientRect();
+    final content = nativeHost
+        .querySelector('.dq-office-hf-surface .dq-office-text-box-content')!
+        .getBoundingClientRect();
+    expect(content.top, greaterThanOrEqualTo(surface.top));
+    expect(content.bottom, lessThanOrEqualTo(surface.bottom + 1));
+    expect(nativeHost.querySelector('.dq-office-hf-surface')!.textContent,
+        contains('Texto preservado'));
+  });
+
+  test('Várias Páginas mantém grafo, edição, histórico e volta a Uma Página', () async {
+    mount(paragraphs: 300);
+    nativeHost.style.width = '1100px';
+    nativeHost.style.height = '850px';
+    final graph = editor.pageGraph;
+    final doc = editor.state.doc;
+    final prefs = officeViewPreferences(editor);
+    prefs.fitMultiplePages();
+    editor.setZoom(0.5);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(editor.view.pageColumns, 2);
+    final pages = nativeHost.querySelector('.dq-office-pages')!;
+    final first = pages.children.item(0)!.getBoundingClientRect();
+    final second = pages.children.item(1)!.getBoundingClientRect();
+    final third = pages.children.item(2)!.getBoundingClientRect();
+    expect(second.top, closeTo(first.top, 0.1));
+    expect(second.left, greaterThan(first.right));
+    expect(third.top, greaterThan(first.bottom));
+    expect(editor.pageGraph, same(graph));
+    expect(editor.state.doc, same(doc));
+    final entry = graph.positionMap.entries.firstWhere((e) => e.pageIndex == 1);
+    editor.view.dispatch(editor.state.tr..setSelection(
+        TextSelection.create(editor.state.doc, entry.docPosStart)));
+    editor.view.focus();
+    final surface = pages.children.item(1)!.querySelector('[contenteditable]')!;
+    surface.dispatchEvent(web.InputEvent('beforeinput', web.InputEventInit(
+        bubbles: true, cancelable: true, inputType: 'insertText', data: 'NOVO ')));
+    expect(editor.state.doc.textContent, contains('NOVO '));
+    expect(nativeHost.querySelector('.dq-office-status-item')!.textContent,
+        startsWith('Página 2 de '));
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(doc), isTrue);
+    key('y', ctrl: true);
+    expect(editor.state.doc.textContent, contains('NOVO '));
+    prefs.fitPage();
+    expect(editor.view.pageColumns, 1);
+    expect(prefs.multiplePages, isFalse);
+    expect(pages.children.item(1)!.getBoundingClientRect().top,
+        greaterThan(pages.children.item(0)!.getBoundingClientRect().bottom));
+  });
+
+  test('grade virtualizada monta folhas visíveis e navega para linha correta', () async {
+    mount(paragraphs: 800);
+    nativeHost.style.width = '1100px';
+    nativeHost.style.height = '850px';
+    final prefs = officeViewPreferences(editor);
+    prefs.fitMultiplePages();
+    editor.setZoom(0.3);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(editor.view.pageColumns, 4);
+    final canvas = nativeHost.querySelector('.dq-office-canvas')! as web.HTMLElement;
+    final pages = nativeHost.querySelector('.dq-office-pages')!;
+    officeFindPanel(editor).navigation.goToPage(10);
+    canvas.dispatchEvent(web.Event('scroll'));
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(pages.children.item(10)!.getBoundingClientRect().top,
+        closeTo(canvas.getBoundingClientRect().top, 1));
+    expect(editor.view.visiblePageIndex, 10);
+    expect(editor.view.mountedWindow!.contains(11), isTrue);
+    expect(editor.view.mountedWindow!.contains(14), isTrue);
+    final ruler = nativeHost.querySelector('.dq-office-vruler-slot')!.getBoundingClientRect();
+    expect(ruler.top, closeTo(pages.children.item(10)!.getBoundingClientRect().top, 1));
+    nativeHost.style.width = '650px';
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(editor.view.pageColumns, 2);
+    expect(canvas.scrollWidth, lessThanOrEqualTo(canvas.clientWidth + 1));
+  });
+
+  test('Várias Páginas alinha seções mistas e cabeçalho da folha direita', () async {
+    mount();
+    nativeHost.style.width = '1100px';
+    nativeHost.style.height = '850px';
+    const portrait = PageSetupTwips();
+    final landscape = portrait.copyWith(widthTwips: portrait.heightTwips,
+        heightTwips: portrait.widthTwips);
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      for (var i = 0; i < 6; i++) schema.node('paragraph',
+          i == 5 ? null : {'style': {'sectionBreak': true}},
+          Fragment.from([schema.text('Seção $i')]))
+    ])), setup: portrait,
+        sections: [landscape, portrait, landscape, portrait, portrait, landscape]);
+    officeViewPreferences(editor).fitMultiplePages();
+    editor.setZoom(0.4);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(editor.view.pageColumns, 2);
+    final pages = nativeHost.querySelector('.dq-office-pages')!;
+    final first = pages.children.item(0)!.getBoundingClientRect();
+    final second = pages.children.item(1)!.getBoundingClientRect();
+    final third = pages.children.item(2)!.getBoundingClientRect();
+    expect(first.height, lessThan(second.height));
+    expect(third.top, closeTo(second.bottom + 26, 0.2));
+    editor.headerFooter.enter(header: true, pageIndex: 1);
+    expect(nativeHost.querySelector('.dq-office-status-item')!.textContent,
+        startsWith('Página 2 de '));
+    final frame = nativeHost.querySelector('.dq-office-hf-frame')!.getBoundingClientRect();
+    expect(frame.left, closeTo(second.left, 0.2));
+    expect(frame.width, closeTo(second.width, 0.2));
+    final pos = insertTextBox(editor)!;
+    editor.activeView.dispatch(editor.activeView.state.tr..insertText('caixa à direita'));
+    expect(nativeHost.querySelector('.dq-office-tb-surface')!.getBoundingClientRect().left,
+        greaterThanOrEqualTo(second.left));
+    expect(nativeHost.querySelector('.dq-office-ruler-center')!
+        .getAttribute('data-ruler-context'), 'textBox');
+    editor.textBoxSession.exit();
+    expect(editor.activeView.state.doc.nodeAt(pos)!.attrs['text'], 'caixa à direita');
+  });
+
+  for (final multiple in [false, true]) {
+  test('fechar navegação mantém a página escolhida, várias=$multiple', () async {
+    mount(paragraphs: 2000);
+    expect(editor.pageGraph.pages.length, greaterThan(26));
+    nativeHost.style.width = '835px';
+    nativeHost.style.height = '850px';
+    if (multiple) officeViewPreferences(editor).fitMultiplePages();
+    editor.setZoom(0.46);
+    final slider = nativeHost.querySelector('.dq-office-zoom-slider')! as web.HTMLInputElement;
+    expect(slider.value, '46');
+    final pane = officeFindPanel(editor);
+    pane.openNavigation();
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    expect(editor.view.pageColumns, 1);
+    pane.navigation.goToPage(23);
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    expect(editor.view.visiblePageIndex, 23);
+    pane.close();
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(editor.view.pageColumns, multiple ? 2 : 1);
+    expect(editor.view.visiblePageIndex, 23);
+    final canvas = nativeHost.querySelector('.dq-office-canvas')!.getBoundingClientRect();
+    final page = nativeHost.querySelector('.dq-office-pages > [data-page="23"]')!.getBoundingClientRect();
+    expect(page.top, closeTo(canvas.top, 1));
+    if (multiple) {
+      officeViewPreferences(editor).fitPage();
+      openZoomDialog(editor);
+      field('multiple').click();
+      key('Enter');
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(editor.pageGraph.positionMap.pageOf(editor.state.selection.from), 23);
+      expect(editor.view.visiblePageIndex, 23);
+    }
+  });
+
+  }
+
+  test('Zoom oferece Várias páginas sem aplicar ao cancelar', () {
+    mount(paragraphs: 300);
+    nativeHost.style.width = '1100px';
+    final prefs = officeViewPreferences(editor);
+    openZoomDialog(editor);
+    field('multiple').click();
+    key('Escape');
+    expect(prefs.multiplePages, isFalse);
+    expect(editor.zoom, 1);
+    openZoomDialog(editor);
+    field('multiple').click();
+    key('Enter');
+    expect(prefs.multiplePages, isTrue);
+    expect(editor.view.pageColumns, greaterThanOrEqualTo(2));
+    openZoomDialog(editor);
+    expect(field('multiple').checked, isTrue);
+    key('Escape');
+  });
+
+  test('Exibir altera só apresentação e Escape sai do Foco', () {
+    mount();
+    final doc = editor.state.doc;
+    final preferences = officeViewPreferences(editor);
+    preferences.setRuler(false);
+    preferences.setGrid(true);
+    expect(nativeHost.classList.contains('dq-office-hide-rulers'), isTrue);
+    expect(nativeHost.classList.contains('dq-office-show-grid'), isTrue);
+    preferences.setFocus(true);
+    key('Escape');
+    expect(preferences.focusMode, isFalse);
+    expect(editor.state.doc, same(doc));
+  });
+  test('régua usa origem da célula e volta às margens fora da tabela', () {
+    mount();
+    PMNode p(String text) =>
+        schema.node('paragraph', null, Fragment.from([schema.text(text)]));
+    PMNode cell(String text) =>
+        schema.node('tableCell', {'width': 2400}, Fragment.from([p(text)]));
+    final first = cell('primeira');
+    final table = schema.node(
+        'table',
+        {
+          'grid': [2400, 2400]
+        },
+        Fragment.from([
+          schema.node('tableRow', null, Fragment.from([first, cell('segunda')]))
+        ]));
+    editor.openDocument(
+        schema.node('doc', null, Fragment.from([table, p('fora da tabela')])));
+    final pos = 2 + first.nodeSize + 1;
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(TextSelection.create(editor.state.doc, pos)));
+    final ruler = nativeHost.querySelector('.dq-office-ruler-center')!;
+    expect(ruler.getAttribute('data-ruler-context'), 'tableCell');
+    final cellElement = nativeHost
+        .querySelectorAll('.dq-office-table-cell')
+        .item(1) as web.Element;
+    final bounds = cellElement.getBoundingClientRect();
+    final page =
+        nativeHost.querySelector('.dq-office-page')!.getBoundingClientRect();
+    final margin =
+        int.parse(cellElement.getAttribute('data-margin-left-twips')!);
+    final origin = int.parse(ruler.getAttribute('data-ruler-origin-twips')!);
+    expect(origin,
+        closeTo((bounds.left - page.left) / editor.pxPerTwip + margin, 1));
+    expect(nativeHost.querySelectorAll('.dq-office-colmark').length, 2);
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(
+          TextSelection.create(editor.state.doc, table.nodeSize + 1)));
+    expect(ruler.getAttribute('data-ruler-context'), 'page');
+    expect(ruler.getAttribute('data-ruler-origin-twips'),
+        '${editor.pageSetup.marginLeftTwips}');
+  });
+
+  for (final region in [false, true]) {
+    test(
+        'régua redimensiona linha no ${region ? 'cabeçalho' : 'corpo'} e salva DOCX',
+        () {
+      mount();
+      PMNode p(String text) =>
+          schema.node('paragraph', null, Fragment.from([schema.text(text)]));
+      final table = schema.node(
+          'table',
+          {
+            'grid': [2400, 2400]
+          },
+          Fragment.from([
+            for (var i = 0; i < 3; i++)
+              schema.node(
+                  'tableRow',
+                  null,
+                  Fragment.from([
+                    for (var j = 0; j < 2; j++)
+                      schema.node('tableCell', {'width': 2400},
+                          Fragment.from([p('célula $i $j')]))
+                  ])),
+          ]));
+      final doc = schema.node('doc', null, Fragment.from([table, p('fora')]));
+      if (region) {
+        editor.headerFooter.enter(header: true, pageIndex: 0);
+        final view = editor.activeView;
+        view.dispatch(view.state.tr
+          ..replaceWith(0, view.state.doc.content.size, doc.content));
+      } else {
+        editor.openDocument(doc);
+      }
+      final view = editor.activeView;
+      view.dispatch(
+          view.state.tr..setSelection(TextSelection.create(view.state.doc, 4)));
+      editor.setZoom(1.5);
+      final before = view.state.doc;
+      web.HTMLElement getMarker() =>
+          nativeHost.querySelector('.dq-office-rowmark')! as web.HTMLElement;
+      var marker = getMarker();
+      final row = nativeHost.querySelector(
+          '${region ? '.dq-office-hf-surface' : '.dq-office-pages'} .dq-office-table-row')!;
+      final bounds = marker.getBoundingClientRect();
+      expect((bounds.top + bounds.bottom) / 2,
+          closeTo(row.getBoundingClientRect().bottom, 1));
+      expect(nativeHost.querySelectorAll('.dq-office-rowmark').length, 3);
+      final start = ((bounds.top + bounds.bottom) / 2).round();
+      final x = ((bounds.left + bounds.right) / 2).round();
+      void pointer(web.EventTarget target, String type, int y,
+              {int button = 0}) =>
+          target.dispatchEvent(web.MouseEvent(
+              type,
+              web.MouseEventInit(
+                  clientX: x,
+                  clientY: y,
+                  button: button,
+                  bubbles: true,
+                  cancelable: true)));
+      // Cliques sem movimento e cancelamento não criam altura explícita.
+      pointer(marker, 'pointerdown', start);
+      pointer(web.document, 'pointerup', start);
+      expect(view.state.doc, same(before));
+      marker = getMarker();
+      pointer(marker, 'pointerdown', start);
+      pointer(nativeHost, 'pointermove', start + 40);
+      expect(view.state.doc, same(before));
+      pointer(web.document, 'pointercancel', start + 40);
+      expect(view.state.doc, same(before));
+      marker = getMarker();
+      pointer(marker, 'pointerdown', start);
+      pointer(nativeHost, 'pointermove', start + 40);
+      nativeHost.dispatchEvent(web.KeyboardEvent(
+          'keydown',
+          web.KeyboardEventInit(
+              key: 'Escape', bubbles: true, cancelable: true)));
+      pointer(web.document, 'pointerup', start + 40);
+      expect(view.state.doc, same(before));
+      marker = getMarker();
+      pointer(marker, 'pointerdown', start, button: 2);
+      pointer(web.document, 'pointerup', start + 40);
+      expect(view.state.doc, same(before));
+      final originalHeight = int.parse(row.getAttribute('data-height-twips')!);
+      pointer(marker, 'pointerdown', start);
+      pointer(nativeHost, 'pointermove', start + 40);
+      expect(view.state.doc, same(before));
+      pointer(web.document, 'pointerup', start + 40);
+      final height = originalHeight + (40 / editor.pxPerTwip).round();
+      expect(view.state.doc.child(0).child(0).attrs['word']['heightTwips'],
+          height);
+      expect(view.state.doc.child(0).child(1), before.child(0).child(1));
+      expect(view.state.selection.from, 4);
+      final changedMarker = nativeHost
+          .querySelector('.dq-office-rowmark')!
+          .getBoundingClientRect();
+      expect((changedMarker.top + changedMarker.bottom) / 2,
+          closeTo((bounds.top + bounds.bottom) / 2 + 40, 1));
+      final snapshot =
+          OfficeDocxCodec(schema: schema).import(editor.exportDocx()).snapshot;
+      final saved = region
+          ? OfficeDocxCodec.regionVariantsOf(
+              snapshot.headers, schema)['default']!
+          : PMNode.fromJSON(schema, snapshot.body);
+      expect(saved.child(0).child(0).attrs['word']['heightTwips'], height);
+      expect(saved.textContent, before.textContent);
+      view.focus();
+      key('z', ctrl: true);
+      expect(view.state.doc.toJSON(), before.toJSON());
+      getMarker().focus();
+      key('ArrowDown');
+      expect(view.state.doc.child(0).child(0).attrs['word']['heightTwips'],
+          originalHeight + 20);
+      expect(web.document.activeElement, getMarker());
+    });
+  }
+
+  test(
+      'marcadores de linha seguem a página selecionada e desaparecem fora da tabela',
+      () {
+    mount();
+    final paragraph =
+        schema.node('paragraph', null, Fragment.from([schema.text('linha')]));
+    final row = schema.node(
+        'tableRow',
+        {
+          'word': {'heightTwips': 480, 'heightRule': 'atLeast'}
+        },
+        Fragment.from([
+          schema.node('tableCell', null, Fragment.from([paragraph]))
+        ]));
+    final table =
+        schema.node('table', null, Fragment.from(List.filled(70, row)));
+    editor.openDocument(
+        schema.node('doc', null, Fragment.from([table, paragraph])));
+    final pos = 4 + 69 * row.nodeSize;
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(TextSelection.create(editor.state.doc, pos)));
+    editor.setZoom(1.25);
+    final slot = nativeHost.querySelector('.dq-office-vruler-slot')!;
+    final index = int.parse(slot.getAttribute('data-page')!);
+    expect(index, greaterThan(0));
+    final page =
+        nativeHost.querySelector('.dq-office-page[data-page="$index"]')!;
+    final markers = nativeHost.querySelectorAll('.dq-office-rowmark');
+    expect(markers.length, greaterThan(0));
+    expect(markers.length, lessThan(70));
+    for (var i = 0; i < markers.length; i++) {
+      final marker = markers.item(i)! as web.Element;
+      final rowPos = marker.getAttribute('data-row-pos');
+      final rowElement =
+          page.querySelector('.dq-office-table-row[data-doc-from="$rowPos"]')!;
+      final rect = marker.getBoundingClientRect();
+      expect((rect.top + rect.bottom) / 2,
+          closeTo(rowElement.getBoundingClientRect().bottom, 1));
+    }
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(
+          TextSelection.create(editor.state.doc, table.nodeSize + 1)));
+    expect(nativeHost.querySelectorAll('.dq-office-rowmark').length, 0);
+  });
+  test('régua vertical acompanha caixa selecionada e editada, zoom e rolagem',
+      () {
+    mount();
+    nativeHost.style.height = '650px';
+    editor.headerFooter.enter(header: true, pageIndex: 0);
+    final pos = insertTextBox(editor, enterEditing: false)!;
+    final owner = editor.activeView;
+    final box = owner.state.doc.nodeAt(pos)!;
+    final resized = owner.state.tr
+      ..setNodeMarkup(pos, null, {
+        ...box.attrs,
+        'height': 1800,
+        'offsetY': 120,
+        'insetTop': 90,
+        'insetBottom': 120,
+      });
+    resized.setSelection(NodeSelection.create(resized.doc, pos));
+    owner.dispatch(resized);
+    final before = owner.state.doc;
+    void verify() {
+      final object = nativeHost
+          .querySelector('.dq-office-hf-surface .dq-office-text-box')!;
+      final bounds = object.getBoundingClientRect();
+      final band = nativeHost
+          .querySelector('.dq-office-vruler-content')!
+          .getBoundingClientRect();
+      final track = nativeHost.querySelector('.dq-office-vruler-track')!;
+      expect(track.getAttribute('data-ruler-context'), 'textBox');
+      expect(band.top, closeTo(bounds.top + 90 * editor.pxPerTwip, 0.2));
+      expect(band.bottom, closeTo(bounds.bottom - 120 * editor.pxPerTwip, 0.2));
+    }
+
+    verify();
+    editor.textBoxSession.enter(pos, view: owner);
+    verify();
+    editor.setZoom(1.5);
+    verify();
+    final canvas =
+        nativeHost.querySelector('.dq-office-canvas')! as web.HTMLElement;
+    canvas.scrollTop = 60;
+    canvas.dispatchEvent(web.Event('scroll'));
+    verify();
+    expect(owner.state.doc, same(before),
+        reason: 'réguas não alteram o documento');
+    editor.headerFooter.exit();
+    expect(
+        nativeHost
+            .querySelector('.dq-office-vruler-track')!
+            .getAttribute('data-ruler-context'),
+        'page');
+  });
+
+  test('régua vertical usa página do cabeçalho e centímetros desde a margem',
+      () {
+    mount(paragraphs: 120);
+    editor.headerFooter.enter(header: true, pageIndex: 1);
+    expect(
+        nativeHost
+            .querySelector('.dq-office-vruler-slot')!
+            .getAttribute('data-page'),
+        '1');
+    final setup = editor.pageGraph.pages[1].setup;
+    final track = nativeHost.querySelector('.dq-office-vruler-track')!;
+    final origin = int.parse(track.getAttribute('data-ruler-origin-twips')!);
+    expect(origin, setup.marginTopTwips);
+    final numbers = nativeHost.querySelectorAll('.dq-office-vruler-number');
+    var checked = false;
+    for (var i = 0; i < numbers.length; i++) {
+      final number = numbers.item(i)! as web.HTMLElement;
+      final y = double.parse(number.style.top.replaceAll('px', ''));
+      if (number.textContent == '1' && y > origin * editor.pxPerTwip) {
+        expect(y, closeTo((origin + 1440 / 2.54) * editor.pxPerTwip, 0.01));
+        checked = true;
+      }
+    }
+    expect(checked, isTrue);
+  });
+
+  test('arrastar recuo da caixa selecionada altera seu texto, não a âncora',
+      () {
+    mount();
+    final pos = insertTextBox(editor, enterEditing: false)!;
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(NodeSelection.create(editor.state.doc, pos)));
+    final before = editor.state.doc;
+    final marker = nativeHost.querySelector('.dq-office-indent-left')!;
+    final rect = marker.getBoundingClientRect();
+    marker.dispatchEvent(web.MouseEvent(
+        'pointerdown',
+        web.MouseEventInit(
+            bubbles: true, cancelable: true, clientX: rect.left.round())));
+    expect(editor.textBoxSession.isActive, isTrue);
+    nativeHost.querySelector('.dq-office-ruler-wrap')!.dispatchEvent(
+        web.MouseEvent(
+            'pointerup',
+            web.MouseEventInit(
+                bubbles: true, clientX: (rect.left + 10).round())));
+    expect(editor.activeView.state.doc.child(0).attrs['style']['indentTwips'],
+        150);
+    expect(editor.state.doc, same(before));
+  });
+
+  test('selecionar imagem mantém contagem do documento', () {
+    mount();
+    final image = schema.node('image',
+        {'src': 'data:image/png;base64,AAAA', 'width': 1440, 'height': 720});
+    editor.openDocument(schema.node(
+        'doc',
+        null,
+        Fragment.from([
+          schema.node('paragraph', null,
+              Fragment.from([schema.text('um dois '), image]))
+        ])));
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(NodeSelection.create(editor.state.doc, 9)));
+    expect(nativeHost.querySelector('.dq-office-statusbar')!.textContent,
+        contains('2 palavras'));
+  });
+  test('redimensionar pelo canto mantém a borda oposta e não rola cabeçalho',
+      () async {
+    mount();
+    editor.headerFooter.enter(header: true, pageIndex: 0);
+    final pos = insertTextBox(editor)!;
+    editor.activeView.dispatch(
+        editor.activeView.state.tr..insertText('Texto visível após arrastar'));
+    editor.textBoxSession.exit();
+    final owner = editor.activeView;
+    final tr = owner.state.tr
+      ..setNodeMarkup(pos, null,
+          {...owner.state.doc.nodeAt(pos)!.attrs, 'positionHAlign': 'right'});
+    tr.setSelection(NodeSelection.create(tr.doc, pos));
+    owner.dispatch(tr);
+    web.DOMRect rect() => nativeHost
+        .querySelector('.dq-office-hf-surface .dq-office-text-box')!
+        .getBoundingClientRect();
+    final beforeDoc = owner.state.doc;
+    final before = rect();
+    final handle = nativeHost.querySelector('[data-handle="nw"]')!;
+    final grip = handle.getBoundingClientRect();
+    handle.dispatchEvent(web.MouseEvent(
+        'pointerdown',
+        web.MouseEventInit(
+            bubbles: true,
+            cancelable: true,
+            clientX: grip.left.round(),
+            clientY: grip.top.round())));
+    nativeHost.querySelector('.dq-office-overlay')!.dispatchEvent(
+        web.MouseEvent(
+            'pointerup',
+            web.MouseEventInit(
+                bubbles: true,
+                clientX: grip.left.round() - 30,
+                clientY: grip.top.round() - 15)));
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final after = rect();
+    expect(after.left, closeTo(before.left - 30, 0.2));
+    expect(after.top, closeTo(before.top - 15, 0.2));
+    expect(after.right, closeTo(before.right, 0.2));
+    expect(after.bottom, closeTo(before.bottom, 0.2));
+    final surface = nativeHost.querySelector('.dq-office-hf-surface')!;
+    expect(surface.scrollTop, 0);
+    expect(
+        after.top, greaterThanOrEqualTo(surface.getBoundingClientRect().top));
+    expect(surface.textContent, contains('Texto visível após arrastar'));
+    editor.runCommand('undo');
+    expect(owner.state.doc.eq(beforeDoc), isTrue);
+  });
+}

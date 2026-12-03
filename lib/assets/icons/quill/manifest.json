@@ -1,0 +1,2510 @@
+{
+  "viewBox": "0 0 24 24",
+  "count": 355,
+  "locale": "pt-BR",
+  "icons": [
+    {
+      "id": "paste",
+      "label": "Colar",
+      "category": "Área de transferência",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "paste.svg",
+      "monochromeFile": "monochrome/paste.svg",
+      "monochromeSource": "Variante de contorno original dart_quill; 2026-12-01"
+    },
+    {
+      "id": "cut",
+      "label": "Recortar",
+      "category": "Área de transferência",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "cut.svg"
+    },
+    {
+      "id": "copy",
+      "label": "Copiar",
+      "category": "Área de transferência",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "copy.svg"
+    },
+    {
+      "id": "copystyle",
+      "label": "Pincel de formatação",
+      "category": "Área de transferência",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "copystyle.svg"
+    },
+    {
+      "id": "bold",
+      "label": "Negrito",
+      "category": "Fonte",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "bold.svg"
+    },
+    {
+      "id": "italic",
+      "label": "Itálico",
+      "category": "Fonte",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "italic.svg"
+    },
+    {
+      "id": "underline",
+      "label": "Sublinhado",
+      "category": "Fonte",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "underline.svg"
+    },
+    {
+      "id": "strikeout",
+      "label": "Tachado",
+      "category": "Fonte",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "strikeout.svg"
+    },
+    {
+      "id": "subscript",
+      "label": "Subscrito",
+      "category": "Fonte",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "subscript.svg"
+    },
+    {
+      "id": "superscript",
+      "label": "Sobrescrito",
+      "category": "Fonte",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "superscript.svg"
+    },
+    {
+      "id": "incfont",
+      "label": "Aumentar fonte",
+      "category": "Fonte",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "incfont.svg"
+    },
+    {
+      "id": "decfont",
+      "label": "Diminuir fonte",
+      "category": "Fonte",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "decfont.svg"
+    },
+    {
+      "id": "change-case",
+      "label": "Maiúsculas e minúsculas",
+      "category": "Fonte",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "change-case.svg"
+    },
+    {
+      "id": "clearstyle",
+      "label": "Limpar formatação",
+      "category": "Fonte",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "clearstyle.svg"
+    },
+    {
+      "id": "textart",
+      "label": "Efeitos de texto",
+      "category": "Fonte",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "textart.svg"
+    },
+    {
+      "id": "fontcolor",
+      "label": "Cor da fonte",
+      "category": "Fonte",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "fontcolor.svg"
+    },
+    {
+      "id": "highlight",
+      "label": "Realce do texto",
+      "category": "Fonte",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "highlight.svg"
+    },
+    {
+      "id": "setmarkers",
+      "label": "Marcadores",
+      "category": "Parágrafo",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "setmarkers.svg"
+    },
+    {
+      "id": "numbering",
+      "label": "Numeração",
+      "category": "Parágrafo",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "numbering.svg"
+    },
+    {
+      "id": "multilevels",
+      "label": "Lista de vários níveis",
+      "category": "Parágrafo",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "multilevels.svg"
+    },
+    {
+      "id": "align-left",
+      "label": "Alinhar à esquerda",
+      "category": "Parágrafo",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "align-left.svg"
+    },
+    {
+      "id": "align-center",
+      "label": "Centralizar",
+      "category": "Parágrafo",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "align-center.svg"
+    },
+    {
+      "id": "align-right",
+      "label": "Alinhar à direita",
+      "category": "Parágrafo",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "align-right.svg"
+    },
+    {
+      "id": "align-just",
+      "label": "Justificar",
+      "category": "Parágrafo",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "align-just.svg"
+    },
+    {
+      "id": "linespace",
+      "label": "Espaçamento entre linhas",
+      "category": "Parágrafo",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "linespace.svg"
+    },
+    {
+      "id": "decoffset",
+      "label": "Diminuir recuo",
+      "category": "Parágrafo",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "decoffset.svg"
+    },
+    {
+      "id": "incoffset",
+      "label": "Aumentar recuo",
+      "category": "Parágrafo",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "incoffset.svg"
+    },
+    {
+      "id": "paragraph-marks",
+      "label": "Mostrar marcas de parágrafo",
+      "category": "Parágrafo",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "paragraph-marks.svg"
+    },
+    {
+      "id": "sort-ascending",
+      "label": "Classificar crescente",
+      "category": "Parágrafo",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "sort-ascending.svg"
+    },
+    {
+      "id": "paracolor",
+      "label": "Sombreamento",
+      "category": "Parágrafo",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "paracolor.svg"
+    },
+    {
+      "id": "search",
+      "label": "Localizar",
+      "category": "Edição",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "file": "search.svg"
+    },
+    {
+      "id": "replace",
+      "label": "Substituir",
+      "category": "Edição",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "replace.svg"
+    },
+    {
+      "id": "select-tool",
+      "label": "Selecionar",
+      "category": "Edição",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "select-tool.svg"
+    },
+    {
+      "id": "save",
+      "label": "Salvar",
+      "category": "Arquivo",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "save.svg"
+    },
+    {
+      "id": "undo",
+      "label": "Desfazer",
+      "category": "Edição",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "file": "undo.svg"
+    },
+    {
+      "id": "redo",
+      "label": "Refazer",
+      "category": "Edição",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "file": "redo.svg"
+    },
+    {
+      "id": "chevron-down",
+      "label": "Abrir menu",
+      "category": "Interface",
+      "source": "vetor do arquivo icones.cdr fornecido pelo usuário; normalizado",
+      "file": "chevron-down.svg"
+    },
+    {
+      "id": "blankpage",
+      "label": "Documento em branco",
+      "category": "Arquivo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "blankpage.svg"
+    },
+    {
+      "id": "open",
+      "label": "Abrir",
+      "category": "Arquivo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "open.svg"
+    },
+    {
+      "id": "save-as",
+      "label": "Salvar como",
+      "category": "Arquivo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "save-as.svg"
+    },
+    {
+      "id": "save-copy",
+      "label": "Salvar cópia",
+      "category": "Arquivo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "save-copy.svg"
+    },
+    {
+      "id": "download",
+      "label": "Baixar",
+      "category": "Arquivo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "download.svg"
+    },
+    {
+      "id": "upload",
+      "label": "Enviar arquivo",
+      "category": "Arquivo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "upload.svg"
+    },
+    {
+      "id": "print",
+      "label": "Imprimir",
+      "category": "Arquivo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "print.svg"
+    },
+    {
+      "id": "print-preview",
+      "label": "Visualização de impressão",
+      "category": "Arquivo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "print-preview.svg"
+    },
+    {
+      "id": "export-pdf",
+      "label": "Exportar PDF",
+      "category": "Arquivo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "export-pdf.svg"
+    },
+    {
+      "id": "export-docx",
+      "label": "Exportar DOCX",
+      "category": "Arquivo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "export-docx.svg"
+    },
+    {
+      "id": "export-html",
+      "label": "Exportar HTML",
+      "category": "Arquivo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "export-html.svg"
+    },
+    {
+      "id": "document-properties",
+      "label": "Propriedades do documento",
+      "category": "Arquivo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "document-properties.svg"
+    },
+    {
+      "id": "version-history",
+      "label": "Histórico de versões",
+      "category": "Arquivo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "version-history.svg"
+    },
+    {
+      "id": "protect-document",
+      "label": "Proteger documento",
+      "category": "Arquivo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "protect-document.svg"
+    },
+    {
+      "id": "document-inspect",
+      "label": "Inspecionar documento",
+      "category": "Arquivo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "document-inspect.svg"
+    },
+    {
+      "id": "recover-document",
+      "label": "Recuperar documento",
+      "category": "Arquivo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "recover-document.svg"
+    },
+    {
+      "id": "template",
+      "label": "Modelos",
+      "category": "Arquivo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "template.svg"
+    },
+    {
+      "id": "share",
+      "label": "Compartilhar",
+      "category": "Arquivo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "share.svg"
+    },
+    {
+      "id": "cloud-save",
+      "label": "Salvo na nuvem",
+      "category": "Arquivo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "cloud-save.svg"
+    },
+    {
+      "id": "sync",
+      "label": "Sincronizar",
+      "category": "Arquivo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "sync.svg"
+    },
+    {
+      "id": "close",
+      "label": "Fechar",
+      "category": "Arquivo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "close.svg"
+    },
+    {
+      "id": "paste-text",
+      "label": "Colar somente texto",
+      "category": "Área de transferência",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "paste-text.svg"
+    },
+    {
+      "id": "paste-keep-format",
+      "label": "Manter formatação ao colar",
+      "category": "Área de transferência",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "paste-keep-format.svg"
+    },
+    {
+      "id": "paste-merge-format",
+      "label": "Mesclar formatação ao colar",
+      "category": "Área de transferência",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "paste-merge-format.svg"
+    },
+    {
+      "id": "paste-special",
+      "label": "Colar especial",
+      "category": "Área de transferência",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "paste-special.svg"
+    },
+    {
+      "id": "paste-link",
+      "label": "Colar vínculo",
+      "category": "Área de transferência",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "paste-link.svg"
+    },
+    {
+      "id": "clipboard-history",
+      "label": "Histórico da área de transferência",
+      "category": "Área de transferência",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "clipboard-history.svg"
+    },
+    {
+      "id": "font",
+      "label": "Fonte",
+      "category": "Fonte",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "font.svg"
+    },
+    {
+      "id": "font-size",
+      "label": "Tamanho da fonte",
+      "category": "Fonte",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "font-size.svg"
+    },
+    {
+      "id": "bold-latin",
+      "label": "Negrito B",
+      "category": "Fonte",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "bold-latin.svg"
+    },
+    {
+      "id": "underline-latin",
+      "label": "Sublinhado U",
+      "category": "Fonte",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "underline-latin.svg"
+    },
+    {
+      "id": "double-underline",
+      "label": "Sublinhado duplo",
+      "category": "Fonte",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "double-underline.svg"
+    },
+    {
+      "id": "lowercase",
+      "label": "Minúsculas",
+      "category": "Fonte",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "lowercase.svg"
+    },
+    {
+      "id": "uppercase",
+      "label": "Maiúsculas",
+      "category": "Fonte",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "uppercase.svg"
+    },
+    {
+      "id": "title-case",
+      "label": "Iniciais maiúsculas",
+      "category": "Fonte",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "title-case.svg"
+    },
+    {
+      "id": "character-spacing",
+      "label": "Espaçamento entre caracteres",
+      "category": "Fonte",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "character-spacing.svg"
+    },
+    {
+      "id": "text-effects",
+      "label": "Efeitos tipográficos",
+      "category": "Fonte",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "text-effects.svg"
+    },
+    {
+      "id": "font-settings",
+      "label": "Opções de fonte",
+      "category": "Fonte",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "font-settings.svg"
+    },
+    {
+      "id": "align-distributed",
+      "label": "Distribuir texto",
+      "category": "Parágrafo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "align-distributed.svg"
+    },
+    {
+      "id": "direction-ltr",
+      "label": "Texto da esquerda para direita",
+      "category": "Parágrafo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "direction-ltr.svg"
+    },
+    {
+      "id": "direction-rtl",
+      "label": "Texto da direita para esquerda",
+      "category": "Parágrafo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "direction-rtl.svg"
+    },
+    {
+      "id": "space-before",
+      "label": "Adicionar espaço antes",
+      "category": "Parágrafo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "space-before.svg"
+    },
+    {
+      "id": "space-after",
+      "label": "Adicionar espaço depois",
+      "category": "Parágrafo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "space-after.svg"
+    },
+    {
+      "id": "first-line-indent",
+      "label": "Recuo da primeira linha",
+      "category": "Parágrafo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "first-line-indent.svg"
+    },
+    {
+      "id": "hanging-indent",
+      "label": "Recuo deslocado",
+      "category": "Parágrafo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "hanging-indent.svg"
+    },
+    {
+      "id": "sort-descending",
+      "label": "Classificar decrescente",
+      "category": "Parágrafo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "sort-descending.svg"
+    },
+    {
+      "id": "list-check",
+      "label": "Lista de verificação",
+      "category": "Parágrafo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "list-check.svg"
+    },
+    {
+      "id": "list-roman",
+      "label": "Numeração romana",
+      "category": "Parágrafo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "list-roman.svg"
+    },
+    {
+      "id": "list-alpha",
+      "label": "Numeração alfabética",
+      "category": "Parágrafo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "list-alpha.svg"
+    },
+    {
+      "id": "paragraph-settings",
+      "label": "Configurações de parágrafo",
+      "category": "Parágrafo",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "paragraph-settings.svg"
+    },
+    {
+      "id": "style-gallery",
+      "label": "Galeria de estilos",
+      "category": "Estilos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "style-gallery.svg"
+    },
+    {
+      "id": "style-create",
+      "label": "Criar estilo",
+      "category": "Estilos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "style-create.svg"
+    },
+    {
+      "id": "style-manage",
+      "label": "Gerenciar estilos",
+      "category": "Estilos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "style-manage.svg"
+    },
+    {
+      "id": "style-normal",
+      "label": "Estilo normal",
+      "category": "Estilos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "style-normal.svg"
+    },
+    {
+      "id": "heading-1",
+      "label": "Título 1",
+      "category": "Estilos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "heading-1.svg"
+    },
+    {
+      "id": "heading-2",
+      "label": "Título 2",
+      "category": "Estilos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "heading-2.svg"
+    },
+    {
+      "id": "heading-3",
+      "label": "Título 3",
+      "category": "Estilos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "heading-3.svg"
+    },
+    {
+      "id": "heading-4",
+      "label": "Título 4",
+      "category": "Estilos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "heading-4.svg"
+    },
+    {
+      "id": "heading-5",
+      "label": "Título 5",
+      "category": "Estilos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "heading-5.svg"
+    },
+    {
+      "id": "heading-6",
+      "label": "Título 6",
+      "category": "Estilos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "heading-6.svg"
+    },
+    {
+      "id": "quote",
+      "label": "Citação",
+      "category": "Estilos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "quote.svg"
+    },
+    {
+      "id": "cover-page",
+      "label": "Folha de rosto",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "cover-page.svg"
+    },
+    {
+      "id": "pagebreak",
+      "label": "Quebra de página",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "pagebreak.svg"
+    },
+    {
+      "id": "insertimage",
+      "label": "Inserir imagem",
+      "category": "Inserir",
+      "source": "desenho original",
+      "file": "insertimage.svg"
+    },
+    {
+      "id": "image-online",
+      "label": "Imagens online",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "image-online.svg"
+    },
+    {
+      "id": "insertshape",
+      "label": "Inserir formas",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "insertshape.svg"
+    },
+    {
+      "id": "insertchart",
+      "label": "Inserir gráfico",
+      "category": "Inserir",
+      "source": "desenho original",
+      "file": "insertchart.svg",
+      "monochromeFile": "monochrome/insertchart.svg",
+      "monochromeSource": "Variante de contorno original dart_quill; 2026-12-01"
+    },
+    {
+      "id": "smartart",
+      "label": "Diagrama",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "smartart.svg",
+      "monochromeFile": "monochrome/smartart.svg",
+      "monochromeSource": "Variante de contorno original dart_quill; 2026-12-01"
+    },
+    {
+      "id": "screenshot",
+      "label": "Captura de tela",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "screenshot.svg"
+    },
+    {
+      "id": "hyperlink",
+      "label": "Inserir hiperlink",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "hyperlink.svg"
+    },
+    {
+      "id": "unlink",
+      "label": "Remover hiperlink",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "unlink.svg"
+    },
+    {
+      "id": "bookmark",
+      "label": "Indicador",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "bookmark.svg"
+    },
+    {
+      "id": "cross-reference",
+      "label": "Referência cruzada",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "cross-reference.svg"
+    },
+    {
+      "id": "editheader",
+      "label": "Cabeçalho",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "editheader.svg"
+    },
+    {
+      "id": "menu-header",
+      "label": "Rodapé",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "menu-header.svg"
+    },
+    {
+      "id": "header-remove",
+      "label": "Remover cabeçalho",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "header-remove.svg"
+    },
+    {
+      "id": "footer-remove",
+      "label": "Remover rodapé",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "footer-remove.svg"
+    },
+    {
+      "id": "pagenum",
+      "label": "Número de página",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "pagenum.svg"
+    },
+    {
+      "id": "pagenum-top-center",
+      "label": "Número no topo central",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "pagenum-top-center.svg"
+    },
+    {
+      "id": "pagenum-bottom-center",
+      "label": "Número no rodapé central",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "pagenum-bottom-center.svg"
+    },
+    {
+      "id": "pagenum-bottom-right",
+      "label": "Número no rodapé direito",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "pagenum-bottom-right.svg"
+    },
+    {
+      "id": "text",
+      "label": "Caixa de texto",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "text.svg"
+    },
+    {
+      "id": "dropcap",
+      "label": "Letra capitular",
+      "category": "Inserir",
+      "source": "desenho original",
+      "file": "dropcap.svg"
+    },
+    {
+      "id": "field",
+      "label": "Campo",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "field.svg"
+    },
+    {
+      "id": "date-time",
+      "label": "Data e hora",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "date-time.svg"
+    },
+    {
+      "id": "signature",
+      "label": "Linha de assinatura",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "signature.svg"
+    },
+    {
+      "id": "object",
+      "label": "Inserir objeto",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "object.svg"
+    },
+    {
+      "id": "equation",
+      "label": "Equação",
+      "category": "Inserir",
+      "source": "desenho original",
+      "file": "equation.svg"
+    },
+    {
+      "id": "symbol",
+      "label": "Símbolo",
+      "category": "Inserir",
+      "source": "desenho original",
+      "file": "symbol.svg"
+    },
+    {
+      "id": "horizontal-line",
+      "label": "Linha horizontal",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "horizontal-line.svg"
+    },
+    {
+      "id": "video",
+      "label": "Vídeo",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "video.svg"
+    },
+    {
+      "id": "audio",
+      "label": "Áudio",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "audio.svg"
+    },
+    {
+      "id": "attachment",
+      "label": "Anexo",
+      "category": "Inserir",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "attachment.svg"
+    },
+    {
+      "id": "pagemargins",
+      "label": "Margens",
+      "category": "Layout",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "pagemargins.svg"
+    },
+    {
+      "id": "pageorient",
+      "label": "Orientação da página",
+      "category": "Layout",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "pageorient.svg"
+    },
+    {
+      "id": "pagesize",
+      "label": "Tamanho da página",
+      "category": "Layout",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "pagesize.svg"
+    },
+    {
+      "id": "columns",
+      "label": "Colunas",
+      "category": "Layout",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "columns.svg"
+    },
+    {
+      "id": "columns-one",
+      "label": "Uma coluna",
+      "category": "Layout",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "columns-one.svg"
+    },
+    {
+      "id": "columns-two",
+      "label": "Duas colunas",
+      "category": "Layout",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "columns-two.svg"
+    },
+    {
+      "id": "columns-three",
+      "label": "Três colunas",
+      "category": "Layout",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "columns-three.svg"
+    },
+    {
+      "id": "columns-left",
+      "label": "Coluna estreita à esquerda",
+      "category": "Layout",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "columns-left.svg"
+    },
+    {
+      "id": "columns-right",
+      "label": "Coluna estreita à direita",
+      "category": "Layout",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "columns-right.svg"
+    },
+    {
+      "id": "line-numbering",
+      "label": "Números de linha",
+      "category": "Layout",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "line-numbering.svg"
+    },
+    {
+      "id": "hyphenation",
+      "label": "Hifenização",
+      "category": "Layout",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "hyphenation.svg"
+    },
+    {
+      "id": "section-break",
+      "label": "Quebra de seção",
+      "category": "Layout",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "section-break.svg"
+    },
+    {
+      "id": "page-color",
+      "label": "Cor da página",
+      "category": "Layout",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "page-color.svg"
+    },
+    {
+      "id": "watermark",
+      "label": "Marca d’água",
+      "category": "Layout",
+      "source": "desenho original",
+      "file": "watermark.svg"
+    },
+    {
+      "id": "colorschemas",
+      "label": "Cores do tema",
+      "category": "Layout",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "colorschemas.svg"
+    },
+    {
+      "id": "theme-fonts",
+      "label": "Fontes do tema",
+      "category": "Layout",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "theme-fonts.svg"
+    },
+    {
+      "id": "theme-effects",
+      "label": "Efeitos do tema",
+      "category": "Layout",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "theme-effects.svg"
+    },
+    {
+      "id": "page-border",
+      "label": "Bordas da página",
+      "category": "Layout",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "page-border.svg"
+    },
+    {
+      "id": "inserttable",
+      "label": "Inserir tabela",
+      "category": "Tabelas",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "file": "inserttable.svg",
+      "monochromeFile": "monochrome/inserttable.svg",
+      "monochromeSource": "Variante de contorno original dart_quill; 2026-12-01"
+    },
+    {
+      "id": "menu-table",
+      "label": "Opções de tabela",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "menu-table.svg"
+    },
+    {
+      "id": "table-draw",
+      "label": "Desenhar tabela",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "table-draw.svg"
+    },
+    {
+      "id": "addcell",
+      "label": "Inserir célula",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "addcell.svg"
+    },
+    {
+      "id": "delcell",
+      "label": "Excluir célula",
+      "category": "Tabelas",
+      "source": "desenho original",
+      "file": "delcell.svg"
+    },
+    {
+      "id": "table-insert-row",
+      "label": "Inserir linha",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "table-insert-row.svg"
+    },
+    {
+      "id": "table-insert-column",
+      "label": "Inserir coluna",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "table-insert-column.svg"
+    },
+    {
+      "id": "table-row-above",
+      "label": "Inserir linha acima",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "table-row-above.svg"
+    },
+    {
+      "id": "table-row-below",
+      "label": "Inserir linha abaixo",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "table-row-below.svg"
+    },
+    {
+      "id": "table-column-left",
+      "label": "Inserir coluna à esquerda",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "table-column-left.svg"
+    },
+    {
+      "id": "table-column-right",
+      "label": "Inserir coluna à direita",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "table-column-right.svg"
+    },
+    {
+      "id": "table-delete-row",
+      "label": "Excluir linha",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "table-delete-row.svg"
+    },
+    {
+      "id": "table-delete-column",
+      "label": "Excluir coluna",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "table-delete-column.svg"
+    },
+    {
+      "id": "table-delete",
+      "label": "Excluir tabela",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "table-delete.svg"
+    },
+    {
+      "id": "merge-cells",
+      "label": "Mesclar células",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "merge-cells.svg"
+    },
+    {
+      "id": "rows-and-columns",
+      "label": "Dividir células",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "rows-and-columns.svg"
+    },
+    {
+      "id": "table-split",
+      "label": "Dividir tabela",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "table-split.svg"
+    },
+    {
+      "id": "distribute-rows",
+      "label": "Distribuir linhas",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "distribute-rows.svg"
+    },
+    {
+      "id": "distribute-columns",
+      "label": "Distribuir colunas",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "distribute-columns.svg"
+    },
+    {
+      "id": "advanced-ratio",
+      "label": "AutoAjuste",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "advanced-ratio.svg"
+    },
+    {
+      "id": "autofit-window",
+      "label": "Ajustar à janela",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "autofit-window.svg"
+    },
+    {
+      "id": "autofit-content",
+      "label": "Ajustar ao conteúdo",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "autofit-content.svg"
+    },
+    {
+      "id": "align-top",
+      "label": "Alinhar acima",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "align-top.svg"
+    },
+    {
+      "id": "align-middle",
+      "label": "Alinhar ao meio",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "align-middle.svg"
+    },
+    {
+      "id": "align-bottom",
+      "label": "Alinhar abaixo",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "align-bottom.svg"
+    },
+    {
+      "id": "table-align-left",
+      "label": "Alinhar tabela à esquerda",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "table-align-left.svg"
+    },
+    {
+      "id": "table-align-center",
+      "label": "Centralizar tabela",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "table-align-center.svg"
+    },
+    {
+      "id": "table-align-right",
+      "label": "Alinhar tabela à direita",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "table-align-right.svg"
+    },
+    {
+      "id": "table-to-text",
+      "label": "Converter tabela em texto",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "table-to-text.svg"
+    },
+    {
+      "id": "text-to-table",
+      "label": "Converter texto em tabela",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "text-to-table.svg"
+    },
+    {
+      "id": "table-formula",
+      "label": "Fórmula na tabela",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "table-formula.svg"
+    },
+    {
+      "id": "table-repeat-header",
+      "label": "Repetir linha de cabeçalho",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "table-repeat-header.svg"
+    },
+    {
+      "id": "table-select",
+      "label": "Selecionar tabela",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "table-select.svg"
+    },
+    {
+      "id": "table-properties",
+      "label": "Propriedades da tabela",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "table-properties.svg"
+    },
+    {
+      "id": "table-style",
+      "label": "Estilo de tabela",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "table-style.svg"
+    },
+    {
+      "id": "table-banded",
+      "label": "Linhas alternadas",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "table-banded.svg"
+    },
+    {
+      "id": "cell-text-direction",
+      "label": "Direção de texto da célula",
+      "category": "Tabelas",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "cell-text-direction.svg"
+    },
+    {
+      "id": "cell-margins",
+      "label": "Margens da célula",
+      "category": "Tabelas",
+      "source": "desenho original",
+      "file": "cell-margins.svg"
+    },
+    {
+      "id": "img-wrap",
+      "label": "Quebra de texto da imagem",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "img-wrap.svg"
+    },
+    {
+      "id": "wrap-inline",
+      "label": "Alinhado com o texto",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "wrap-inline.svg"
+    },
+    {
+      "id": "wrap-square",
+      "label": "Quebra quadrada",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "wrap-square.svg"
+    },
+    {
+      "id": "wrap-tight",
+      "label": "Quebra próxima",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "wrap-tight.svg"
+    },
+    {
+      "id": "wrap-through",
+      "label": "Quebra através",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "wrap-through.svg"
+    },
+    {
+      "id": "wrap-topbottom",
+      "label": "Acima e abaixo",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "wrap-topbottom.svg"
+    },
+    {
+      "id": "wrap-behind",
+      "label": "Atrás do texto",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "wrap-behind.svg"
+    },
+    {
+      "id": "wrap-infront",
+      "label": "Na frente do texto",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "wrap-infront.svg"
+    },
+    {
+      "id": "arrange-front",
+      "label": "Trazer para frente",
+      "category": "Imagens e objetos",
+      "source": "desenho original",
+      "file": "arrange-front.svg"
+    },
+    {
+      "id": "arrange-back",
+      "label": "Enviar para trás",
+      "category": "Imagens e objetos",
+      "source": "desenho original",
+      "file": "arrange-back.svg"
+    },
+    {
+      "id": "arrange-forward",
+      "label": "Avançar objeto",
+      "category": "Imagens e objetos",
+      "source": "desenho original",
+      "file": "arrange-forward.svg"
+    },
+    {
+      "id": "arrange-backward",
+      "label": "Recuar objeto",
+      "category": "Imagens e objetos",
+      "source": "desenho original",
+      "file": "arrange-backward.svg"
+    },
+    {
+      "id": "flip-hor",
+      "label": "Inverter horizontalmente",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "flip-hor.svg",
+      "monochromeFile": "monochrome/flip-hor.svg",
+      "monochromeSource": "Variante de contorno original dart_quill; 2026-12-01"
+    },
+    {
+      "id": "flip-vert",
+      "label": "Inverter verticalmente",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "flip-vert.svg",
+      "monochromeFile": "monochrome/flip-vert.svg",
+      "monochromeSource": "Variante de contorno original dart_quill; 2026-12-01"
+    },
+    {
+      "id": "rotate-right",
+      "label": "Girar à direita",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "rotate-right.svg"
+    },
+    {
+      "id": "rotate-left",
+      "label": "Girar à esquerda",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "rotate-left.svg"
+    },
+    {
+      "id": "crop",
+      "label": "Cortar imagem",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "crop.svg"
+    },
+    {
+      "id": "crop-fit",
+      "label": "Ajustar corte",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "crop-fit.svg"
+    },
+    {
+      "id": "image-reset",
+      "label": "Redefinir imagem",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "image-reset.svg"
+    },
+    {
+      "id": "image-replace",
+      "label": "Alterar imagem",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "image-replace.svg"
+    },
+    {
+      "id": "image-corrections",
+      "label": "Correções de imagem",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "image-corrections.svg"
+    },
+    {
+      "id": "image-color",
+      "label": "Cor da imagem",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "image-color.svg"
+    },
+    {
+      "id": "image-effects",
+      "label": "Efeitos de imagem",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "image-effects.svg"
+    },
+    {
+      "id": "image-border",
+      "label": "Borda da imagem",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "image-border.svg"
+    },
+    {
+      "id": "image-compress",
+      "label": "Compactar imagens",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "image-compress.svg"
+    },
+    {
+      "id": "image-alt-text",
+      "label": "Texto alternativo",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "image-alt-text.svg"
+    },
+    {
+      "id": "group",
+      "label": "Agrupar objetos",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "group.svg"
+    },
+    {
+      "id": "ungroup",
+      "label": "Desagrupar objetos",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "ungroup.svg"
+    },
+    {
+      "id": "object-align-left",
+      "label": "Alinhar objetos à esquerda",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "object-align-left.svg"
+    },
+    {
+      "id": "object-align-center",
+      "label": "Centralizar objetos",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "object-align-center.svg"
+    },
+    {
+      "id": "object-align-right",
+      "label": "Alinhar objetos à direita",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "object-align-right.svg"
+    },
+    {
+      "id": "object-align-top",
+      "label": "Alinhar objetos ao topo",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "object-align-top.svg"
+    },
+    {
+      "id": "object-align-middle",
+      "label": "Alinhar objetos ao meio",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "object-align-middle.svg"
+    },
+    {
+      "id": "object-align-bottom",
+      "label": "Alinhar objetos à base",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "object-align-bottom.svg"
+    },
+    {
+      "id": "shape-fill",
+      "label": "Preenchimento da forma",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "shape-fill.svg"
+    },
+    {
+      "id": "shape-outline",
+      "label": "Contorno da forma",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "shape-outline.svg"
+    },
+    {
+      "id": "shape-union",
+      "label": "Unir formas",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "shape-union.svg"
+    },
+    {
+      "id": "shape-intersect",
+      "label": "Interseção de formas",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "shape-intersect.svg"
+    },
+    {
+      "id": "shape-subtract",
+      "label": "Subtrair formas",
+      "category": "Imagens e objetos",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "shape-subtract.svg"
+    },
+    {
+      "id": "selection-pane",
+      "label": "Painel de seleção",
+      "category": "Imagens e objetos",
+      "source": "desenho original",
+      "file": "selection-pane.svg",
+      "monochromeFile": "monochrome/selection-pane.svg",
+      "monochromeSource": "Variante de contorno original dart_quill; 2026-12-01"
+    },
+    {
+      "id": "contents",
+      "label": "Sumário",
+      "category": "Referências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "contents.svg"
+    },
+    {
+      "id": "contents-update",
+      "label": "Atualizar sumário",
+      "category": "Referências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "contents-update.svg"
+    },
+    {
+      "id": "footnote",
+      "label": "Inserir nota de rodapé",
+      "category": "Referências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "footnote.svg"
+    },
+    {
+      "id": "endnote",
+      "label": "Inserir nota de fim",
+      "category": "Referências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "endnote.svg"
+    },
+    {
+      "id": "note-next",
+      "label": "Próxima nota",
+      "category": "Referências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "note-next.svg"
+    },
+    {
+      "id": "citation",
+      "label": "Inserir citação",
+      "category": "Referências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "citation.svg"
+    },
+    {
+      "id": "bibliography",
+      "label": "Bibliografia",
+      "category": "Referências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "bibliography.svg"
+    },
+    {
+      "id": "sources",
+      "label": "Gerenciar fontes",
+      "category": "Referências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "sources.svg"
+    },
+    {
+      "id": "caption",
+      "label": "Inserir legenda",
+      "category": "Referências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "caption.svg"
+    },
+    {
+      "id": "figures-table",
+      "label": "Índice de ilustrações",
+      "category": "Referências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "figures-table.svg"
+    },
+    {
+      "id": "index-entry",
+      "label": "Marcar entrada do índice",
+      "category": "Referências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "index-entry.svg"
+    },
+    {
+      "id": "index-insert",
+      "label": "Inserir índice remissivo",
+      "category": "Referências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "index-insert.svg"
+    },
+    {
+      "id": "authorities",
+      "label": "Índice de autoridades",
+      "category": "Referências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "authorities.svg"
+    },
+    {
+      "id": "spelling",
+      "label": "Ortografia e gramática",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "spelling.svg"
+    },
+    {
+      "id": "editor",
+      "label": "Revisor",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "editor.svg"
+    },
+    {
+      "id": "thesaurus",
+      "label": "Sinônimos",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "thesaurus.svg"
+    },
+    {
+      "id": "word-count",
+      "label": "Contagem de palavras",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "word-count.svg"
+    },
+    {
+      "id": "translate",
+      "label": "Traduzir",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "translate.svg"
+    },
+    {
+      "id": "language",
+      "label": "Idioma de revisão",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "language.svg"
+    },
+    {
+      "id": "read-aloud",
+      "label": "Ler em voz alta",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "read-aloud.svg"
+    },
+    {
+      "id": "accessibility",
+      "label": "Verificar acessibilidade",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "accessibility.svg"
+    },
+    {
+      "id": "comment",
+      "label": "Comentário",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "comment.svg"
+    },
+    {
+      "id": "comment-add",
+      "label": "Novo comentário",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "comment-add.svg"
+    },
+    {
+      "id": "comment-delete",
+      "label": "Excluir comentário",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "comment-delete.svg"
+    },
+    {
+      "id": "comment-previous",
+      "label": "Comentário anterior",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "comment-previous.svg"
+    },
+    {
+      "id": "comment-next",
+      "label": "Próximo comentário",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "comment-next.svg"
+    },
+    {
+      "id": "comment-resolve",
+      "label": "Resolver comentário",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "comment-resolve.svg"
+    },
+    {
+      "id": "comment-show",
+      "label": "Mostrar comentários",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "comment-show.svg"
+    },
+    {
+      "id": "track-changes",
+      "label": "Controlar alterações",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "track-changes.svg"
+    },
+    {
+      "id": "change-accept",
+      "label": "Aceitar alteração",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "change-accept.svg"
+    },
+    {
+      "id": "change-reject",
+      "label": "Rejeitar alteração",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "change-reject.svg"
+    },
+    {
+      "id": "change-previous",
+      "label": "Alteração anterior",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "change-previous.svg"
+    },
+    {
+      "id": "change-next",
+      "label": "Próxima alteração",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "change-next.svg"
+    },
+    {
+      "id": "compare",
+      "label": "Comparar documentos",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "compare.svg"
+    },
+    {
+      "id": "combine",
+      "label": "Combinar documentos",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "combine.svg"
+    },
+    {
+      "id": "restrict-editing",
+      "label": "Restringir edição",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "restrict-editing.svg"
+    },
+    {
+      "id": "ink",
+      "label": "Desenhar com tinta",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "ink.svg"
+    },
+    {
+      "id": "eraser",
+      "label": "Borracha",
+      "category": "Revisão",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "eraser.svg"
+    },
+    {
+      "id": "envelopes",
+      "label": "Envelopes",
+      "category": "Correspondências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "envelopes.svg"
+    },
+    {
+      "id": "labels",
+      "label": "Etiquetas",
+      "category": "Correspondências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "labels.svg"
+    },
+    {
+      "id": "mail-merge-start",
+      "label": "Iniciar mala direta",
+      "category": "Correspondências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "mail-merge-start.svg"
+    },
+    {
+      "id": "mail-recipients",
+      "label": "Selecionar destinatários",
+      "category": "Correspondências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "mail-recipients.svg"
+    },
+    {
+      "id": "mail-edit-recipients",
+      "label": "Editar destinatários",
+      "category": "Correspondências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "mail-edit-recipients.svg"
+    },
+    {
+      "id": "mail-address",
+      "label": "Bloco de endereço",
+      "category": "Correspondências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "mail-address.svg"
+    },
+    {
+      "id": "mail-greeting",
+      "label": "Linha de saudação",
+      "category": "Correspondências",
+      "source": "desenho original",
+      "file": "mail-greeting.svg"
+    },
+    {
+      "id": "mail-field",
+      "label": "Inserir campo de mesclagem",
+      "category": "Correspondências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "mail-field.svg"
+    },
+    {
+      "id": "mail-rules",
+      "label": "Regras de mesclagem",
+      "category": "Correspondências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "mail-rules.svg"
+    },
+    {
+      "id": "mail-preview",
+      "label": "Visualizar resultados",
+      "category": "Correspondências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "mail-preview.svg"
+    },
+    {
+      "id": "mail-check",
+      "label": "Verificar erros",
+      "category": "Correspondências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "mail-check.svg"
+    },
+    {
+      "id": "mail-finish",
+      "label": "Concluir mesclagem",
+      "category": "Correspondências",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "mail-finish.svg"
+    },
+    {
+      "id": "view-print",
+      "label": "Layout de impressão",
+      "category": "Exibir e navegação",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "view-print.svg"
+    },
+    {
+      "id": "view-web",
+      "label": "Layout da web",
+      "category": "Exibir e navegação",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "view-web.svg"
+    },
+    {
+      "id": "view-read",
+      "label": "Modo de leitura",
+      "category": "Exibir e navegação",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "view-read.svg"
+    },
+    {
+      "id": "view-outline",
+      "label": "Estrutura de tópicos",
+      "category": "Exibir e navegação",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "view-outline.svg"
+    },
+    {
+      "id": "view-draft",
+      "label": "Rascunho",
+      "category": "Exibir e navegação",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "view-draft.svg"
+    },
+    {
+      "id": "ruler",
+      "label": "Régua",
+      "category": "Exibir e navegação",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "ruler.svg"
+    },
+    {
+      "id": "grid",
+      "label": "Linhas de grade",
+      "category": "Exibir e navegação",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "grid.svg"
+    },
+    {
+      "id": "navigation-pane",
+      "label": "Painel de navegação",
+      "category": "Exibir e navegação",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "navigation-pane.svg"
+    },
+    {
+      "id": "zoom-in",
+      "label": "Aumentar zoom",
+      "category": "Exibir e navegação",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "zoom-in.svg"
+    },
+    {
+      "id": "zoom-out",
+      "label": "Diminuir zoom",
+      "category": "Exibir e navegação",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "zoom-out.svg"
+    },
+    {
+      "id": "zoom-fit",
+      "label": "Ajustar página",
+      "category": "Exibir e navegação",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "zoom-fit.svg"
+    },
+    {
+      "id": "zoom-width",
+      "label": "Largura da página",
+      "category": "Exibir e navegação",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "zoom-width.svg"
+    },
+    {
+      "id": "zoom-100",
+      "label": "Zoom 100 por cento",
+      "category": "Exibir e navegação",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "zoom-100.svg"
+    },
+    {
+      "id": "multiple-pages",
+      "label": "Várias páginas",
+      "category": "Exibir e navegação",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "multiple-pages.svg"
+    },
+    {
+      "id": "split-window",
+      "label": "Dividir janela",
+      "category": "Exibir e navegação",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "split-window.svg"
+    },
+    {
+      "id": "new-window",
+      "label": "Nova janela",
+      "category": "Exibir e navegação",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "new-window.svg"
+    },
+    {
+      "id": "view-side-by-side",
+      "label": "Exibir lado a lado",
+      "category": "Exibir e navegação",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "view-side-by-side.svg"
+    },
+    {
+      "id": "fullscreen",
+      "label": "Tela cheia",
+      "category": "Exibir e navegação",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "fullscreen.svg"
+    },
+    {
+      "id": "focus-mode",
+      "label": "Modo de foco",
+      "category": "Exibir e navegação",
+      "source": "desenho original",
+      "file": "focus-mode.svg"
+    },
+    {
+      "id": "dark-mode",
+      "label": "Modo escuro",
+      "category": "Exibir e navegação",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "dark-mode.svg"
+    },
+    {
+      "id": "hand-tool",
+      "label": "Ferramenta mão",
+      "category": "Exibir e navegação",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "hand-tool.svg"
+    },
+    {
+      "id": "select-all",
+      "label": "Selecionar tudo",
+      "category": "Edição",
+      "source": "desenho original",
+      "file": "select-all.svg"
+    },
+    {
+      "id": "find-next",
+      "label": "Próximo resultado",
+      "category": "Exibir e navegação",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "find-next.svg"
+    },
+    {
+      "id": "find-previous",
+      "label": "Resultado anterior",
+      "category": "Exibir e navegação",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "find-previous.svg"
+    },
+    {
+      "id": "chevron-up",
+      "label": "Recolher",
+      "category": "Interface",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "chevron-up.svg"
+    },
+    {
+      "id": "chevron-left",
+      "label": "Anterior",
+      "category": "Interface",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "chevron-left.svg"
+    },
+    {
+      "id": "chevron-right",
+      "label": "Próximo",
+      "category": "Interface",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "chevron-right.svg"
+    },
+    {
+      "id": "more",
+      "label": "Mais opções",
+      "category": "Interface",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "more.svg"
+    },
+    {
+      "id": "settings",
+      "label": "Configurações",
+      "category": "Interface",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "settings.svg"
+    },
+    {
+      "id": "help",
+      "label": "Ajuda",
+      "category": "Interface",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "help.svg"
+    },
+    {
+      "id": "info",
+      "label": "Informações",
+      "category": "Interface",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "info.svg"
+    },
+    {
+      "id": "warning",
+      "label": "Aviso",
+      "category": "Interface",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "warning.svg"
+    },
+    {
+      "id": "check",
+      "label": "Confirmar",
+      "category": "Interface",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "check.svg"
+    },
+    {
+      "id": "dialog-launcher",
+      "label": "Abrir caixa de diálogo",
+      "category": "Interface",
+      "source": "desenho original",
+      "file": "dialog-launcher.svg"
+    },
+    {
+      "id": "pin",
+      "label": "Fixar",
+      "category": "Interface",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "pin.svg"
+    },
+    {
+      "id": "unpin",
+      "label": "Desafixar",
+      "category": "Interface",
+      "source": "Microsoft Fluent UI System Icons — MIT; contornos da fonte local",
+      "file": "unpin.svg"
+    },
+    {
+      "id": "border-all",
+      "label": "Todas as bordas",
+      "category": "Bordas",
+      "source": "desenho original",
+      "file": "border-all.svg"
+    },
+    {
+      "id": "border-no",
+      "label": "Sem bordas",
+      "category": "Bordas",
+      "source": "desenho original",
+      "file": "border-no.svg"
+    },
+    {
+      "id": "border-out",
+      "label": "Bordas externas",
+      "category": "Bordas",
+      "source": "desenho original",
+      "file": "border-out.svg"
+    },
+    {
+      "id": "border-inside",
+      "label": "Bordas internas",
+      "category": "Bordas",
+      "source": "desenho original",
+      "file": "border-inside.svg"
+    },
+    {
+      "id": "border-insidehor",
+      "label": "Bordas horizontais internas",
+      "category": "Bordas",
+      "source": "desenho original",
+      "file": "border-insidehor.svg"
+    },
+    {
+      "id": "border-insidevert",
+      "label": "Bordas verticais internas",
+      "category": "Bordas",
+      "source": "desenho original",
+      "file": "border-insidevert.svg"
+    },
+    {
+      "id": "border-top",
+      "label": "Borda superior",
+      "category": "Bordas",
+      "source": "desenho original",
+      "file": "border-top.svg"
+    },
+    {
+      "id": "border-bottom",
+      "label": "Borda inferior",
+      "category": "Bordas",
+      "source": "desenho original",
+      "file": "border-bottom.svg"
+    },
+    {
+      "id": "border-left",
+      "label": "Borda esquerda",
+      "category": "Bordas",
+      "source": "desenho original",
+      "file": "border-left.svg"
+    },
+    {
+      "id": "border-right",
+      "label": "Borda direita",
+      "category": "Bordas",
+      "source": "desenho original",
+      "file": "border-right.svg"
+    },
+    {
+      "id": "border-style",
+      "label": "Estilo de borda",
+      "category": "Bordas",
+      "source": "desenho original",
+      "file": "border-style.svg"
+    },
+    {
+      "id": "new-document",
+      "file": "new-document.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Novo documento",
+      "category": "Arquivo"
+    },
+    {
+      "id": "document-duplicate",
+      "file": "document-duplicate.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Duplicar documento",
+      "category": "Arquivo"
+    },
+    {
+      "id": "document-rename",
+      "file": "document-rename.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Renomear documento",
+      "category": "Arquivo"
+    },
+    {
+      "id": "document-delete",
+      "file": "document-delete.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Excluir documento",
+      "category": "Arquivo"
+    },
+    {
+      "id": "folder-new",
+      "file": "folder-new.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Nova pasta",
+      "category": "Arquivo"
+    },
+    {
+      "id": "folder-save",
+      "file": "folder-save.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Salvar na pasta",
+      "category": "Arquivo"
+    },
+    {
+      "id": "favorite",
+      "file": "favorite.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Favoritar",
+      "category": "Arquivo"
+    },
+    {
+      "id": "favorite-remove",
+      "file": "favorite-remove.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Remover favorito",
+      "category": "Arquivo"
+    },
+    {
+      "id": "history-restore",
+      "file": "history-restore.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Restaurar versão",
+      "category": "Arquivo"
+    },
+    {
+      "id": "link-copy",
+      "file": "link-copy.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Copiar link",
+      "category": "Inserir"
+    },
+    {
+      "id": "link-open",
+      "file": "link-open.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Abrir link",
+      "category": "Inserir"
+    },
+    {
+      "id": "comment-reopen",
+      "file": "comment-reopen.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Reabrir comentário",
+      "category": "Revisão"
+    },
+    {
+      "id": "comment-mention",
+      "file": "comment-mention.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Mencionar pessoa",
+      "category": "Revisão"
+    },
+    {
+      "id": "comment-reply",
+      "file": "comment-reply.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Responder comentário",
+      "category": "Revisão"
+    },
+    {
+      "id": "collaborator-add",
+      "file": "collaborator-add.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Adicionar colaborador",
+      "category": "Colaboração"
+    },
+    {
+      "id": "collaborator-remove",
+      "file": "collaborator-remove.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Remover colaborador",
+      "category": "Colaboração"
+    },
+    {
+      "id": "document-check",
+      "file": "document-check.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Verificar documento",
+      "category": "Arquivo"
+    },
+    {
+      "id": "document-lock",
+      "file": "document-lock.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Bloquear documento",
+      "category": "Arquivo"
+    },
+    {
+      "id": "document-unlock",
+      "file": "document-unlock.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Desbloquear documento",
+      "category": "Arquivo"
+    },
+    {
+      "id": "signature-draw",
+      "file": "signature-draw.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Desenhar assinatura",
+      "category": "Inserir"
+    },
+    {
+      "id": "image-rotate",
+      "file": "image-rotate.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Girar imagem",
+      "category": "Imagem"
+    },
+    {
+      "id": "image-crop-reset",
+      "file": "image-crop-reset.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Restaurar recorte",
+      "category": "Imagem"
+    },
+    {
+      "id": "table-freeze-row",
+      "file": "table-freeze-row.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Fixar linha",
+      "category": "Tabelas",
+      "monochromeFile": "monochrome/table-freeze-row.svg",
+      "monochromeSource": "Variante de contorno original dart_quill; 2026-12-01"
+    },
+    {
+      "id": "table-freeze-column",
+      "file": "table-freeze-column.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Fixar coluna",
+      "category": "Tabelas",
+      "monochromeFile": "monochrome/table-freeze-column.svg",
+      "monochromeSource": "Variante de contorno original dart_quill; 2026-12-01"
+    },
+    {
+      "id": "table-filter",
+      "file": "table-filter.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Filtrar tabela",
+      "category": "Tabelas"
+    },
+    {
+      "id": "table-clear-filter",
+      "file": "table-clear-filter.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Limpar filtro da tabela",
+      "category": "Tabelas"
+    },
+    {
+      "id": "table-sort",
+      "file": "table-sort.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Ordenar tabela",
+      "category": "Tabelas"
+    },
+    {
+      "id": "table-transpose",
+      "file": "table-transpose.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Transpor tabela",
+      "category": "Tabelas"
+    },
+    {
+      "id": "text-box",
+      "file": "text-box.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Caixa de texto",
+      "category": "Inserir"
+    },
+    {
+      "id": "checkbox-checked",
+      "file": "checkbox-checked.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Caixa marcada",
+      "category": "Formulários"
+    },
+    {
+      "id": "checkbox-unchecked",
+      "file": "checkbox-unchecked.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Caixa desmarcada",
+      "category": "Formulários"
+    },
+    {
+      "id": "form-text",
+      "file": "form-text.svg",
+      "source": "Desenho geométrico original do dart_quill; revisão 2026-11-30",
+      "label": "Campo de texto",
+      "category": "Formulários"
+    }
+  ]
+}

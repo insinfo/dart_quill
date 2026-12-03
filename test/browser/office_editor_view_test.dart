@@ -183,7 +183,7 @@ void main() {
     expect(docText(view), 'ação ');
   });
 
-  test('Tab real percorre células e não cria linha na última', () {
+  test('Tab real percorre células e cria linha na última, como no Word', () {
     PMNode cell(String value) => schema.node(
           'tableCell',
           null,
@@ -216,8 +216,10 @@ void main() {
     final before = view.state.doc;
     final last = pressKey('Tab');
     expect(last.defaultPrevented, isTrue);
-    expect(view.state.doc.eq(before), isTrue);
-    expect(view.state.selection.from, starts.last);
+    expect(view.state.doc.child(0).childCount, 2);
+    expect(
+        view.state.doc.child(0).child(0).eq(before.child(0).child(0)), isTrue);
+    expect(view.state.selection.from, before.child(0).nodeSize + 2);
   });
 
   test('input, Enter, cut e paste rejeitam seleção real entre células', () {

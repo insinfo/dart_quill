@@ -163,10 +163,14 @@ void main() {
       .firstWhere((button) => (button.textContent ?? '').contains(label));
 
   group('galeria', () {
-    test('sem catálogo, os quatro cartões fixos continuam de pé', () {
-      mount(withCatalog: false);
-      expect(cardIds(), ['Normal', 'Heading1', 'Heading2', 'Heading3']);
-      expect(cardLabels(), ['Normal', 'Título 1', 'Título 2', 'Título 3']);
+    test('documento novo tem catálogo editável e títulos nomeados', () {
+      final editor = mount(withCatalog: false);
+      expect(editor.styleCatalog, isNotNull);
+      expect(cardIds(), ['Normal', for (var i = 1; i <= 6; i++) 'Heading$i']);
+      expect(
+          cardLabels(), ['Normal', for (var i = 1; i <= 6; i++) 'Título $i']);
+      rightClick(cardOf('Normal'));
+      expect(menuItem('Modificar'), isNotNull);
     });
 
     test('com catálogo, os cartões são os estilos qFormat do documento', () {
@@ -223,8 +227,8 @@ void main() {
         expect(card.parentNode, same(track.single),
             reason: 'nenhum cartão pode estar solto na linha da faixa');
       }
-      expect(host.querySelectorAll('.dq-office-stylegallery-arrow'),
-          hasLength(3));
+      expect(
+          host.querySelectorAll('.dq-office-stylegallery-arrow'), hasLength(3));
     });
 
     test('"Mais" abre a galeria inteira sem roubar o realce da faixa', () {
@@ -255,8 +259,7 @@ void main() {
       editor.view.dispatch(editor.state.tr
         ..setSelection(TextSelection.create(editor.state.doc, second)));
 
-      expect(
-          trackCard('Normal').classes.contains('dq-office-stylecard-active'),
+      expect(trackCard('Normal').classes.contains('dq-office-stylecard-active'),
           isTrue);
       expect(
           trackCard('Nivel01').classes.contains('dq-office-stylecard-active'),
@@ -408,13 +411,31 @@ void main() {
       expect(keys, isNot(contains('underline')));
     });
 
+    test('base não oferece o próprio estilo nem seus descendentes', () {
+      final editor = mount(withCatalog: false);
+      openModifyStyleDialog(editor, 'Normal');
+      final options = field('basedOn')
+          .querySelectorAll('option')
+          .map((o) => o.getAttribute('value'))
+          .toList();
+      expect(options, [officeStyleNoBase]);
+      click(footerButton('Cancelar'));
+      openModifyStyleDialog(editor, 'Heading1');
+      final headingOptions = field('basedOn')
+          .querySelectorAll('option')
+          .map((o) => o.getAttribute('value'))
+          .toList();
+      expect(headingOptions, contains('Normal'));
+      expect(headingOptions, isNot(contains('Título 1')));
+    });
+
     test('abre com os valores RESOLVIDOS do estilo', () {
       final editor = mount();
       openModifyStyleDialog(editor, 'Nivel01');
       expect(field('name').value, 'Nivel 01');
       expect(field('family').value, 'Arial');
       expect(field('size').value, '14');
-      expect(field('bold').value, 'true');
+      expect(field('bold').checked, isTrue);
       expect(field('align').value, 'Centralizado');
       expect(field('spaceBefore').value, '12');
     });
@@ -466,6 +487,8 @@ void main() {
       click(footerButton('OK'));
 
       editor.runCommand('undo');
+      expect(editor.styleCatalog!['Nivel01']!.formatting.family, 'Arial');
+      expect(editor.styleCatalog!.hasEdits, isFalse);
 
       expect(
           (editor.state.doc.child(0).attrs['style'] as Map)['family'], 'Arial');
@@ -474,7 +497,194 @@ void main() {
     });
   });
 
+  group('estilos em cabeçalhos e rodapés', () {
+    test('propaga variantes, preserva formatação direta e desfaz/refaz', () {
+      final editor = mount();
+      final original = importedDoc();
+      editor.openDocument(original,
+          header: original,
+          footer: original,
+          headerVariants: {
+            'default': original,
+            'first': original,
+            'even': original
+          },
+          footerVariants: {
+            'default': original,
+            'first': original,
+            'even': original
+          },
+          titlePage: true,
+          evenAndOddHeaders: true,
+          styleCatalog: OfficeStyleCatalog.fromStylesXml(_stylesXml));
+      openModifyStyleDialog(editor, 'Normal');
+      field('family').value = 'Cambria';
+      field('size').value = '15';
+      click(footerButton('OK'));
+
+      void check(String family, num size) {
+        for (final header in [true, false]) {
+          for (var page = 0; page < 3; page++) {
+            final region = editor.regionForPage(page, isHeader: header).doc!;
+            final normal = region.child(1);
+            expect((normal.attrs['style'] as Map)['family'], family);
+            expect((normal.attrs['style'] as Map)['sizePt'], size);
+            expect(
+                normal.firstChild!.marks
+                    .firstWhere((m) => m.type.name == 'font')
+                    .attrs['value'],
+                family);
+            // Nivel01 declara fonte/tamanho próprios, apesar de derivar de Normal.
+            expect(
+                (region.firstChild!.attrs['style'] as Map)['family'], 'Arial');
+            expect(region.textContent, original.textContent);
+          }
+        }
+      }
+
+      check('Cambria', 15);
+      editor.runCommand('undo');
+      check('Times New Roman', 12);
+      editor.runCommand('redo');
+      check('Cambria', 15);
+      final saved = OfficeDocxCodec(schema: schema).import(editor.exportDocx());
+      for (final json in [
+        ...saved.snapshot.headers.values,
+        ...saved.snapshot.footers.values
+      ]) {
+        final doc = PMNode.fromJSON(schema, json);
+        expect((doc.child(1).attrs['style'] as Map)['family'], 'Cambria');
+        expect(doc.textContent, original.textContent);
+      }
+      expect(saved.snapshot.headers, isNotEmpty);
+      expect(saved.snapshot.footers, isNotEmpty);
+    });
+
+    test('preserva alinhamento explícito legado ao modificar Normal', () {
+      final editor = mount(withCatalog: false);
+      final region = schema.node(
+          'doc',
+          null,
+          Fragment.from([
+            schema.node('paragraph', {'align': 'center'},
+                Fragment.from([schema.text('Cabeçalho centralizado')]))
+          ]));
+      editor.openDocument(editor.state.doc, header: region, footer: region);
+      openModifyStyleDialog(editor, 'Normal');
+      field('size').value = '15';
+      click(footerButton('OK'));
+      for (final header in [true, false]) {
+        final block =
+            editor.regionForPage(0, isHeader: header).doc!.firstChild!;
+        expect((block.attrs['style'] as Map)['align'], 'center');
+        expect((block.attrs['style'] as Map)['sizePt'], 15);
+      }
+      editor.runCommand('undo');
+      expect(
+          (editor
+              .regionForPage(0, isHeader: true)
+              .doc!
+              .firstChild!
+              .attrs['style'] as Map)['align'],
+          'center');
+    });
+
+    test('região aberta conserva seleção e texto editado no undo global', () {
+      final editor = mount();
+      editor.openDocument(importedDoc(),
+          header: importedDoc(),
+          styleCatalog: OfficeStyleCatalog.fromStylesXml(_stylesXml));
+      editor.headerFooter.enter(header: true, pageIndex: 0);
+      final region = editor.activeView;
+      final pos = region.state.doc.firstChild!.nodeSize + 1;
+      region.dispatch(region.state.tr
+        ..setSelection(TextSelection.create(region.state.doc, pos)));
+      openModifyStyleDialog(editor, 'Normal');
+      field('family').value = 'Cambria';
+      click(footerButton('OK'));
+      expect(identical(editor.activeView, region), isTrue);
+      expect(region.state.selection.from, pos);
+      expect((region.state.doc.child(1).attrs['style'] as Map)['family'],
+          'Cambria');
+      region.dispatch(region.state.tr..insertText('Texto preservado '));
+      // Desfazer segue a ordem global, mesmo chamado pela view do corpo.
+      editor.view.runCommand('undo');
+      expect(
+          region.state.doc.textContent, isNot(contains('Texto preservado ')));
+      expect((region.state.doc.child(1).attrs['style'] as Map)['family'],
+          'Cambria');
+      editor.runCommand('undo');
+      expect(
+          (editor.regionForPage(0, isHeader: true).doc!.child(1).attrs['style']
+              as Map)['family'],
+          'Times New Roman');
+      editor.runCommand('redo');
+      editor.runCommand('redo');
+      expect(editor.headerFooter.isActive, isTrue);
+      expect(editor.activeView.state.doc.textContent,
+          contains('Texto preservado '));
+      editor.headerFooter.exit();
+      expect(editor.regionForPage(0, isHeader: true).doc!.textContent,
+          contains('Texto preservado '));
+    });
+  });
+
   group('criar estilo', () {
+    test('criar da seleção usa tamanho e negrito efetivos do título', () {
+      final editor = mount(withCatalog: false);
+      editor.openDocument(schema.node(
+          'doc',
+          null,
+          Fragment.from([
+            schema.node(
+                'heading', {'level': 1}, Fragment.from([schema.text('Título')]))
+          ])));
+      openCreateStyleDialog(editor);
+      expect(field('size').value, '24');
+      expect(field('bold').checked, isTrue);
+      click(footerButton('Cancelar'));
+    });
+
+    test('documento novo cria e exporta estilo sem importar um DOCX', () {
+      final editor = mount(withCatalog: false);
+      openCreateStyleDialog(editor);
+      field('name').value = 'Corpo de teste';
+      field('family').value = 'Verdana';
+      field('size').value = '15';
+      click(footerButton('OK'));
+      expect(cardIds(), contains('Corpodeteste'));
+      final imported =
+          OfficeDocxCodec(schema: schema).import(editor.exportDocx());
+      final catalog = OfficeStyleCatalog.fromSnapshot(imported.snapshot)!;
+      expect(catalog['Corpodeteste']!.formatting.family, 'Verdana');
+      expect(catalog['Corpodeteste']!.formatting.sizePt, 15);
+      final reopened = PMNode.fromJSON(schema, imported.snapshot.body);
+      expect(actions.blockStyleId(reopened.firstChild!), 'Corpodeteste');
+      expect((reopened.firstChild!.attrs['style'] as Map)['sizePt'], 15);
+      editor.openDocument(schema.node(
+          'doc',
+          null,
+          Fragment.from([
+            schema.node(
+                'paragraph', null, Fragment.from([schema.text('outro')]))
+          ])));
+      expect(editor.styleCatalog!['Corpodeteste'], isNull);
+      expect(editor.styleCatalog!['Normal'], isNotNull);
+    });
+
+    test('modificar Normal atualiza parágrafos sem styleId explícito', () {
+      final editor = mount(withCatalog: false);
+      openModifyStyleDialog(editor, 'Normal');
+      field('size').value = '16';
+      click(footerButton('OK'));
+      expect(
+          (editor.state.doc.firstChild!.attrs['style'] as Map)['sizePt'], 16);
+      final imported =
+          OfficeDocxCodec(schema: schema).import(editor.exportDocx());
+      final reopened = PMNode.fromJSON(schema, imported.snapshot.body);
+      expect((reopened.firstChild!.attrs['style'] as Map)['sizePt'], 16);
+    });
+
     test('nasce da seleção, entra na galeria e o bloco o adota', () {
       final editor = mount();
       final second = editor.state.doc.child(0).nodeSize + 1;
@@ -494,6 +704,152 @@ void main() {
       expect((editor.state.doc.child(1).attrs['word'] as Map)['styleId'],
           'MeuCorpo');
       expect((editor.state.doc.child(1).attrs['style'] as Map)['sizePt'], 13);
+    });
+  });
+
+  test('alterar estilo solicita as novas faces antes de reabrir DOCX',
+      () async {
+    final requested = <String>[];
+    final instance = editor = OfficeWordEditor.mount(
+      host: host,
+      adapter: adapter,
+      schema: schema,
+      document: schema.node(
+          'doc',
+          null,
+          Fragment.from([
+            schema.node(
+                'paragraph', null, Fragment.from([schema.text('Texto')]))
+          ])),
+      options: OfficeWordEditorOptions(fontLoader: (request) async {
+        requested.add(request.family);
+        return null;
+      }),
+    );
+    openModifyStyleDialog(instance, 'Normal');
+    field('family').value = 'Cambria';
+    click(footerButton('OK'));
+    await Future<void>.delayed(Duration.zero);
+    expect(requested, contains('Cambria'));
+  });
+
+  test('modificar base atualiza título derivado, exporta e desfaz juntos', () {
+    final editor = mount(withCatalog: false);
+    editor.openDocument(schema.node(
+        'doc',
+        null,
+        Fragment.from([
+          schema.node(
+              'heading', {'level': 1}, Fragment.from([schema.text('Título')])),
+          for (var section = 1; section <= 24; section++) ...[
+            schema.node('heading', {'level': 2},
+                Fragment.from([schema.text('$section. Seção $section')])),
+            for (var i = 1; i <= 24; i++)
+              schema.node(
+                  'paragraph',
+                  null,
+                  Fragment.from([
+                    schema.text(
+                        'Parágrafo $i da seção $section. O texto existe para '
+                        'ocupar a largura útil da página e forçar a quebra de linha a '
+                        'trabalhar com a métrica real da fonte — a mesma autoridade '
+                        'usada na geração do PDF.')
+                  ]))
+          ],
+        ])));
+    openModifyStyleDialog(editor, 'Normal');
+    field('family').value = 'Cambria';
+    field('size').value = '15';
+    click(footerButton('OK'));
+    expect(editor.styleCatalog!['Heading1']!.formatting.family, 'Cambria');
+    expect(editor.styleCatalog!['Heading1']!.formatting.sizePt, 24);
+    final heading = editor.state.doc.firstChild!;
+    expect((heading.attrs['style'] as Map)['family'], 'Cambria');
+    expect((heading.attrs['style'] as Map)['sizePt'], 24);
+    final saved = OfficeDocxCodec(schema: schema).import(editor.exportDocx());
+    final reopened = PMNode.fromJSON(schema, saved.snapshot.body);
+    expect((reopened.firstChild!.attrs['style'] as Map)['family'], 'Cambria');
+    final afterGraph =
+        LayoutComposer(setup: editor.pageSetup, fonts: editor.fontSet)
+            .compose(reopened);
+    List<Object?> geometry(PageGraph graph) => [
+          for (final page in graph.pages)
+            for (final block in page.fragments.whereType<BlockFragment>())
+              [
+                block.yTwips,
+                for (final line in block.lines)
+                  [
+                    line.heightTwips,
+                    for (final segment in line.segments)
+                      [segment.text, segment.style.family, segment.style.sizePt]
+                  ]
+              ]
+        ];
+    expect(geometry(afterGraph), geometry(editor.view.pageGraph));
+    editor.runCommand('undo');
+    expect(editor.styleCatalog!['Heading1']!.formatting.family, 'Arial');
+    expect(editor.state.doc.firstChild!.attrs['style'], isNull);
+    editor.runCommand('redo');
+    expect((editor.state.doc.firstChild!.attrs['style'] as Map)['family'],
+        'Cambria');
+  });
+
+  group('histórico do catálogo', () {
+    test('criar estilo e aplicar formam uma operação reversível', () {
+      final editor = mount(withCatalog: false);
+      final before = editor.state.doc;
+      openCreateStyleDialog(editor);
+      field('name').value = 'Corpo reversível';
+      field('size').value = '15';
+      click(footerButton('OK'));
+      final created = editor.state.doc;
+      expect(editor.styleCatalog!['Corporeversvel'], isNotNull);
+      editor.runCommand('undo');
+      expect(editor.state.doc.eq(before), isTrue);
+      expect(editor.styleCatalog!['Corporeversvel'], isNull);
+      expect(editor.styleCatalog!.hasEdits, isFalse);
+      editor.runCommand('redo');
+      expect(editor.state.doc.eq(created), isTrue);
+      expect(editor.styleCatalog!['Corporeversvel']!.formatting.sizePt, 15);
+    });
+
+    test('renomear e remover da galeria têm desfazer e refazer próprios', () {
+      final editor = mount(withCatalog: false);
+      actions.renameCatalogStyle(editor, 'Heading1', 'Título alterado');
+      actions.removeStyleFromGallery(editor, 'Heading1');
+      expect(cardIds(), isNot(contains('Heading1')));
+      editor.runCommand('undo');
+      expect(cardLabels(), contains('Título alterado'));
+      editor.runCommand('undo');
+      expect(cardLabels(), contains('Título 1'));
+      expect(editor.styleCatalog!.hasEdits, isFalse);
+      editor.runCommand('redo');
+      expect(cardLabels(), contains('Título alterado'));
+      editor.runCommand('redo');
+      expect(cardIds(), isNot(contains('Heading1')));
+    });
+
+    test('desfazer Normal restaura definição no DOCX e não agrupa digitação',
+        () {
+      final editor = mount(withCatalog: false);
+      openModifyStyleDialog(editor, 'Normal');
+      field('size').value = '16';
+      click(footerButton('OK'));
+      editor.view.dispatch(editor.state.tr..insertText('novo '));
+      editor.runCommand('undo');
+      expect(editor.state.doc.textContent, 'oi');
+      expect(editor.styleCatalog!['Normal']!.formatting.sizePt, 16);
+      editor.runCommand('undo');
+      expect(editor.styleCatalog!['Normal']!.formatting.sizePt, 12);
+      final result =
+          OfficeDocxCodec(schema: schema).import(editor.exportDocx());
+      expect(
+          OfficeStyleCatalog.fromSnapshot(result.snapshot)!['Normal']!
+              .formatting
+              .sizePt,
+          12);
+      editor.runCommand('redo');
+      expect(editor.styleCatalog!['Normal']!.formatting.sizePt, 16);
     });
   });
 

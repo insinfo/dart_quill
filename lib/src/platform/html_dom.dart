@@ -300,6 +300,9 @@ class HtmlRawEventTargetProxy {
     if (nativeTarget.isA<web.HTMLTextAreaElement>()) {
       return (nativeTarget as web.HTMLTextAreaElement).value;
     }
+    if (nativeTarget.isA<web.HTMLSelectElement>()) {
+      return (nativeTarget as web.HTMLSelectElement).value;
+    }
     return null;
   }
 
@@ -308,6 +311,8 @@ class HtmlRawEventTargetProxy {
       (nativeTarget as web.HTMLInputElement).value = val ?? '';
     } else if (nativeTarget.isA<web.HTMLTextAreaElement>()) {
       (nativeTarget as web.HTMLTextAreaElement).value = val ?? '';
+    } else if (nativeTarget.isA<web.HTMLSelectElement>()) {
+      (nativeTarget as web.HTMLSelectElement).value = val ?? '';
     }
   }
 }
@@ -499,6 +504,9 @@ class HtmlDomClipboardEvent extends HtmlDomEvent implements DomClipboardEvent {
 class HtmlDomMouseEvent extends HtmlDomEvent implements DomMouseEvent {
   HtmlDomMouseEvent(super.nativeEvent);
 
+  @override
+  int get button => _mouseEvent.button;
+
   web.MouseEvent get _mouseEvent => nativeEvent as web.MouseEvent;
 
   /// Coordenadas do ponteiro como NÚMERO, não como `int`.
@@ -621,7 +629,24 @@ class HtmlDomFile implements DomFile {
 }
 
 class HtmlDomAdapter
-    implements DomAdapter, DomCooperativeDownloadAdapter, DomFontFaceAdapter {
+    implements
+        DomAdapter,
+        DomCooperativeDownloadAdapter,
+        DomFontFaceAdapter,
+        DomResizeObserverAdapter {
+  @override
+  void Function() observeElementResize(
+      DomElement element, void Function() callback) {
+    if (element is! HtmlDomElement) return () {};
+    final observer = web.ResizeObserver(
+        ((JSArray<web.ResizeObserverEntry> entries,
+            web.ResizeObserver observer) {
+      callback();
+    }).toJS);
+    observer.observe(element._element);
+    return () => observer.disconnect();
+  }
+
   @override
   late final DomDocument document;
 
@@ -859,11 +884,17 @@ class HtmlDomAdapter
       String accept, void Function(String name, Uint8List bytes) onFile) {
     final input = web.document.createElement('input') as web.HTMLInputElement
       ..type = 'file'
-      ..accept = accept;
+      ..accept = accept
+      ..setAttribute('hidden', '');
+    // Mantenha o controle no documento até o seletor responder. Um input
+    // desconectado perde sua identidade em integrações nativas de arquivo.
+    web.document.body!.append(input);
+    input.addEventListener('cancel', ((web.Event _) => input.remove()).toJS);
     input.addEventListener(
         'change',
         ((web.Event _) {
           final file = input.files?.item(0);
+          input.remove();
           if (file == null) return;
           file.arrayBuffer().toDart.then((buffer) {
             onFile(file.name, buffer.toDart.asUint8List());
@@ -1403,6 +1434,18 @@ class _HtmlDomDocumentWrapper extends HtmlDomDocument {
 }
 
 class HtmlDomElement extends _HtmlDomNode implements DomElement {
+  @override
+  bool get checked =>
+      _element.isA<web.HTMLInputElement>() &&
+      (_element as web.HTMLInputElement).checked;
+
+  @override
+  set checked(bool value) {
+    if (_element.isA<web.HTMLInputElement>()) {
+      (_element as web.HTMLInputElement).checked = value;
+    }
+  }
+
   HtmlDomElement(web.Element element) : super(element);
 
   web.Element get _element => node as web.Element;
@@ -1634,6 +1677,9 @@ class HtmlDomElement extends _HtmlDomNode implements DomElement {
     if (_element.isA<web.HTMLTextAreaElement>()) {
       return (_element as web.HTMLTextAreaElement).value;
     }
+    if (_element.isA<web.HTMLSelectElement>()) {
+      return (_element as web.HTMLSelectElement).value;
+    }
     return '';
   }
 
@@ -1643,6 +1689,8 @@ class HtmlDomElement extends _HtmlDomNode implements DomElement {
       (_element as web.HTMLInputElement).value = val ?? '';
     } else if (_element.isA<web.HTMLTextAreaElement>()) {
       (_element as web.HTMLTextAreaElement).value = val ?? '';
+    } else if (_element.isA<web.HTMLSelectElement>()) {
+      (_element as web.HTMLSelectElement).value = val ?? '';
     }
   }
 }

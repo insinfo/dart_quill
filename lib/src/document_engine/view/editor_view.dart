@@ -32,6 +32,7 @@ import '../layout/layout_composer.dart';
 import '../layout/page_graph.dart';
 import '../model/index.dart';
 import '../state/index.dart';
+import '../ui/table_ops.dart' show tableAppendRow;
 import 'clipboard.dart';
 import 'extension.dart';
 import 'reconciler.dart';
@@ -179,7 +180,7 @@ class OfficeEditorView {
 
   final DomElement host;
   final DomAdapter _adapter;
-  final LayoutComposer _composer;
+  LayoutComposer _composer;
   final PageGraphDomRenderer _renderer;
   final OfficeExtensionSet _extensions;
 
@@ -203,6 +204,21 @@ class OfficeEditorView {
   /// Notifica somente quando o topo do viewport cruza uma página. Isso
   /// alimenta a barra de status sem atualizá-la a cada pixel de scroll.
   final void Function(int pageIndex)? onVisiblePageChange;
+  void Function()? onProjection;
+
+  /// Integração opcional com um histórico de documento que ordena várias
+  /// raízes. Views independentes continuam usando seu histórico local.
+  void Function(Transaction transaction)? prepareTransaction;
+  void Function(Transaction transaction, EditorState before, EditorState after)?
+      onTransaction;
+  bool Function(bool redo)? onHistoryCommand;
+  Slice Function(Slice slice)? transformCopiedSlice;
+
+  /// Recorte do modelo com metadados documentais opcionais para a colagem.
+  Slice copiedSelection() {
+    final slice = _state.selection.content();
+    return transformCopiedSlice?.call(slice) ?? slice;
+  }
 
   EditorState _state;
   late PageGraph _pageGraph;
@@ -227,11 +243,33 @@ class OfficeEditorView {
   /// Geração das fatias de paginação em curso: qualquer troca de grafo fora
   /// do laço progressivo (edição, dispose) o cancela incrementando isto.
   int _paginationGeneration = 0;
+  int? _pinnedDocumentPosition;
+
+  /// Uma região externa (cabeçalho/rodapé) também precisa manter sua página
+  /// montada, sem deslocar a seleção estacionada do corpo.
+  void pinDocumentPosition(int? position) {
+    if (_disposed || position == _pinnedDocumentPosition) return;
+    _pinnedDocumentPosition = position;
+    reproject();
+  }
 
   EditorState get state => _state;
   PageGraph get pageGraph => _pageGraph;
+
+  /// Calcula uma alteração ainda não despachada com o MESMO compositor.
+  /// Usado por campos que dependem das páginas que eles próprios deslocam.
+  PageGraph previewDocument(PMNode document) =>
+      _composer.compose(document, honorRenderedPageBreaks: false);
   bool get renderedPageBreakHintsValid => _renderedPageBreakHintsValid;
-  int get visiblePageIndex => _visiblePage;
+  int get visiblePageIndex {
+    if (_pageColumns > 1) {
+      final selected = _pageGraph.positionMap.pageOf(_state.selection.from);
+      if (selected ~/ _pageColumns == _visiblePage ~/ _pageColumns) {
+        return selected;
+      }
+    }
+    return _visiblePage;
+  }
   OfficeExtensionSet get extensions => _extensions;
 
   /// Roda um comando nomeado de extensão (o caminho da UI: botão de negrito,
@@ -242,6 +280,9 @@ class OfficeEditorView {
   /// ação funcionou.
   bool runCommand(String name) {
     if (_disposed) return false;
+    if (onHistoryCommand != null && (name == 'undo' || name == 'redo')) {
+      return onHistoryCommand!(name == 'redo');
+    }
     final command = _extensions.command(name);
     if (command == null) return false;
     syncSelectionFromDom();
@@ -279,6 +320,7 @@ class OfficeEditorView {
     }
     _state = _state.apply(_state.tr
       ..setSelection(TextSelection.create(_state.doc, range.from, range.to)));
+    host.classes.remove('$officeCssPrefix-node-selection');
     return true;
   }
 
@@ -300,9 +342,26 @@ class OfficeEditorView {
   /// desenhado com a altura do elemento inteiro — era o "cursor gigante"
   /// que aparecia ao entrar no rodapé. Reescrever a seleção logo em seguida
   /// devolve o caret à linha do modelo, com a altura da linha.
+  /// Uma raiz coberta por uma sessão de cabeçalho/caixa continua paginando,
+  /// mas não pode escrever a seleção nativa que pertence à sessão ativa.
+  bool nativeSelectionEnabled = true;
+
   void focus() {
-    if (_disposed) return;
-    final content = host.querySelector('.$officeCssPrefix-page-content');
+    if (_disposed || !nativeSelectionEnabled) return;
+    // A primeira folha montada pode estar várias linhas acima da seleção.
+    // Focá-la faz o navegador rolar antes de restaurarmos o Range correto.
+    final position = _positions.domPositionFor(host, _state.selection.from);
+    DomNode? node = position?.node;
+    DomElement? content;
+    while (node != null && node != host) {
+      if (node is DomElement &&
+          node.classes.contains('$officeCssPrefix-page-content')) {
+        content = node;
+        break;
+      }
+      node = node.parentNode;
+    }
+    content ??= host.querySelector('.$officeCssPrefix-page-content');
     if (content != null) _adapter.focus(content);
     _writeSelection();
   }
@@ -312,7 +371,12 @@ class OfficeEditorView {
   /// do teclado passam todos por aqui.
   void dispatch(Transaction transaction) {
     if (_disposed) return;
+    final replacingAll =
+        _state.selection is AllSelection && transaction.docChanged;
+    prepareTransaction?.call(transaction);
+    final before = _state;
     _state = _state.apply(transaction);
+    onTransaction?.call(transaction, before, _state);
     if (transaction.docChanged) {
       // `lastRenderedPageBreak` descreve o layout da última gravação feita
       // pelo Word. Qualquer mutação do documento torna o conjunto inteiro
@@ -327,8 +391,14 @@ class OfficeEditorView {
     // aqui destruiria os nós que o IME está usando para desenhar o
     // candidato, e a composição morreria no meio da palavra.
     if (!_composing) {
-      _project();
+      // Selecionar um objeto não muda seu desenho. Recriar o DOM no
+      // pointerdown interrompe click/dblclick e impede editar caixas.
+      // Só remonte se o documento ou a janela de páginas tiver mudado.
+      if (transaction.docChanged || _computeWindow() != _window) _project();
       _writeSelection();
+    }
+    if (replacingAll && _state.selection.empty) {
+      (_scrollContainer ?? host).scrollTop = 0;
     }
     onStateChange?.call(_state);
   }
@@ -343,6 +413,18 @@ class OfficeEditorView {
     // apontar para uma projeção já substituída. Fora do host, ela não diz
     // nada sobre ESTE documento — mesma guarda do reconciliador.
     if (!_containsNode(host, native.startContainer)) return null;
+    // A seleção total inclui as fronteiras do documento no modelo. No DOM
+    // ela termina no texto, para não selecionar o espaço vazio da página.
+    if (_state.selection is AllSelection) {
+      final all = _allSelectionDomRange();
+      if (all != null &&
+          native.startContainer == all.from.node &&
+          native.startOffset == all.from.offset &&
+          native.endContainer == all.to.node &&
+          native.endOffset == all.to.offset) {
+        return (from: 0, to: _state.doc.content.size);
+      }
+    }
     final anchor =
         _positions.modelPositionAt(native.startContainer, native.startOffset);
     final head =
@@ -389,6 +471,55 @@ class OfficeEditorView {
   /// A janela de páginas montada agora. Null quando tudo está montado.
   PageWindow? get mountedWindow => _window;
 
+  int _pageColumns = 1;
+  int get pageColumns => _pageColumns;
+
+  /// Disposição visual das folhas; não altera a paginação do documento.
+  void setPageColumns(int columns) {
+    if (_disposed || _composing) return;
+    final nextColumns = columns < 1 ? 1 : columns;
+    final previousPage = visiblePageIndex;
+    final changed = nextColumns != _pageColumns;
+    _pageColumns = nextColumns;
+    if (changed && (_scrollContainer ?? host).scrollTop > 0) {
+      (_scrollContainer ?? host).scrollTop = projectedPageTop(previousPage).round();
+    }
+    _visiblePage = _visiblePageIndex();
+    final next = _computeWindow(_visiblePage);
+    if (next != _window) {
+      final container = _scrollContainer ?? host;
+      final top = container.scrollTop;
+      final left = container.scrollLeft;
+      _project(_visiblePage);
+      _writeSelection();
+      container.scrollTop = top;
+      container.scrollLeft = left;
+    }
+  }
+
+  /// Topo da linha visual da página, incluindo o recuo do canvas. As
+  /// folhas de tamanhos distintos compartilham a altura da maior da linha.
+  double projectedPageTop(int pageIndex) {
+    var top = _renderer.scrollTopInsetPx;
+    final stop = (pageIndex ~/ _pageColumns) * _pageColumns;
+    for (var first = 0; first < stop; first += _pageColumns) {
+      top += _projectedRowHeight(first) + _renderer.pageGapPx;
+    }
+    return top;
+  }
+
+  double _projectedRowHeight(int first) {
+    var height = 0.0;
+    for (var i = first;
+        i < first + _pageColumns && i < _pageGraph.pages.length;
+        i++) {
+      final value = (_pageGraph.pages[i].setup.heightTwips /
+              20.0 * _renderer.pxPerPt * 100).round() / 100.0;
+      if (value > height) height = value;
+    }
+    return height;
+  }
+
   /// Reprojeta o grafo CORRENTE sem recompor.
   ///
   /// Existe para uma mudança que é só de PROJEÇÃO: entrar no modo
@@ -402,6 +533,28 @@ class OfficeEditorView {
     if (_disposed || _composing) return;
     _project();
     _writeSelection();
+  }
+
+  /// Zoom altera apenas twips → pixels; conserva documento e histórico.
+  void setProjectionScale(double pxPerPt) {
+    if (_disposed || !pxPerPt.isFinite || pxPerPt <= 0) return;
+    _renderer.pxPerPt = pxPerPt;
+    reproject();
+  }
+
+  /// Recompõe outra geometria/fonte sem recriar estado, plugins ou histórico.
+  /// IME conserva sua projeção até o fim da composição; o chamador pode
+  /// tentar novamente no próximo refresh.
+  bool reconfigureLayout(LayoutComposer composer) {
+    if (_disposed || _composing) return false;
+    final restoreFocus = nativeSelectionEnabled && _adapter.hasFocus(host);
+    _paginationGeneration++;
+    _composer = composer;
+    _renderedPageBreakHintsValid = false;
+    _compose();
+    reproject();
+    if (restoreFocus) focus();
+    return true;
   }
 
   /// True enquanto uma composição IME está em curso. Enquanto for true, a
@@ -480,43 +633,47 @@ class OfficeEditorView {
       onPaginationProgress?.call(_pageGraph.pages.length, true);
       return;
     }
-    final changedFrom = _changedFrom(transaction);
-    if (changedFrom == null) {
-      // AddMark/RemoveMark e passos de atributo mudam o documento sem mudar
-      // posições, portanto seus StepMaps são vazios. Voltar a `compose()`
-      // aqui reativaria os hints obsoletos; posição zero é o fallback global
-      // conservador do compositor incremental.
-      _pageGraph = _composer.composeIncremental(
-        _state.doc,
-        previous: _pageGraph,
-        changedFromDocPos: 0,
-      );
+    final changed = _changedRange(transaction);
+    if (changed == null) {
+      // Marcas/atributos não descrevem a extensão afetada no StepMap.
+      // Reutilizar o sufixo nesse caso pode conservar páginas já obsoletas.
+      _pageGraph =
+          _composer.compose(_state.doc, honorRenderedPageBreaks: false);
       return;
     }
     _pageGraph = _composer.composeIncremental(
       _state.doc,
       previous: _pageGraph,
-      changedFromDocPos: changedFrom,
+      changedFromDocPos: changed.$1,
+      changedToDocPos: changed.$2,
     );
   }
 
-  /// A MENOR posição tocada pela transação, no documento NOVO.
-  ///
-  /// Null quando a transação não declara faixas (nada a reusar com
-  /// segurança, então recompõe tudo).
-  static int? _changedFrom(Transaction transaction) {
+  /// Limites das alterações nas coordenadas FINAIS da transação, incluindo
+  /// mudanças distantes. Um mapa vazio exige recomposição conservadora.
+  static (int, int)? _changedRange(Transaction transaction) {
     int? smallest;
-    for (final map in transaction.mapping.maps) {
-      map.forEach((oldStart, oldEnd, newStart, newEnd) {
-        if (smallest == null || newStart < smallest!) smallest = newStart;
+    int? largest;
+    final maps = transaction.mapping.maps;
+    for (var i = 0; i < maps.length; i++) {
+      var hasRange = false;
+      final remaining = transaction.mapping.slice(i + 1);
+      maps[i].forEach((oldStart, oldEnd, newStart, newEnd) {
+        hasRange = true;
+        final start = remaining.map(newStart, -1);
+        final end = remaining.map(newEnd, 1);
+        if (smallest == null || start < smallest!) smallest = start;
+        if (largest == null || end > largest!) largest = end;
       });
+      if (!hasRange) return null;
     }
-    return smallest;
+    return smallest == null ? null : (smallest!, largest!);
   }
 
   void _project([int? visiblePage]) {
     _window = _computeWindow(visiblePage ?? _visiblePage);
     _renderer.render(_pageGraph, host, window: _window);
+    onProjection?.call();
   }
 
   /// A janela em volta da página visível, mais as páginas FIXADAS.
@@ -534,13 +691,26 @@ class OfficeEditorView {
     if (total == 0) return null;
 
     final visible = visiblePage ?? _visiblePageIndex();
-    var first = visible - policy.radius;
-    var last = visible + policy.radius;
+    final rowStart = (visible ~/ _pageColumns) * _pageColumns;
+    var first = rowStart - policy.radius * _pageColumns;
+    var last = rowStart + (policy.radius + 1) * _pageColumns - 1;
+    final container = _scrollContainer ?? host;
+    final bottom = container.scrollTop + container.clientHeight;
+    var rowTop = projectedPageTop(rowStart);
+    for (var row = rowStart; row < total && rowTop < bottom;
+        row += _pageColumns) {
+      last = row + (policy.radius + 1) * _pageColumns - 1;
+      rowTop += _projectedRowHeight(row) + _renderer.pageGapPx;
+    }
     if (first < 0) first = 0;
     if (last > total - 1) last = total - 1;
 
     final pinned = <int>{};
-    for (final position in [_state.selection.from, _state.selection.to]) {
+    for (final position in [
+      _state.selection.from,
+      _state.selection.to,
+      if (_pinnedDocumentPosition != null) _pinnedDocumentPosition!
+    ]) {
       final page = _pageGraph.positionMap.pageOf(position);
       if (page < first || page > last) pinned.add(page);
     }
@@ -569,15 +739,16 @@ class OfficeEditorView {
     final relativeScroll =
         scrollTop - _renderer.scrollTopInsetPx + _pageCrossingTolerancePx;
     var nextPageTop = 0.0;
-    for (var index = 1; index < _pageGraph.pages.length; index++) {
-      final previous = _pageGraph.pages[index - 1];
-      final projectedHeight =
-          previous.setup.heightTwips / 20.0 * _renderer.pxPerPt;
-      nextPageTop +=
-          (projectedHeight * 100).round() / 100.0 + _renderer.pageGapPx;
-      if (relativeScroll < nextPageTop) return index - 1;
+    for (var index = _pageColumns;
+        index < _pageGraph.pages.length; index += _pageColumns) {
+      nextPageTop += _projectedRowHeight(index - _pageColumns) +
+          _renderer.pageGapPx;
+      if (relativeScroll < nextPageTop) {
+        return relativeScroll >= nextPageTop - _renderer.pageGapPx
+            ? index : index - _pageColumns;
+      }
     }
-    return _pageGraph.pages.length - 1;
+    return ((_pageGraph.pages.length - 1) ~/ _pageColumns) * _pageColumns;
   }
 
   static const double _pageCrossingTolerancePx = 1.0;
@@ -621,7 +792,23 @@ class OfficeEditorView {
         high = middle - 1;
       }
     }
-    return pageNumberAt(visible).clamp(0, _pageGraph.pages.length - 1);
+    // Se o viewport começa no intervalo entre linhas, a linha anterior já
+    // saiu inteira da tela. Anunciar essa linha dá a impressão de que a
+    // navegação/zoom voltou uma ou várias páginas.
+    final row = (visible ~/ _pageColumns) * _pageColumns;
+    if (row + _pageColumns < pages.length) {
+      var bottom = double.negativeInfinity;
+      for (var i = row; i < row + _pageColumns; i++) {
+        final bounds = _adapter.getElementBounds(pages[i], relativeTo: container);
+        final top = bounds?['top'];
+        final height = bounds?['height'];
+        if (top is! num || height is! num) { bottom = double.infinity; break; }
+        if (top + height > bottom) bottom = (top + height).toDouble();
+      }
+      if (bottom <= _pageCrossingTolerancePx) visible = row + _pageColumns;
+    }
+    return ((pageNumberAt(visible) ~/ _pageColumns) * _pageColumns)
+        .clamp(0, _pageGraph.pages.length - 1);
   }
 
   void _handleScroll(DomEvent event) {
@@ -633,9 +820,15 @@ class OfficeEditorView {
     }
     final next = _computeWindow(visible);
     if (next == null || next == _window) return;
+    final container = _scrollContainer ?? host;
+    final scrollTop = container.scrollTop;
+    final scrollLeft = container.scrollLeft;
     _renderer.render(_pageGraph, host, window: next);
     _window = next;
+    onProjection?.call();
     _writeSelection();
+    container.scrollTop = scrollTop;
+    container.scrollLeft = scrollLeft;
   }
 
   /// Escreve a seleção do MODELO na seleção nativa. Uma posição em página
@@ -643,12 +836,46 @@ class OfficeEditorView {
   /// janela e a próxima projeção resolve.
   void _writeSelection() {
     final selection = _state.selection;
-    final from = _positions.domPositionFor(host, selection.from);
-    final to = selection.from == selection.to
-        ? from
-        : _positions.domPositionFor(host, selection.to);
+    // A seleção de objeto usa as alças, nunca um caret. O Range de uma
+    // âncora flutuante pode colapsar ao lado de uma imagem alta; mantenha
+    // o foco para Delete/setas/copiar, mas não pinte esse cursor nativo.
+    if (selection is NodeSelection) {
+      host.classes.add('$officeCssPrefix-node-selection');
+    } else {
+      host.classes.remove('$officeCssPrefix-node-selection');
+    }
+    if (!nativeSelectionEnabled) return;
+    final all = selection is AllSelection ? _allSelectionDomRange() : null;
+    final from = all?.from ?? _positions.domPositionFor(host, selection.from);
+    final to = all?.to ??
+        (selection.from == selection.to
+            ? from
+            : _positions.domPositionFor(host, selection.to));
     if (from == null || to == null) return;
+    // A seleção nativa no contenteditable pode tomar o foco de um campo
+    // da UI (Localizar/Substituir, por exemplo). Isto também acontece nas
+    // projeções assíncronas de rolagem e paginação, fora do evento input.
+    // Preserve o campo e seu caret; `focus()` explícito do editor continua
+    // funcionando porque já focou a página antes de chegar aqui.
+    final focused = _adapter.document.querySelector(':focus');
+    final preserveFocus = focused != null &&
+        const ['INPUT', 'TEXTAREA', 'SELECT']
+            .contains(focused.tagName.toUpperCase()) &&
+        !_containsNode(host, focused);
     _adapter.setSelectionByNodes(from.node, from.offset, to.node, to.offset);
+    if (preserveFocus) _adapter.focus(focused);
+  }
+
+  ({DomTextPosition from, DomTextPosition to})? _allSelectionDomRange() {
+    final surfaces = host.querySelectorAll('.$officeCssPrefix-page-content');
+    if (surfaces.isEmpty) return null;
+    final from =
+        _positions.domPositionFor(host, Selection.atStart(_state.doc).from);
+    final to = _positions.domPositionFor(host, Selection.atEnd(_state.doc).to);
+    return (
+      from: from ?? DomTextPosition(surfaces.first, 0),
+      to: to ?? DomTextPosition(surfaces.last, surfaces.last.childNodes.length),
+    );
   }
 
   // -- entrada --------------------------------------------------------------
@@ -724,11 +951,53 @@ class OfficeEditorView {
     // em vários browsers): disparar atalho aqui agiria no meio de uma
     // palavra sendo composta.
     if (event.isComposing) return;
+    final key = event.key.toLowerCase();
+    if (onHistoryCommand != null &&
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        (key == 'z' || (key == 'y' && !event.shiftKey))) {
+      event.preventDefault();
+      onHistoryCommand!(key == 'y' || event.shiftKey);
+      return;
+    }
     syncSelectionFromDom();
-    // Dentro de tabela, Tab pertence ao documento: ele percorre as celulas
-    // editaveis. Na ultima celula mantemos o caret e cancelamos o default;
-    // criar uma linha implicitamente aqui seria uma mutacao estrutural
-    // arriscada e diferente entre browsers.
+    // Cada página é um contenteditable separado. Nas bordas desses
+    // elementos o browser pode não emitir beforeinput para Backspace/Delete.
+    // A junção pertence ao modelo, inclusive entre páginas diferentes.
+    if (!event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.isComposing &&
+        _state.selection.empty &&
+        (event.key == 'Backspace' || event.key == 'Delete')) {
+      final cursor = _state.selection.fromRes;
+      final backward = event.key == 'Backspace';
+      if (cursor.depth == 1 &&
+          cursor.parent.isTextblock &&
+          (backward
+              ? cursor.parentOffset == 0
+              : cursor.parentOffset == cursor.parent.content.size)) {
+        final neighbor =
+            _state.doc.resolve(backward ? cursor.before() : cursor.after());
+        if ((backward ? neighbor.nodeBefore : neighbor.nodeAfter)
+                ?.isTextblock ==
+            true) {
+          final tr = _transactionFor(
+              backward
+                  ? OfficeInputAction.deleteBackward
+                  : OfficeInputAction.deleteForward,
+              (from: cursor.pos, to: cursor.pos),
+              null);
+          if (tr != null && tr.docChanged) {
+            event.preventDefault();
+            dispatch(tr);
+            return;
+          }
+        }
+      }
+    }
+    // Como no Word: Tab percorre células e acrescenta uma linha no fim;
+    // Shift+Tab navega para trás sem sair do documento.
     if (event.key == 'Tab' &&
         !event.ctrlKey &&
         !event.metaKey &&
@@ -824,6 +1093,15 @@ class OfficeEditorView {
     dispatch(transaction);
   }
 
+  /// Preserva o recorte original para plugins documentais: o ajuste da
+  /// colagem pode mesclar seu primeiro bloco com o parágrafo de destino.
+  void pasteSlice(Slice slice) {
+    dispatch(_state.tr
+      ..replaceSelection(slice)
+      ..setMeta('officePasteSlice', slice)
+      ..setMeta('officePasteFrom', _state.selection.from));
+  }
+
   // -- clipboard -------------------------------------------------------------
 
   /// Escreve o recorte na área de transferência. Devolve false quando não há
@@ -834,7 +1112,7 @@ class OfficeEditorView {
     if (selection.empty) return false;
     final data = event.clipboardData;
     if (data == null) return false;
-    final payload = _clipboard.serialize(selection.content());
+    final payload = _clipboard.serialize(copiedSelection());
     data.setData('text/plain', payload.text);
     data.setData('text/html', payload.html);
     return true;
@@ -879,7 +1157,7 @@ class OfficeEditorView {
       schema: _state.schema,
     );
     if (slice == null) return;
-    dispatch(_state.tr..replaceSelection(slice));
+    pasteSlice(slice);
   }
 
   void _handleBeforeInput(DomEvent event) {
@@ -984,7 +1262,13 @@ class OfficeEditorView {
       case OfficeInputAction.insertParagraph:
         if (!_isSafeCellRange(range.from, range.to)) return null;
         if (range.from != range.to) transaction.delete(range.from, range.to);
-        transaction.split(range.from);
+        // A remoção da seleção total cria um parágrafo obrigatório. A
+        // posição 0 antiga fica fora dele e não pode ser dividida.
+        final insertion = Selection.near(transaction.doc.resolve(
+            _clamp(transaction.mapping.map(range.from), transaction.doc)));
+        transaction.split(insertion.from);
+        selectionToInsertionEnd(transaction, transaction.steps.length - 1, -1);
+        return transaction;
       case OfficeInputAction.insertLineBreak:
         if (!_isSafeCellRange(range.from, range.to)) return null;
         final type = _state.schema.nodes['hardBreak'];
@@ -1027,8 +1311,16 @@ class OfficeEditorView {
           transaction.delete(deletion.from, deletion.to);
         }
     }
-    // A seleção segue o mapeamento da própria transação (é o que mantém o
-    // caret no lugar certo depois de uma edição que muda tamanhos).
+    // A inserção pode criar wrappers (por exemplo, um parágrafo ao
+    // substituir AllSelection). Mapear o início antigo nesse caso aponta
+    // para ANTES do texto novo. Use o fim efetivo da substituição, como
+    // Selection.replaceWith, para a próxima tecla continuar após o texto.
+    if (action == OfficeInputAction.insertText ||
+        action == OfficeInputAction.insertLineBreak) {
+      selectionToInsertionEnd(transaction, 0, -1);
+      return transaction;
+    }
+    // Apagamentos seguem a posição original mapeada.
     final mapped = transaction.mapping.map(range.from);
     transaction.setSelection(Selection.near(
         transaction.doc.resolve(_clamp(mapped, transaction.doc))));
@@ -1045,6 +1337,18 @@ class OfficeEditorView {
     if (!_containsNode(host, native.startContainer) ||
         !_containsNode(host, native.endContainer)) {
       return null;
+    }
+    // Ctrl+A usa os limites dos content boxes, inclusive quando o meio do
+    // documento está virtualizado. Não converta isso numa seleção parcial.
+    if (_state.selection is AllSelection) {
+      final surfaces = host.querySelectorAll('.$officeCssPrefix-page-content');
+      if (surfaces.isNotEmpty &&
+          native.startContainer == surfaces.first &&
+          native.startOffset == 0 &&
+          native.endContainer == surfaces.last &&
+          native.endOffset == surfaces.last.childNodes.length) {
+        return (from: 0, to: _state.doc.content.size);
+      }
     }
     final anchor =
         _positions.modelPositionAt(native.startContainer, native.startOffset);
@@ -1198,6 +1502,12 @@ class OfficeEditorView {
       end -= before!.nodeSize;
     }
     if (end <= 1) return null;
+    final resolved = _state.doc.resolve(end);
+    if (resolved.depth == 1 &&
+        resolved.parentOffset == 0 &&
+        _state.doc.resolve(resolved.before()).nodeBefore?.isTextblock == true) {
+      return (from: end - 2, to: end);
+    }
     return (from: end - 1, to: end);
   }
 
@@ -1210,6 +1520,12 @@ class OfficeEditorView {
       start += after!.nodeSize;
     }
     if (start >= docSize) return null;
+    final resolved = _state.doc.resolve(start);
+    if (resolved.depth == 1 &&
+        resolved.parentOffset == resolved.parent.content.size &&
+        _state.doc.resolve(resolved.after()).nodeAfter?.isTextblock == true) {
+      return (from: start, to: start + 2);
+    }
     return (from: start, to: start + 1);
   }
 
@@ -1222,8 +1538,7 @@ class OfficeEditorView {
         : resolved.parentOffset == resolved.parent.content.size;
   }
 
-  /// Move Tab/Shift+Tab entre celulas da tabela interna. Retorna true mesmo
-  /// nas bordas para que o browser nao tire o foco nem crie estrutura.
+  /// Move Tab/Shift+Tab entre células; Tab no fim cria a próxima linha.
   bool _moveAcrossTableCell({required bool backward}) {
     final context = _tableContextAt(_state.selection.head);
     if (context == null) return false;
@@ -1248,7 +1563,11 @@ class OfficeEditorView {
         .indexWhere((candidate) => candidate.position == context.cellStart);
     if (current < 0) return true;
     final next = current + (backward ? -1 : 1);
-    if (next < 0 || next >= cells.length) return true;
+    if (next < 0) return true;
+    if (next >= cells.length) {
+      tableAppendRow(_state, dispatch, tablePos: context.tableStart);
+      return true;
+    }
     final target = cells[next];
     final found =
         Selection.findFrom(_state.doc.resolve(target.position + 1), 1, true);

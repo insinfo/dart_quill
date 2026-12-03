@@ -86,8 +86,15 @@ class WpIndent {
   WpIndent mergedWith(WpIndent other) => WpIndent(
         leftTwips: other.leftTwips ?? leftTwips,
         rightTwips: other.rightTwips ?? rightTwips,
-        firstLineTwips: other.firstLineTwips ?? firstLineTwips,
-        hangingTwips: other.hangingTwips ?? hangingTwips,
+        // The first-line adjustment is one property with two encodings.
+        // An explicit firstLine (including zero) replaces inherited hanging;
+        // an explicit hanging replaces inherited firstLine. If both occur at
+        // the same level, OOXML gives hanging precedence.
+        firstLineTwips: other.hangingTwips != null
+            ? null
+            : other.firstLineTwips ?? firstLineTwips,
+        hangingTwips: other.hangingTwips ??
+            (other.firstLineTwips != null ? null : hangingTwips),
       );
 }
 
@@ -660,10 +667,34 @@ class WpParagraphAttributes {
   }
 }
 
+/// Envelope de um sumário de bloco. Os parágrafos são editáveis separadamente;
+/// o writer reagrupa os vizinhos pela chave e conserva as propriedades do SDT.
+class WpTocControl {
+  const WpTocControl(
+      {required this.key,
+      required this.shellXml,
+      this.sourceXml,
+      this.sourceContent});
+
+  final String key, shellXml;
+  final String? sourceXml, sourceContent;
+
+  Map<String, String> toJson() => {'key': key, 'shellXml': shellXml};
+
+  static WpTocControl? fromJson(Object? value) {
+    if (value is! Map ||
+        value['key'] is! String ||
+        value['shellXml'] is! String) return null;
+    return WpTocControl(
+        key: value['key'] as String, shellXml: value['shellXml'] as String);
+  }
+}
+
 class WpParagraph extends WpBlock {
   final WpParagraphProperties? properties;
   final WpParagraphAttributes? attributes;
   final List<WpInline> inlines;
+  final WpTocControl? tocControl;
 
   /// Hash do XML original do parágrafo (passthrough por parágrafo na F3).
   final String? sourceXml;
@@ -673,6 +704,7 @@ class WpParagraph extends WpBlock {
     this.attributes,
     required this.inlines,
     this.sourceXml,
+    this.tocControl,
   });
 
   String get text => inlines

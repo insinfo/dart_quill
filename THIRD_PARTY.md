@@ -43,15 +43,16 @@ de extensões é INSPIRADA no conceito do Tiptap (MIT), sem código portado.
 
 | Componente | Upstream | Licença | Onde neste repositório |
 |---|---|---|---|
-| Ícones de GUI do ONLYOFFICE (SVGs da ribbon) | <https://github.com/ONLYOFFICE/web-apps> (commit `1c8ca9987876bada73c0bde21367da09c0e1ed83`) | CC BY-SA 4.0 | `lib/assets/office_word_icons.css` (SVGs embutidos como `mask-image`), gerado por `tool/build_icon_css.dart` |
+| Quill Icons (fonte colorida da família `assets/icones2`) | Microsoft Fluent UI System Icons, vetores do CDR fornecido e desenhos do projeto | Origens mistas; Fluent sob MIT | `lib/assets/icons/quill/`, adaptador `lib/assets/office_word_icons.css` |
 
-Os **ícones** de interface do ONLYOFFICE são licenciados pela upstream sob
-Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0) —
-licença distinta da do código (AGPL-3.0), que segue NÃO incorporado (ver
-abaixo). A folha `office_word_icons.css` é obra derivada desses SVGs e permanece
-sob CC BY-SA 4.0, com atribuição no cabeçalho do CSS. O asset é opcional e
-substituível: o componente só referencia classes `dq-icon-*`, e quem
-preferir outra iconografia troca o stylesheet sem tocar no código.
+O editor usa a fonte TrueType externa `quill-icons.ttf`, sem SVGs embutidos
+no código ou no CSS. O manifesto distribuído em
+`lib/assets/icons/quill/manifest.json` registra a origem de cada símbolo;
+`lib/assets/icons/quill/licencas/` preserva as atribuições e o texto MIT do
+Fluent. A licença MIT não se estende aos vetores fornecidos em `assets/icones.cdr`.
+A conversão em fonte mantém a origem dos desenhos. O gerador
+`tool/build_icon_css.dart` empacota esses arquivos e preserva as classes
+`dq-icon-*` do editor.
 
 ## Métricas tipográficas incorporadas
 
@@ -65,6 +66,45 @@ normalizada para 1,15 em pelo gerador. Carlito é usada como substituta métrica
 de Calibri quando o documento declara essa família e não fornece uma face.
 Copyright 2013 The Carlito Project Authors, com Reserved Font Name “Carlito”.
 O texto integral da SIL OFL 1.1 acompanha a fonte no [upstream fixado](https://github.com/google/fonts/blob/2d85e20401920891efb7cd6272d6339685df2820/ofl/carlito/OFL.txt).
+
+### Variantes de peso e itálico das métricas de fallback
+
+As variantes Bold, Italic e BoldItalic de Arial/Times New Roman/Courier New
+são geradas, respectivamente, das famílias Liberation Sans/Serif/Mono
+[2.1.5](https://github.com/liberationfonts/liberation-fonts/releases/tag/2.1.5).
+As três variantes Carlito usam a mesma revisão Google Fonts fixada acima.
+São incorporadas apenas tabelas de métricas, não binários de fonte.
+`tool/gen_font_metrics.dart` aceita `--bold` e `--italic`, registra a variante
+correspondente e recusa geração duplicada. Os avanços vêm dos arquivos
+originais; Carlito mantém a normalização vertical descrita acima.
+
+Liberation: Digitized data copyright (c) 2010 Google Corporation, com nomes
+reservados Arimo, Tinos e Cousine; Copyright (c) 2012 Red Hat, Inc., com nome
+reservado Liberation. SIL OFL 1.1, reproduzida em
+[fontes/licenses/Liberation-OFL.txt](lib/src/office/document/fonts/licenses/Liberation-OFL.txt).
+Carlito: Copyright 2013 The Carlito Project Authors, nome reservado Carlito,
+SIL OFL 1.1, conforme upstream fixado acima.
+
+| Arquivo-fonte | SHA-256 |
+|---|---|
+| `LiberationMono-Bold.ttf` | `bd62a0672d0b9b6710b01df434c80ad54fa5f0835207eb7b17b7a761463067bb` |
+| `LiberationMono-BoldItalic.ttf` | `79451f3c09fe25116098853b7a2ca6e2436220ccc11af022979adbcf195be130` |
+| `LiberationMono-Italic.ttf` | `605c01c711b44480a7508d349dfbf3264e81fa43d69e61cfa7d10b86e764c4d1` |
+| `LiberationSans-Bold.ttf` | `788abee4c806d660e8aee46689dd8540cd4bb98da03dcc9d171ce3efd99a9173` |
+| `LiberationSans-BoldItalic.ttf` | `698da70fc191cc5f33ad4d6d3fe830fe4624b898ea2e3169955928b7c491f1ee` |
+| `LiberationSans-Italic.ttf` | `e5bae5c4cde31f22142753855f4f8fb86da6ff39955ed3c0a11248b0d16948b0` |
+| `LiberationSerif-Bold.ttf` | `d754ba427cfe0bca54ae052384baa8f842da5bd6550ad4da024ac441e7a7d5ce` |
+| `LiberationSerif-BoldItalic.ttf` | `f17db8af71e24d2066b587546021d4f0b296be389512b658dec3c09affeb11a7` |
+| `LiberationSerif-Italic.ttf` | `0e3dea9f8d613e006ccfa62201f33e265d19167bd0907725c3e145368b04fc2e` |
+| `Carlito-Bold.ttf` | `bb5d20f79b82599ec72983597437373a80f2d2085fa91fc144fd74e876a594db` |
+| `Carlito-BoldItalic.ttf` | `b32928186c119599e03ca6a1ffc680fdcb7fac95772f4b95d989cf6cd3861517` |
+| `Carlito-Italic.ttf` | `0b019225e58d702bfedcbd35c21696769f8ee115cb6343f84c2f240312450d1c` |
+
+Exemplo de regeneração (repetir por família/variante):
+
+```sh
+dart run tool/gen_font_metrics.dart 'times new roman' /caminho/LiberationSerif-Bold.ttf lib/src/office/document/fonts/metrics_data.dart --bold
+```
 
 ## Fontes examinadas apenas em auditoria — nenhum CÓDIGO incorporado
 

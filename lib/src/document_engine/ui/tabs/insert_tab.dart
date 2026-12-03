@@ -39,14 +39,19 @@ List<DomElement> buildInsertTab(RibbonContext ctx) {
       kit.row([
         menuButton(c, 'Folha de Rosto', 'Folha de Rosto', 'insert:cover',
             () => _coverEntries(c),
+            icon: 'blankpage', showLabel: true),
+      ]),
+      kit.row([
+        kit.button(
+            'Página em Branco',
+            'Página em Branco (insere uma página vazia)',
+            () => actions.insertBlankPage(c),
+            extraClass: 'dq-office-btn-labeled',
             icon: 'blankpage'),
       ]),
       kit.row([
-        kit.button('▤', 'Página em Branco (insere uma página vazia)',
-            () => actions.insertBlankPage(c),
-            extraClass: 'dq-office-btn-labeled', icon: 'blankpage'),
         kit.button(
-            '⤓┄',
+            'Quebra de Página',
             'Quebra de Página (o texto após o cursor vai para a próxima '
                 'página) — Ctrl+Enter',
             () => actions.insertPageBreak(c),
@@ -59,40 +64,46 @@ List<DomElement> buildInsertTab(RibbonContext ctx) {
     ]),
     kit.group('Ilustrações', [
       kit.row([
-        kit.button('🖼', 'Imagens (do arquivo)', () => pickAndInsertImage(c),
-            extraClass: 'dq-office-btn-labeled', icon: 'insertimage'),
+        kit.button(
+            'Imagens', 'Imagens (do arquivo)', () => pickAndInsertImage(c),
+            extraClass: 'dq-office-btn-labeled dq-office-btn-big',
+            icon: 'insertimage'),
       ]),
     ]),
     kit.group('Links', [
       kit.row([
-        kit.button('🔗', 'Link (inserir ou editar o hiperlink) — Ctrl+K',
+        kit.button('Link', 'Link (inserir ou editar o hiperlink) — Ctrl+K',
             () => openLinkDialog(c),
-            extraClass: 'dq-office-btn-labeled', icon: 'hyperlink'),
+            extraClass: 'dq-office-btn-labeled dq-office-btn-big',
+            icon: 'hyperlink'),
       ]),
     ]),
     kit.group('Cabeçalho e Rodapé', [
       kit.row([
         menuButton(c, 'Cabeçalho', 'Cabeçalho', 'insert:header',
             () => _regionEntries(c, header: true),
-            icon: 'editheader'),
+            icon: 'editheader', showLabel: true),
+      ]),
+      kit.row([
         menuButton(c, 'Rodapé', 'Rodapé', 'insert:footer',
             () => _regionEntries(c, header: false),
-            icon: 'menu-header'),
+            icon: 'menu-header', showLabel: true),
       ]),
       kit.row([
         menuButton(c, 'Número de Página', 'Número de Página',
             'insert:pagenumber', () => _pageNumberEntries(c),
-            icon: 'pagenum'),
+            icon: 'pagenum', showLabel: true),
       ]),
     ]),
     kit.group('Texto', [
       kit.row([
         kit.button(
-            '▭',
+            'Caixa de Texto',
             'Caixa de Texto (um quadro flutuante, na frente do texto — '
                 'o cursor entra nele)',
             () => insertTextBox(c),
-            extraClass: 'dq-office-btn-labeled',
+            extraClass:
+                'dq-office-btn-labeled dq-office-btn-big dq-office-btn-wide',
             icon: 'text'),
       ]),
     ]),
@@ -210,8 +221,10 @@ DomElement _symbolButton(RibbonContext ctx) {
   final c = ctx.controller;
   final kit = ctx.kit;
   final wrap = kit.el('span', 'dq-office-menuwrap');
-  wrap.append(kit.button('Ω', 'Símbolo', () => openSymbolGallery(c, wrap),
-      icon: 'symbol', extraClass: 'dq-office-btn-menu'));
+  wrap.append(kit.button('Símbolo', 'Símbolo', () => openSymbolGallery(c, wrap),
+      icon: 'symbol',
+      extraClass:
+          'dq-office-btn-menu dq-office-btn-labeled dq-office-btn-big'));
   return wrap;
 }
 
@@ -221,7 +234,7 @@ DomElement _tableGridButton(RibbonContext ctx) {
   final kit = ctx.kit;
   final wrap = kit.el('span', 'dq-office-menuwrap');
   const group = 'insert:table';
-  wrap.append(kit.button('⊞', 'Tabela', () {
+  wrap.append(kit.button('Tabela', 'Tabela', () {
     if (c.overlay.closeGroup(group)) return;
     c.overlay.open(
         group,
@@ -231,7 +244,10 @@ DomElement _tableGridButton(RibbonContext ctx) {
           actions.insertTable(c, rows, columns);
         }),
         anchor: wrap);
-  }, icon: 'inserttable', extraClass: 'dq-office-btn-menu'));
+  },
+      icon: 'inserttable',
+      extraClass:
+          'dq-office-btn-menu dq-office-btn-labeled dq-office-btn-big'));
   return wrap;
 }
 

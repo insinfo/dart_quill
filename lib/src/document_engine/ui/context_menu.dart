@@ -19,6 +19,7 @@ import 'dialogs/paragraph_dialog.dart';
 import 'menu.dart';
 import 'ribbon_actions.dart' as actions;
 import 'table_ops.dart' as table_ops;
+import 'table_of_contents.dart';
 
 const String officeContextMenuGroup = 'contextmenu';
 
@@ -41,6 +42,7 @@ class OfficeContextMenu {
     final state = controller.activeView.state;
     final hasSelection = !state.selection.empty;
     final inTable = table_ops.tableDepthOf(state) != null;
+    final object = actions.selectedObject(controller);
 
     return [
       OfficeMenuEntry(
@@ -68,6 +70,22 @@ class OfficeContextMenu {
         onSelect: () => actions.pasteInternal(controller),
       ),
       const OfficeMenuEntry.separator(),
+      if (officeCurrentToc(controller, atSelectionOnly: true) != null) ...[
+        OfficeMenuEntry(
+          label: 'Atualizar Campo',
+          detail: 'F9',
+          icon: 'contents-update',
+          onSelect: () => openUpdateTocDialog(controller),
+        ),
+        const OfficeMenuEntry.separator(),
+      ],
+      if (object?.node.type.name == 'textBox') ...[
+        OfficeMenuEntry(
+          label: 'Editar Texto',
+          onSelect: () => controller.textBoxSession.enter(object!.pos),
+        ),
+        const OfficeMenuEntry.separator(),
+      ],
       OfficeMenuEntry(
         label: 'Negrito',
         detail: 'Ctrl+B',
@@ -116,26 +134,30 @@ class OfficeContextMenu {
         OfficeMenuEntry(
           label: 'Inserir Linha Acima',
           icon: 'addcell',
-          onSelect: () => table_ops.tableInsertRow(
-              controller.activeView.state, controller.dispatch, controller.schema,
+          onSelect: () => table_ops.tableInsertRow(controller.activeView.state,
+              controller.dispatch, controller.schema,
               above: true),
         ),
         OfficeMenuEntry(
           label: 'Inserir Linha Abaixo',
-          onSelect: () => table_ops.tableInsertRow(
-              controller.activeView.state, controller.dispatch, controller.schema,
+          onSelect: () => table_ops.tableInsertRow(controller.activeView.state,
+              controller.dispatch, controller.schema,
               above: false),
         ),
         OfficeMenuEntry(
           label: 'Inserir Coluna à Esquerda',
           onSelect: () => table_ops.tableInsertColumn(
-              controller.activeView.state, controller.dispatch, controller.schema,
+              controller.activeView.state,
+              controller.dispatch,
+              controller.schema,
               before: true),
         ),
         OfficeMenuEntry(
           label: 'Inserir Coluna à Direita',
           onSelect: () => table_ops.tableInsertColumn(
-              controller.activeView.state, controller.dispatch, controller.schema,
+              controller.activeView.state,
+              controller.dispatch,
+              controller.schema,
               before: false),
         ),
         OfficeMenuEntry(
@@ -151,8 +173,8 @@ class OfficeContextMenu {
         ),
         OfficeMenuEntry(
           label: 'Excluir Tabela',
-          onSelect: () =>
-              table_ops.tableDelete(controller.activeView.state, controller.dispatch),
+          onSelect: () => table_ops.tableDelete(
+              controller.activeView.state, controller.dispatch),
         ),
       ],
     ];
@@ -164,9 +186,11 @@ class OfficeContextMenu {
 DomEventListener installContextMenu(
   OfficeWordController controller,
   DomElement surface,
-  OfficeContextMenu menu,
-) {
+  OfficeContextMenu menu, {
+  bool Function(DomEvent)? accepts,
+}) {
   void handler(DomEvent event) {
+    if (accepts != null && !accepts(event)) return;
     // Sem `preventDefault` o menu do browser aparece POR CIMA do nosso.
     event.preventDefault();
     final x = event is DomMouseEvent ? event.clientX : 0;

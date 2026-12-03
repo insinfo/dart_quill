@@ -33,6 +33,7 @@ library;
 import '../../office/document/docx/model.dart';
 import '../../office/document/docx/styles.dart';
 import 'snapshot.dart';
+import '../layout/layout_composer.dart' show LayoutComposer;
 
 /// As propriedades de um estilo que o editor pode EDITAR.
 ///
@@ -54,6 +55,20 @@ class OfficeStyleFormatting {
     this.lineTwips,
     this.lineRule,
   });
+
+  factory OfficeStyleFormatting.fromBlockStyle(Map f) => OfficeStyleFormatting(
+        family: f['family'] as String?,
+        sizePt: (f['sizePt'] as num?)?.toDouble(),
+        bold: f['bold'] as bool?,
+        align: f['align'] as String?,
+        indentTwips: (f['indentTwips'] as num?)?.toInt(),
+        rightIndentTwips: (f['rightIndentTwips'] as num?)?.toInt(),
+        firstLineIndentTwips: (f['firstLineIndentTwips'] as num?)?.toInt(),
+        spaceBeforeTwips: (f['spaceBeforeTwips'] as num?)?.toInt(),
+        spaceAfterTwips: (f['spaceAfterTwips'] as num?)?.toInt(),
+        lineTwips: (f['lineTwips'] as num?)?.toInt(),
+        lineRule: f['lineRule'] as String?,
+      );
 
   final String? family;
   final double? sizePt;
@@ -221,6 +236,39 @@ class OfficeStyleDefinition {
 class OfficeStyleCatalog {
   OfficeStyleCatalog._(this._byId, this._creationOrder);
 
+  /// Estilos iniciais de documentos criados no editor, iguais aos do DOCX.
+  factory OfficeStyleCatalog.newDocument() =>
+      OfficeStyleCatalog.fromStylesXml(newDocumentStylesXml());
+
+  // New PM/Quill documents use the compositor defaults until a style is
+  // explicitly assigned. A Word template with different defaults silently
+  // changes the entire document on its first save (UX-52).
+  static String newDocumentStylesXml() {
+    const family = LayoutComposer.defaultBaseFontFamily;
+    const size = LayoutComposer.defaultBaseFontSizePt;
+    final out = StringBuffer('<w:styles '
+        'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:docDefaults><w:rPrDefault><w:rPr>'
+        '<w:rFonts w:ascii="$family" w:hAnsi="$family"/>'
+        '<w:sz w:val="${(size * 2).round()}"/><w:szCs w:val="${(size * 2).round()}"/>'
+        '<w:color w:val="000000"/></w:rPr></w:rPrDefault>'
+        '<w:pPrDefault><w:pPr/></w:pPrDefault></w:docDefaults>'
+        '<w:style w:type="paragraph" w:default="1" w:styleId="Normal">'
+        '<w:name w:val="Normal"/><w:qFormat/></w:style>');
+    for (var level = 1; level <= 6; level++) {
+      final halfPoints =
+          (LayoutComposer.headingSizePt(level, size) * 2).round();
+      out.write('<w:style w:type="paragraph" w:styleId="Heading$level">'
+          '<w:name w:val="Título $level"/><w:aliases w:val="heading $level"/>'
+          '<w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>'
+          '<w:pPr><w:outlineLvl w:val="${level - 1}"/></w:pPr>'
+          '<w:rPr><w:b/><w:sz w:val="$halfPoints"/>'
+          '<w:szCs w:val="$halfPoints"/></w:rPr></w:style>');
+    }
+    out.write('</w:styles>');
+    return out.toString();
+  }
+
   final Map<String, OfficeStyleDefinition> _byId;
 
   /// A ordem de declaração no `styles.xml`. Empates de `uiPriority` na
@@ -230,6 +278,80 @@ class OfficeStyleCatalog {
 
   /// Estilos alterados/criados nesta sessão, na ordem em que foram tocados.
   final List<String> _edited = [];
+  final Map<String, OfficeStyleFormatting> _directFormatting = {};
+  OfficeStyleFormatting _defaults = const OfficeStyleFormatting();
+
+  /// As definições são imutáveis; as coleções mutáveis pertencem à cópia.
+  OfficeStyleCatalog copy() =>
+      OfficeStyleCatalog._(Map.of(_byId), List.of(_creationOrder))
+        .._edited.addAll(_edited)
+        .._directFormatting.addAll(_directFormatting)
+        .._defaults = _defaults;
+
+  Map<String, dynamic> toHistoryJson() => {
+        'edited': List.of(_edited),
+        'defaults': _defaults.toBlockStyle(),
+        'styles': [
+          for (final id in _creationOrder)
+            if (_byId[id] case final style?)
+              {
+                'id': id,
+                'name': style.name,
+                'type': style.type,
+                'basedOn': style.basedOn,
+                'uiPriority': style.uiPriority,
+                'inGallery': style.inGallery,
+                'isDefault': style.isDefault,
+                'formatting': style.formatting.toBlockStyle(),
+                'direct': _directFormatting[id]?.toBlockStyle(),
+                'preview': {
+                  'family': style.preview.family,
+                  'sizePt': style.preview.sizePt,
+                  'bold': style.preview.bold,
+                  'italic': style.preview.italic,
+                  'underline': style.preview.underline,
+                  'color': style.preview.color,
+                  'align': style.preview.align,
+                },
+              },
+        ],
+      };
+
+  factory OfficeStyleCatalog.fromHistoryJson(dynamic json) {
+    final byId = <String, OfficeStyleDefinition>{};
+    final direct = <String, OfficeStyleFormatting>{};
+    for (final raw in json['styles'] as List) {
+      final f = raw['formatting'] as Map;
+      final p = raw['preview'] as Map;
+      final id = raw['id'] as String;
+      direct[id] =
+          OfficeStyleFormatting.fromBlockStyle(raw['direct'] as Map? ?? f);
+      byId[id] = OfficeStyleDefinition(
+        id: id,
+        name: raw['name'] as String,
+        type: raw['type'] as String,
+        basedOn: raw['basedOn'] as String?,
+        uiPriority: (raw['uiPriority'] as num).toInt(),
+        inGallery: raw['inGallery'] as bool,
+        isDefault: raw['isDefault'] as bool,
+        formatting: OfficeStyleFormatting.fromBlockStyle(f),
+        preview: OfficeStylePreview(
+          family: p['family'] as String?,
+          sizePt: (p['sizePt'] as num?)?.toDouble(),
+          bold: p['bold'] as bool,
+          italic: p['italic'] as bool,
+          underline: p['underline'] as bool,
+          color: p['color'] as String?,
+          align: p['align'] as String?,
+        ),
+      );
+    }
+    return OfficeStyleCatalog._(byId, byId.keys.toList())
+      .._edited.addAll((json['edited'] as List).cast<String>())
+      .._directFormatting.addAll(direct)
+      .._defaults = OfficeStyleFormatting.fromBlockStyle(
+          json['defaults'] as Map? ?? const {});
+  }
 
   /// Constrói o catálogo a partir do `styles.xml` já parseado.
   factory OfficeStyleCatalog.fromStyleSheet(WpStyleSheet sheet) {
@@ -239,7 +361,19 @@ class OfficeStyleCatalog {
       order.add(entry.key);
       byId[entry.key] = _definitionOf(sheet, entry.value);
     }
-    return OfficeStyleCatalog._(byId, order);
+    final catalog = OfficeStyleCatalog._(byId, order);
+    catalog._defaults = _definitionOf(
+            WpStyleSheet(
+                docDefaultsRun: sheet.docDefaultsRun,
+                docDefaultsParagraph: sheet.docDefaultsParagraph),
+            const WpStyle(id: '', type: 'paragraph'))
+        .formatting;
+    for (final style in sheet.byId.values) {
+      catalog._directFormatting[style.id] =
+          _definitionOf(WpStyleSheet(byId: {style.id: style}), style)
+              .formatting;
+    }
+    return catalog;
   }
 
   factory OfficeStyleCatalog.fromStylesXml(String xml) =>
@@ -329,11 +463,73 @@ class OfficeStyleCatalog {
   /// Grava (ou cria) a definição de um estilo. O id é imutável: renomear é
   /// [rename], que troca só o `w:name`.
   void upsert(OfficeStyleDefinition definition) {
-    if (!_byId.containsKey(definition.id)) {
-      _creationOrder.add(definition.id);
+    if (definition.basedOn == definition.id ||
+        isBasedOn(definition.basedOn, definition.id)) {
+      throw ArgumentError('A base de um estilo não pode formar um ciclo.');
     }
+    final old = _byId[definition.id];
+    final before = old?.formatting.toBlockStyle() ??
+        (_byId[definition.basedOn]?.formatting ?? _defaults).toBlockStyle();
+    final after = definition.formatting.toBlockStyle();
+    final direct = Map<String, dynamic>.of(
+        _directFormatting[definition.id]?.toBlockStyle() ?? const {});
+    for (final key in {...before.keys, ...after.keys}) {
+      if (before[key] == after[key]) continue;
+      if (after.containsKey(key)) {
+        direct[key] = after[key];
+      } else {
+        direct.remove(key);
+      }
+    }
+    if (old == null) _creationOrder.add(definition.id);
+    _directFormatting[definition.id] =
+        OfficeStyleFormatting.fromBlockStyle(direct);
     _byId[definition.id] = definition;
     _touch(definition.id);
+    _resolveFormatting();
+  }
+
+  /// Inclui bases indiretas e termina mesmo em arquivos com ciclos antigos.
+  bool isBasedOn(String? id, String ancestor) {
+    final seen = <String>{};
+    while (id != null && seen.add(id)) {
+      final base = _byId[id]?.basedOn;
+      if (base == ancestor) return true;
+      id = base;
+    }
+    return false;
+  }
+
+  void _resolveFormatting() {
+    final done = <String, OfficeStyleFormatting>{};
+    final visiting = <String>{};
+    OfficeStyleFormatting resolve(String id) {
+      if (done[id] case final value?) return value;
+      final style = _byId[id];
+      if (style == null || !visiting.add(id)) return _defaults;
+      final base = style.basedOn == null ? _defaults : resolve(style.basedOn!);
+      final value = OfficeStyleFormatting.fromBlockStyle({
+        ...base.toBlockStyle(),
+        ...?_directFormatting[id]?.toBlockStyle(),
+      });
+      visiting.remove(id);
+      return done[id] = value;
+    }
+
+    for (final id in _creationOrder) {
+      final style = _byId[id]!;
+      final f = resolve(id);
+      _byId[id] = style.copyWith(
+          formatting: f,
+          preview: OfficeStylePreview(
+              family: f.family,
+              sizePt: f.sizePt,
+              bold: f.bold ?? false,
+              italic: style.preview.italic,
+              underline: style.preview.underline,
+              color: style.preview.color,
+              align: f.align));
+    }
   }
 
   void rename(String id, String name) {
@@ -383,8 +579,10 @@ class OfficeStyleCatalog {
   String patchStylesXml(String xml) {
     var result = xml;
     for (final id in _edited) {
-      final style = _byId[id];
-      if (style == null) continue;
+      final resolved = _byId[id];
+      if (resolved == null) continue;
+      final style = resolved.copyWith(
+          formatting: _directFormatting[id] ?? resolved.formatting);
       final span = _spanOfStyle(result, id);
       if (span == null) {
         result = _insertStyle(result, style);

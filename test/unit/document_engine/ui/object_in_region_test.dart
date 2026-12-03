@@ -232,7 +232,8 @@ void main() {
 
       expect(editor.textBoxSession.isActive, isTrue,
           reason: 'a caixa do cabeçalho é editável como a do corpo');
-      expect(editor.textBoxSession.ownerView, same(editor.headerFooter.regionView),
+      expect(
+          editor.textBoxSession.ownerView, same(editor.headerFooter.regionView),
           reason: 'a caixa vive no documento da REGIÃO; gravar no corpo '
               'escreveria por cima de outro nó');
       expect(host.querySelectorAll('.dq-office-tb-surface'), hasLength(1));
@@ -277,8 +278,8 @@ void main() {
     /// Editá-la é edição de rodapé como qualquer outra, e todo o vocabulário
     /// de tabela tem de valer ali.
     PMNode footerWithTable() {
-      PMNode cell(String text) => schema.node(
-          'tableCell', null, Fragment.from([paragraph(text)]));
+      PMNode cell(String text) =>
+          schema.node('tableCell', null, Fragment.from([paragraph(text)]));
       return schema.node(
           'doc',
           null,
@@ -347,8 +348,7 @@ void main() {
   });
 
   group('moldura da região', () {
-    test('a área do cabeçalho vai da BORDA da folha até a linha divisória',
-        () {
+    test('a área do cabeçalho vai da BORDA da folha até a linha divisória', () {
       final editor = mount(withRegions: true);
       editor.headerFooter.enter(header: true, pageIndex: 0);
 
@@ -359,10 +359,10 @@ void main() {
 
       final frameTop = _pxOf(frameStyle, 'top');
       final surfaceTop = _pxOf(surfaceStyle, 'top');
-      // A superfície EDITÁVEL começa onde o conteúdo é composto (a distância
-      // do cabeçalho); a moldura começa no topo do papel — era exatamente
-      // esta faixa que ficava de fora do tracejado.
-      expect(surfaceTop, greaterThan(frameTop));
+      // A superfície inclui a margem superior para não recortar caixas
+      // flutuantes acima da primeira linha. Padding mantém o texto no lugar.
+      expect(surfaceTop, frameTop);
+      expect(_pxOf(surfaceStyle, 'padding-top'), greaterThan(0));
       expect(frameTop, 0.0);
       expect(
         _pxOf(frameStyle, 'height'),
@@ -377,8 +377,7 @@ void main() {
       final frame = host.querySelector('.dq-office-hf-frame')!;
       final surface = host.querySelector('.dq-office-hf-surface')!;
       final frameStyle = frame.getAttribute('style')!;
-      final pageHeightPx =
-          editor.pageSetup.heightTwips * editor.pxPerTwip;
+      final pageHeightPx = editor.pageSetup.heightTwips * editor.pxPerTwip;
 
       expect(_pxOf(frameStyle, 'top'),
           closeTo(_pxOf(surface.getAttribute('style')!, 'top'), 0.2));

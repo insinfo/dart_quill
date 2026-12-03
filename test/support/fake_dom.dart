@@ -566,6 +566,18 @@ class FakeDomNode implements DomNode {
 }
 
 class FakeDomElement extends FakeDomNode implements DomElement {
+  @override
+  bool get checked => hasAttribute('checked');
+
+  @override
+  set checked(bool value) {
+    if (value) {
+      setAttribute('checked', 'checked');
+    } else {
+      removeAttribute('checked');
+    }
+  }
+
   FakeDomElement(String tagName, {FakeDomDocument? document})
       : _ownerDocument = document ?? FakeDomDocument(),
         _tagName = tagName.toUpperCase(),
@@ -1217,6 +1229,7 @@ class FakeDomMouseEvent extends FakeDomEvent implements DomMouseEvent {
     DomNode? target,
     this.dataTransfer,
     this.clientX = 0,
+    this.button = 0,
     this.clientY = 0,
     this.detail = 1,
     this.altKey = false,
@@ -1229,6 +1242,8 @@ class FakeDomMouseEvent extends FakeDomEvent implements DomMouseEvent {
   final DomDataTransfer? dataTransfer;
   @override
   final num clientX;
+  @override
+  final int button;
   @override
   final num clientY;
   @override

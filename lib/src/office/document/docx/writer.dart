@@ -18,8 +18,8 @@ class DocxWriter {
   /// Gera o `document.xml` completo.
   static String buildDocumentXml(DocxFile file) {
     final buffer = StringBuffer(file.documentBodyPrefix);
-    for (final block in file.document.body) {
-      buffer.write(serializeBlock(block));
+    for (final xml in serializeBlockGroups(file.document.body)) {
+      buffer.write(xml);
     }
     final section = file.document.section;
     if (section != null) {
@@ -34,8 +34,8 @@ class DocxWriter {
   static Future<String> buildDocumentXmlAsync(DocxFile file) async {
     final buffer = StringBuffer(file.documentBodyPrefix);
     final slice = Stopwatch()..start();
-    for (final block in file.document.body) {
-      buffer.write(serializeBlock(block));
+    for (final xml in serializeBlockGroups(file.document.body)) {
+      buffer.write(xml);
       if (slice.elapsedMilliseconds >= 16) {
         await Future<void>.delayed(Duration.zero);
         slice
@@ -102,6 +102,38 @@ class DocxWriter {
       );
 
   // ---- Blocos ----
+
+  /// Reconstitui controles de sumário a partir de seus parágrafos editáveis.
+  /// Nunca usa o texto original quando algum dos parágrafos foi alterado.
+  static Iterable<String> serializeBlockGroups(List<WpBlock> blocks) sync* {
+    for (var i = 0; i < blocks.length; i++) {
+      final block = blocks[i];
+      final control = block is WpParagraph ? block.tocControl : null;
+      if (control == null) {
+        yield serializeBlock(block);
+        continue;
+      }
+      final content = StringBuffer(serializeBlock(block));
+      while (i + 1 < blocks.length &&
+          blocks[i + 1] is WpParagraph &&
+          (blocks[i + 1] as WpParagraph).tocControl?.key == control.key) {
+        content.write(serializeBlock(blocks[++i]));
+      }
+      final xml = content.toString();
+      if (control.sourceXml != null && xml == control.sourceContent) {
+        yield control.sourceXml!;
+      } else {
+        final root = XmlDocument.parse(control.shellXml).rootElement;
+        final target = root.firstChild('w:sdtContent')!;
+        target.children.clear();
+        for (final child
+            in XmlDocument.parse('<root>$xml</root>').rootElement.children) {
+          target.add(child.copy());
+        }
+        yield root.toXmlString();
+      }
+    }
+  }
 
   static String serializeBlock(WpBlock block) => switch (block) {
         WpParagraph p => p.sourceXml ?? serializeParagraph(p),
@@ -622,8 +654,8 @@ class DocxWriter {
     if (cell.blocks.isEmpty) {
       buffer.write('<w:p/>');
     } else {
-      for (final block in cell.blocks) {
-        buffer.write(serializeBlock(block));
+      for (final xml in serializeBlockGroups(cell.blocks)) {
+        buffer.write(xml);
       }
     }
     buffer.write('</w:tc>');

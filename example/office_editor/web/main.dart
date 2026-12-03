@@ -45,7 +45,7 @@ void main() {
       progressivePagination: OfficeProgressivePagination(),
       // Fontes REAIS, se a aplicação tiver alguma para servir. Sem isto o
       // editor mede pela métrica compatível mais próxima — que é o padrão e
-      // continua correto; ver `_fetchFont`.
+      // é aproximado; ver `_fetchFont`.
       fontLoader: _fetchFont,
     ),
   );

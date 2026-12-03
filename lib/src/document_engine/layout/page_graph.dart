@@ -273,10 +273,17 @@ class ResolvedRunStyle {
     this.underline = false,
     this.strike = false,
     this.color = '#000000',
+    this.backgroundColor,
     this.link,
     this.letterSpacingTwips = 0,
+    this.scriptBaseSizePt,
+    this.baselineShiftPt = 0,
   });
 
+  /// The source size remains in the model; script glyphs use [sizePt].
+  /// Preserve the original line metrics and a positive-up baseline shift.
+  final double? scriptBaseSizePt;
+  final double baselineShiftPt;
   final String family;
   final double sizePt;
   final bool bold;
@@ -284,6 +291,7 @@ class ResolvedRunStyle {
   final bool underline;
   final bool strike;
   final String color;
+  final String? backgroundColor;
   final String? link;
 
   /// Espaçamento adicional após cada caractere (`w:rPr/w:spacing`), em

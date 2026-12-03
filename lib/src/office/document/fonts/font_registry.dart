@@ -14,11 +14,12 @@ class FontRegistry {
   static final FontRegistry instance = FontRegistry._();
 
   final Map<String, FontMetrics> _byFamily = <String, FontMetrics>{};
+  final Map<(String, bool, bool), FontMetrics> _byVariant = {};
 
-  /// Cache por string crua de `element.font` — o layout chama [lookup] uma vez
+  /// Cache por família crua, peso e itálico — o layout chama [lookup] uma vez
   /// por elemento (centenas de milhares por render em docs grandes), quase
   /// sempre com a mesma família ("Arial"); evita renormalizar a cada chamada.
-  final Map<String?, FontMetrics?> _lookupCache = <String?, FontMetrics?>{};
+  final Map<(String?, bool, bool), FontMetrics?> _lookupCache = {};
   final Map<String?, List<String>> _fallbackStackCache =
       <String?, List<String>>{};
   final Map<String, String> _aliases = <String, String>{
@@ -70,23 +71,29 @@ class FontRegistry {
     data.registerEmbeddedFonts(this);
   }
 
-  /// Registra métricas para uma família (nome normalizado internamente).
-  void register(String family, FontMetrics metrics) {
+  /// Registra métricas de uma variante (nome da família normalizado internamente).
+  void register(String family, FontMetrics metrics,
+      {bool bold = false, bool italic = false}) {
     // Defaults must exist *before* a caller override is applied. Previously a
     // registerTtf('Calibri', ...) performed before the first lookup was
     // silently replaced when the lazy embedded table initialized later.
     // _ensureInit marks the registry initialized before calling the generated
     // registrations, so this is recursion-safe for those registrations too.
     _ensureInit();
-    _byFamily[_normalize(family)] = metrics;
+    if (bold || italic) {
+      _byVariant[(_normalize(family), bold, italic)] = metrics;
+    } else {
+      _byFamily[_normalize(family)] = metrics;
+    }
     _generation++;
     _lookupCache.clear();
     _fallbackStackCache.clear();
   }
 
   /// Registra métricas a partir dos bytes de um TTF/OTF (upload do usuário).
-  void registerTtf(String family, Uint8List bytes) {
-    register(family, parseTtfMetrics(bytes));
+  void registerTtf(String family, Uint8List bytes,
+      {bool bold = false, bool italic = false}) {
+    register(family, parseTtfMetrics(bytes), bold: bold, italic: italic);
   }
 
   /// Define que [family] usa as métricas de [target].
@@ -150,25 +157,26 @@ class FontRegistry {
     return _resolvedFamilyKey(family) ?? _defaultFamily;
   }
 
-  /// Métricas da família ou `null` quando não há métricas nem alias — nesse
-  /// caso o layout usa o fallback do canvas (`ctx.measureText`).
-  FontMetrics? lookup(String? family) {
-    final FontMetrics? cached = _lookupCache[family];
-    if (cached != null || _lookupCache.containsKey(family)) {
+  /// Métricas da variante solicitada, com fallback para a face regular.
+  /// Retorna `null` quando não há família nem alias conhecido.
+  FontMetrics? lookup(String? family,
+      {bool bold = false, bool italic = false}) {
+    final cacheKey = (family, bold, italic);
+    final FontMetrics? cached = _lookupCache[cacheKey];
+    if (cached != null || _lookupCache.containsKey(cacheKey)) {
       return cached;
     }
-    final FontMetrics? result = _resolve(family);
-    _lookupCache[family] = result;
+    final FontMetrics? result = _resolve(family, bold: bold, italic: italic);
+    _lookupCache[cacheKey] = result;
     return result;
   }
 
-  FontMetrics? _resolve(String? family) {
+  FontMetrics? _resolve(String? family,
+      {required bool bold, required bool italic}) {
     _ensureInit();
-    if (family == null || family.isEmpty) {
-      return _byFamily[_defaultFamily];
-    }
     final key = _resolvedFamilyKey(family);
-    return key == null ? null : _byFamily[key];
+    if (key == null) return null;
+    return _byVariant[(key, bold, italic)] ?? _byFamily[key];
   }
 
   String? _resolvedFamilyKey(String? family) {
@@ -176,7 +184,8 @@ class FontRegistry {
     var key = _normalize(family);
     final visited = <String>{};
     while (visited.add(key)) {
-      if (_byFamily.containsKey(key)) return key;
+      if (_byFamily.containsKey(key) ||
+          _byVariant.keys.any((variant) => variant.$1 == key)) return key;
       final target = _aliases[key];
       if (target == null) return null;
       key = target;

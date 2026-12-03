@@ -16,6 +16,7 @@ import 'package:test/test.dart';
 import 'package:dart_quill/dart_quill_office.dart';
 import 'package:dart_quill/src/document_engine/ui/ribbon_actions.dart'
     as actions;
+import 'package:dart_quill/src/document_engine/ui/dialogs/page_setup_dialog.dart';
 import 'package:dart_quill/src/platform/dom.dart';
 
 import '../../../support/fake_dom.dart';
@@ -292,6 +293,50 @@ void main() {
   });
 
   group('a geometria não perde campos', () {
+    for (final useDialog in [false, true]) {
+      test('${useDialog ? 'diálogo' : 'margens'} preserva colunas, grade e decoração', () {
+        final editor = mount();
+        actions.setWatermarkText(editor, 'MINUTA');
+        actions.setPageColor(editor, '#eaf3fb');
+        actions.setPageBorder(editor, style: 'double', sizeEighths: 12);
+        editor.setPageSetup(editor.pageSetup.copyWith(
+          columnCount: 2,
+          columnSpacingTwips: 400,
+          documentGridType: 'lines',
+          documentGridLinePitchTwips: 360,
+          pageBorderSpacePt: 17,
+        ));
+        final before = editor.pageSetup;
+        if (useDialog) {
+          editor.setPageSetup(officePageSetupFromForm({'marginTop': '3,00'}, before)!);
+        } else {
+          actions.setMarginsTwips(editor, top: 1701, bottom: 1418, left: 1701, right: 1701);
+        }
+        final after = editor.pageSetup;
+        expect(after.marginTopTwips, 1701);
+        expect(after.columnCount, 2);
+        expect(after.columnSpacingTwips, 400);
+        expect(after.documentGridType, 'lines');
+        expect(after.documentGridLinePitchTwips, 360);
+        expect(after.pageColor, before.pageColor);
+        expect(after.watermark, same(before.watermark));
+        expect(after.pageBorders, same(before.pageBorders));
+        expect(after.pageBorderSpacePt, 17);
+        expect(after.headerDistanceTwips, before.headerDistanceTwips);
+        expect(after.footerDistanceTwips, before.footerDistanceTwips);
+        final snapshot = OfficeDocxCodec(schema: schema)
+            .import(editor.exportDocx()).snapshot;
+        final reopened = OfficeDocxCodec.pageSetupOf(snapshot);
+        expect(reopened.marginTopTwips, 1701);
+        expect(reopened.columnCount, 2);
+        expect(reopened.columnSpacingTwips, 400);
+        expect(reopened.documentGridType, 'lines');
+        expect(reopened.documentGridLinePitchTwips, 360);
+        expect(reopened.pageBorders?.top?.style, 'double');
+        expect(reopened.pageBorderSpacePt, 17);
+      });
+    }
+
     test('trocar papel/orientação PRESERVA o chrome da folha', () {
       final editor = mount();
       actions.setWatermarkText(editor, 'MINUTA');

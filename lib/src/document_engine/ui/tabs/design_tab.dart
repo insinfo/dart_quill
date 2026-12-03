@@ -36,13 +36,13 @@ List<DomElement> buildDesignTab(RibbonContext ctx) {
   return [
     kit.group('Plano de Fundo da Página', [
       kit.row([
-        menuButton(c, '≋', 'Marca-d\'Água', 'design:watermark',
+        menuButton(c, 'Marca-d\'Água', 'Marca-d\'Água', 'design:watermark',
             () => _watermarkEntries(c),
-            icon: 'watermark'),
+            icon: 'watermark', extraClass: 'dq-office-menuwrap-big'),
         _pageColorButton(ctx),
-        menuButton(c, '▢', 'Bordas de Página', 'design:pageborders',
+        menuButton(c, 'Bordas de Página', 'Bordas de Página', 'design:pageborders',
             () => _pageBorderEntries(c),
-            icon: 'border-all'),
+            icon: 'border-all', extraClass: 'dq-office-menuwrap-big'),
       ]),
     ]),
   ];
@@ -134,7 +134,7 @@ DomElement _pageColorButton(RibbonContext ctx) {
   final c = ctx.controller;
   final kit = ctx.kit;
   const group = 'design:pagecolor';
-  final wrap = kit.el('span', 'dq-office-menuwrap');
+  final wrap = kit.el('span', 'dq-office-menuwrap dq-office-menuwrap-big');
 
   DomElement buildPalette() {
     final palette = kit.el('div', 'dq-office-palette');
@@ -161,10 +161,11 @@ DomElement _pageColorButton(RibbonContext ctx) {
     return palette;
   }
 
-  wrap.append(kit.button('▤', 'Cor da Página', () {
+  wrap.append(kit.button('Cor da Página', 'Cor da Página', () {
     if (c.overlay.closeGroup(group)) return;
     c.overlay.open(group, buildPalette(), anchor: wrap);
-  }));
+  }, icon: 'paracolor',
+      extraClass: 'dq-office-btn-menu dq-office-btn-labeled'));
   return wrap;
 }
 

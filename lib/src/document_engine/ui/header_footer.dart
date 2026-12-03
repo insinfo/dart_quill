@@ -33,10 +33,14 @@ library;
 
 import '../../platform/dom.dart';
 import '../layout/dom_renderer.dart';
+import '../layout/dom_position_map.dart';
 import '../layout/layout_composer.dart';
 import '../layout/page_graph.dart';
 import '../model/index.dart';
 import '../state/index.dart';
+import '../history/history.dart' show closeHistory;
+import '../office/style_catalog.dart';
+import 'ribbon_actions.dart' show retargetCatalogStyles;
 import '../view/editor_view.dart';
 import '../view/extension.dart';
 import 'controller.dart';
@@ -82,6 +86,11 @@ class OfficeHeaderFooterSession {
   bool _active = false;
   bool _isHeader = true;
   int _pageIndex = 0;
+  int? _bodyAnchor;
+  PageGraph? _anchorGraph;
+  bool _anchorPending = false;
+  bool _restoreFocusAfterPagination = false;
+  bool _revealAfterPagination = false;
   OfficeRegionRef? _ref;
   PMNode? _mountedDoc;
 
@@ -91,14 +100,24 @@ class OfficeHeaderFooterSession {
   /// nunca dispararia a repaginação.
   bool _pendingRecompose = false;
 
+  // Estado de edição (incluindo histórico) pertence à região, não à view
+  // descartável. A página não faz parte da chave: páginas que repetem o
+  // mesmo cabeçalho compartilham conteúdo e histórico.
+  final Map<String, EditorState> _regionStates = {};
+  String _stateKey(OfficeRegionRef ref) =>
+      '${ref.isHeader ? 'header' : 'footer'}:${ref.variant ?? 'default'}';
+
   OfficeEditorView? _regionView;
+  (int, int, int)? _layoutKey;
   DomElement? _surface;
   DomElement? _frame;
   DomElement? _label;
+  DomElement? _coveredRegion;
 
   bool get isActive => _active;
   bool get isHeader => _isHeader;
   int get pageIndex => _pageIndex;
+  int? get bodyAnchor => _active ? _bodyAnchor : null;
 
   /// A view da região — a MESMA classe do corpo, outra raiz. Null fora do
   /// modo.
@@ -150,7 +169,21 @@ class OfficeHeaderFooterSession {
     if (target == null || !_isInside(target, controller.view.host)) {
       return false;
     }
+    const positions = OfficeDomPositionMap();
+    final range = event is DomMouseEvent
+        ? controller.adapter.caretRangeFromPoint(event.clientX, event.clientY)
+        : null;
+    final pos =
+        range != null && _isInside(range.startContainer, controller.view.host)
+            ? positions.modelPositionAt(range.startContainer, range.startOffset)
+            : positions.modelPositionAt(target, 0);
     exit();
+    final view = controller.view;
+    if (pos != null && pos >= 0 && pos <= view.state.doc.content.size) {
+      view.dispatch(view.state.tr
+        ..setSelection(Selection.near(view.state.doc.resolve(pos))));
+    }
+    view.focus();
     return true;
   }
 
@@ -215,10 +248,23 @@ class OfficeHeaderFooterSession {
     final page = pageIndex.clamp(0, pages.length - 1);
     if (_active && _isHeader == header && _pageIndex == page) return;
 
+    controller.textBoxSession.exit();
     _commit(recompose: false);
     _disposeRegionView();
     _isHeader = header;
     _pageIndex = page;
+    final graph = controller.view.pageGraph;
+    _bodyAnchor = pages[page].signature.firstBlockOffset + 1;
+    for (final entry in graph.positionMap.entries) {
+      if (entry.pageIndex == page) {
+        _bodyAnchor = entry.docPosStart;
+        break;
+      }
+    }
+    _anchorGraph = graph;
+    _anchorPending = false;
+    _restoreFocusAfterPagination = false;
+    _revealAfterPagination = false;
     // Suspender o corpo ANTES de montar a região: a reprojeção do corpo
     // reescreve a seleção nativa nele, e fazê-la depois roubaria o foco que
     // acabamos de dar à região.
@@ -226,6 +272,7 @@ class OfficeHeaderFooterSession {
       _active = true;
       controller.setBodyEditingSuspended(true);
     }
+    controller.view.pinDocumentPosition(_bodyAnchor);
     _mountRegion();
     reposition();
     onChanged();
@@ -241,17 +288,22 @@ class OfficeHeaderFooterSession {
   /// `contenteditable` às páginas.
   void exit() {
     if (!_active) return;
+    controller.textBoxSession.exit();
     _active = false;
     // Devolver o `contenteditable` primeiro custa UMA reprojeção barata; na
     // ordem inversa, a repaginação do commit produziria páginas ainda
     // travadas e obrigaria a uma segunda projeção logo depois.
     controller.setBodyEditingSuspended(false);
+    controller.view.pinDocumentPosition(null);
     _commit(recompose: true);
     _disposeRegionView();
     _ref = null;
     _mountedDoc = null;
     onChanged();
   }
+
+  /// Atualiza o grafo usado pelo PDF sem encerrar a edição da região.
+  void flush() => _commit(recompose: true);
 
   /// Encerra a sessão SEM gravar — é o caminho de `openDocument`/`dispose`,
   /// onde a região que estava sendo editada deixou de existir.
@@ -261,6 +313,23 @@ class OfficeHeaderFooterSession {
     _ref = null;
     _mountedDoc = null;
     _disposeRegionView();
+    _regionStates.clear();
+  }
+
+  /// Estilos globais também atualizam os estados de regiões fechadas.
+  /// Sem isso, reabrir depois descartaria seu histórico por divergência de doc.
+  void retargetStoredStyles(
+      OfficeStyleCatalog before, OfficeStyleCatalog after) {
+    final currentKey = _ref == null ? null : _stateKey(_ref!);
+    for (final key in _regionStates.keys.toList()) {
+      if (_active && key == currentKey) continue;
+      final state = _regionStates[key]!;
+      final tr = state.tr;
+      retargetCatalogStyles(controller, tr, before, after);
+      if (tr.docChanged) {
+        _regionStates[key] = state.apply(tr..setMeta('addToHistory', false));
+      }
+    }
   }
 
   // -- geometria --------------------------------------------------------------
@@ -273,12 +342,46 @@ class OfficeHeaderFooterSession {
   /// superfície tem de passar a editar essa.
   void reposition() {
     if (!_active) return;
+    final graph = controller.view.pageGraph;
+    if (!identical(graph, _anchorGraph) && _bodyAnchor != null) {
+      _anchorGraph = graph;
+      _revealAfterPagination = true;
+      final entries = graph.positionMap.entries;
+      final ready = !graph.isPartial ||
+          (entries.isNotEmpty && entries.last.docPosEnd >= _bodyAnchor!);
+      if (!ready) {
+        if (!_anchorPending) {
+          _restoreFocusAfterPagination =
+              controller.adapter.hasFocus(controller.activeView.host);
+        }
+        _anchorPending = true;
+      } else {
+        _pageIndex = graph.positionMap.pageOf(_bodyAnchor!);
+        _anchorPending = false;
+        _surface?.setAttribute('data-dq-office-region-page', '$_pageIndex');
+      }
+    }
     final current = controller.regionForPage(_pageIndex, isHeader: _isHeader);
     final previous = _ref;
-    if (previous != null && !current.sameTarget(previous)) {
+    if (!_anchorPending && previous != null && !current.sameTarget(previous)) {
+      controller.textBoxSession.exit();
       _commit(recompose: false);
       _disposeRegionView();
       _mountRegion();
+    }
+    final regionSetup = _regionSetup();
+    final layoutKey = (
+      regionSetup.widthTwips,
+      regionSetup.marginLeftTwips,
+      regionSetup.marginRightTwips
+    );
+    if (_regionView != null && _layoutKey != layoutKey) {
+      final oldKey = _layoutKey;
+      _layoutKey = layoutKey;
+      if (!_regionView!.reconfigureLayout(LayoutComposer(
+          setup: regionSetup, fonts: controller.fontLibrary.fontSet))) {
+        _layoutKey = oldKey;
+      }
     }
     final surface = _surface;
     final frame = _frame;
@@ -287,7 +390,14 @@ class OfficeHeaderFooterSession {
     final setup = _setupOfPage();
     final px = controller.pxPerTwip;
     final band = _bandTwips(setup);
-    final pageElement = _pageElementFor(_pageIndex);
+    final pageElement = _anchorPending ? null : _pageElementFor(_pageIndex);
+    final projected = pageElement
+        ?.querySelector('.$officeCssPrefix-${_isHeader ? 'header' : 'footer'}');
+    if (projected != _coveredRegion) {
+      _coveredRegion?.classes.remove('dq-office-region-covered');
+      _coveredRegion = projected;
+      projected?.classes.add('dq-office-region-covered');
+    }
     // Com virtualização, rolar para longe troca a página editada por um
     // placeholder: sem elemento não há geometria, e posicionar em (0,0) jogaria
     // a superfície para o canto do editor. Some até a página voltar.
@@ -312,14 +422,20 @@ class OfficeHeaderFooterSession {
         : (setup.heightTwips - setup.footerDistanceTwips - band) * px;
     final pageWidth = setup.widthTwips * px;
     final pageHeight = setup.heightTwips * px;
+    // Caixas flutuantes podem começar ACIMA do parágrafo âncora. A faixa
+    // editável do cabeçalho começa na borda da folha, não na primeira linha;
+    // caso contrário mover a caixa para cima recorta seu texto silenciosamente.
+    final surfaceTop = _isHeader ? 0.0 : bandTop;
+    final surfaceInset = _isHeader ? bandTop : 0.0;
     // A SUPERFÍCIE editável é a faixa em que a região é composta: ela começa
     // exatamente onde o primeiro parágrafo do cabeçalho é desenhado.
     surface.setAttribute(
         'style',
         'left:${left.toStringAsFixed(1)}px;'
-            'top:${(top + bandTop).toStringAsFixed(1)}px;'
+            'top:${(top + surfaceTop).toStringAsFixed(1)}px;'
             'width:${pageWidth.toStringAsFixed(1)}px;'
-            'height:${(band * px).toStringAsFixed(1)}px;');
+            'height:${(band * px + surfaceInset).toStringAsFixed(1)}px;'
+            'box-sizing:border-box;padding-top:${surfaceInset.toStringAsFixed(1)}px;');
 
     // A MOLDURA é outra coisa, e era aqui que a tela divergia do Word: a área
     // do cabeçalho vai da BORDA DA FOLHA até a linha divisória — a distância
@@ -328,8 +444,7 @@ class OfficeHeaderFooterSession {
     // como se não pertencesse ao cabeçalho. O rodapé é o simétrico: da linha
     // divisória até a borda de baixo.
     final frameTop = _isHeader ? top : top + bandTop;
-    final frameHeight =
-        _isHeader ? bandTop + band * px : pageHeight - bandTop;
+    final frameHeight = _isHeader ? bandTop + band * px : pageHeight - bandTop;
     frame.setAttribute(
         'style',
         'left:${left.toStringAsFixed(1)}px;'
@@ -337,6 +452,35 @@ class OfficeHeaderFooterSession {
             'width:${pageWidth.toStringAsFixed(1)}px;'
             'height:${(frameHeight > 1 ? frameHeight : 1).toStringAsFixed(1)}px;');
     if (_label != null) _kit.setText(_label!, label);
+  }
+
+  /// Consome uma única solicitação quando a página ancorada já existe.
+  /// A rolagem precisa esperar também o reposicionamento da caixa ativa.
+  bool takePaginationReveal() {
+    if (!_active ||
+        _anchorPending ||
+        (_surface?.classes.contains('dq-office-hf-offscreen') ?? true)) {
+      return false;
+    }
+    final reveal = _revealAfterPagination;
+    _revealAfterPagination = false;
+    return reveal;
+  }
+
+  /// Chamado depois de reposicionar também a caixa que pode estar aberta.
+  void restoreFocusAfterPagination() {
+    if (!_active ||
+        _anchorPending ||
+        (_surface?.classes.contains('dq-office-hf-offscreen') ?? true)) return;
+    if (_restoreFocusAfterPagination) {
+      _restoreFocusAfterPagination = false;
+      // Uma ação posterior em controles/diálogos tem prioridade sobre
+      // devolver o caret que a paginação suspendeu.
+      final controlFocused = controller.hostElement
+          .querySelectorAll('input, select, textarea, button, [role="dialog"]')
+          .any(controller.adapter.hasFocus);
+      if (!controlFocused) controller.activeView.focus();
+    }
   }
 
   /// A altura da FAIXA da região.
@@ -368,15 +512,24 @@ class OfficeHeaderFooterSession {
     for (final fragment in graph.pages.first.fragments) {
       final end = fragment.yTwips + fragment.heightTwips;
       if (end > bottom) bottom = end;
+      if (fragment is BlockFragment) {
+        var y = fragment.yTwips + fragment.spaceBeforeTwips;
+        for (final line in fragment.lines) {
+          for (final segment in line.segments) {
+            final box = segment.textBox;
+            if (box == null) continue;
+            final boxEnd = y + box.offsetYTwips + box.heightTwips;
+            if (boxEnd > bottom) bottom = boxEnd;
+          }
+          y += line.heightTwips;
+        }
+      }
     }
     return bottom;
   }
 
   PageSetupTwips _setupOfPage() {
-    final pages = controller.view.pageGraph.pages;
-    if (_pageIndex >= 0 && _pageIndex < pages.length) {
-      return pages[_pageIndex].setup;
-    }
+    // A seção da âncora é conhecida mesmo antes de a página estar composta.
     return controller.pageSetup;
   }
 
@@ -408,16 +561,30 @@ class OfficeHeaderFooterSession {
     _label = labelElement;
 
     final extensions = officeDefaultExtensions(controller.schema);
+    final cached = _regionStates[_stateKey(ref)];
+    if (cached != null && !cached.doc.eq(doc)) {
+      controller.documentHistory.forget(_stateKey(ref));
+    }
+    final state = cached != null && cached.doc.eq(doc)
+        ? cached
+        : EditorState.create(EditorStateConfig(
+            doc: doc,
+            plugins: OfficeExtensionSet(extensions).plugins,
+          ));
+    _mountedDoc = state.doc;
+    final regionSetup = _regionSetup();
+    _layoutKey = (
+      regionSetup.widthTwips,
+      regionSetup.marginLeftTwips,
+      regionSetup.marginRightTwips
+    );
     _regionView = OfficeEditorView(
       host: surface,
-      state: EditorState.create(EditorStateConfig(
-        doc: doc,
-        plugins: OfficeExtensionSet(extensions).plugins,
-      )),
+      state: state,
       adapter: controller.adapter,
       extensions: extensions,
       composer: LayoutComposer(
-        setup: _regionSetup(),
+        setup: regionSetup,
         // As MESMAS faces do corpo (as que o `fontLoader` trouxe incluídas):
         // com `options.fonts` a região era medida pela métrica compatível
         // enquanto o corpo já usava a face real, e o cabeçalho em edição
@@ -438,6 +605,23 @@ class OfficeHeaderFooterSession {
       honorRenderedPageBreaks: false,
       onStateChange: _handleRegionChange,
     );
+
+    final historyPage = _pageIndex;
+    final historyAnchor = _bodyAnchor;
+    controller.documentHistory.attach(_regionView!, _stateKey(ref),
+        activate: () {
+      controller.textBoxSession.exit();
+      // A região já aberta pode ter mudado de página após repaginar.
+      // Reativar pelo índice capturado desmontava a seleção correta.
+      if (_active && _ref?.sameTarget(ref) == true) return _regionView;
+      final page = historyAnchor == null
+          ? historyPage
+          : controller.view.pageGraph.positionMap.pageOf(historyAnchor);
+      enter(header: ref.isHeader, pageIndex: page);
+      return _ref != null && _stateKey(_ref!) == _stateKey(ref)
+          ? _regionView
+          : null;
+    });
 
     // Foco + seleção do modelo, e não só o foco: o `focus()` cru deixava o
     // caret no offset 0 do content box, desenhado com a altura da faixa
@@ -510,8 +694,17 @@ class OfficeHeaderFooterSession {
   }
 
   void _disposeRegionView() {
+    final ref = _ref;
+    final view = _regionView;
+    if (ref != null && view != null) {
+      _regionStates[_stateKey(ref)] =
+          view.state.apply(closeHistory(view.state.tr));
+    }
+    _coveredRegion?.classes.remove('dq-office-region-covered');
+    _coveredRegion = null;
     _regionView?.dispose();
     _regionView = null;
+    _layoutKey = null;
     _surface?.remove();
     _surface = null;
     _frame?.remove();

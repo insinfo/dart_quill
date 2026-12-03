@@ -47,6 +47,7 @@ import 'style_catalog.dart';
 import 'sha256.dart';
 import 'snapshot.dart';
 import 'text_box_drawing.dart';
+import 'docx_watermark.dart';
 
 // -- moldura de PÁGINA: OOXML ↔ layout ---------------------------------------
 //
@@ -730,6 +731,9 @@ class OfficeDocxCodec {
   /// DOCX currently being converted, needed to resolve image relationships
   /// from the main document and each header/footer part.
   DocxFile? _activeFile;
+  String? _activeWritePart;
+
+  String _writePartOf(DocxFile file) => _activeWritePart ?? file.mainPartName;
 
   /// Memoization scoped to the current import operation. It is installed
   /// after ZIP/XML reading and always restored in `finally`, so retaining a
@@ -794,6 +798,7 @@ class OfficeDocxCodec {
       final docx = DocxReader.read(
         bytes,
         captureSourceXml: includePackageResources,
+        expandTocControls: true,
         timings: readerTimings,
       );
       return _importFile(
@@ -824,6 +829,7 @@ class OfficeDocxCodec {
       final docx = await DocxReader.readAsync(
         bytes,
         captureSourceXml: includePackageResources,
+        expandTocControls: true,
         timings: readerTimings,
       );
       await Future<void>.delayed(Duration.zero);
@@ -1178,6 +1184,7 @@ class OfficeDocxCodec {
           // the source map lets newer editors open persisted older snapshots
           // without falsely regenerating untouched vendor XML.
           'anchorHashMode': 'semantic-tables-v1',
+          'expandedTocControls': true,
           'nodes': [for (final a in anchors) a.toJson()],
         },
         interop: {'sourceFormat': 'docx'},
@@ -1187,14 +1194,13 @@ class OfficeDocxCodec {
           settings: {
             'evenAndOddHeaders': docx.settings.evenAndOddHeaders,
             'defaultTabStopTwips': docx.settings.defaultTabStopTwips,
+            'pageColor': _readPageColor(docx),
           },
           // TODAS as seções, na ordem: as quebras encontradas nos
           // parágrafos e, por último, a do fim do body — que governa a
           // seção final.
           sections: [
-            for (final section in _sectionBreaks) _sectionToJson(section),
-            if (docx.document.section != null)
-              _sectionToJson(docx.document.section!),
+            ..._sectionsWithWatermarks(docx),
           ],
         ),
       ),
@@ -1245,13 +1251,24 @@ class OfficeDocxCodec {
     OfficeDocumentSnapshot snapshot,
     PMNode doc, {
     PageSetupTwips? pageSetup,
+    List<PageSetupTwips>? sectionSetups,
+    Map<String, PMNode> headers = const {},
+    Map<String, PMNode> footers = const {},
+    bool? titlePage,
+    bool? evenAndOddHeaders,
     OfficeStyleCatalog? styleCatalog,
   }) {
     // O pacote reconstruído é a base: todas as outras partes vêm dele
     // intocadas. Reabrir é o que devolve os blocos com o XML de origem.
     final signatures = _beginSignatureOperation();
     try {
-      final docx = DocxReader.read(export(snapshot));
+      var docx = DocxReader.read(export(snapshot),
+          expandTocControls: snapshot.sourceMap['expandedTocControls'] == true);
+      docx = _applyEditedRegions(docx,
+          headers: headers,
+          footers: footers,
+          titlePage: titlePage,
+          evenAndOddHeaders: evenAndOddHeaders);
       return _exportEditedFile(
         docx,
         _anchorsOf(snapshot.sourceMap),
@@ -1259,6 +1276,7 @@ class OfficeDocxCodec {
         semanticTableAnchorHashes:
             _usesSemanticTableAnchorHashes(snapshot.sourceMap),
         pageSetup: pageSetup,
+        sectionSetups: sectionSetups,
         styleCatalog: styleCatalog,
       );
     } finally {
@@ -1277,20 +1295,29 @@ class OfficeDocxCodec {
     Map<String, dynamic> sourceMap,
     PMNode doc, {
     PageSetupTwips? pageSetup,
+    List<PageSetupTwips>? sectionSetups,
     Map<String, PMNode> headers = const {},
     Map<String, PMNode> footers = const {},
+    bool? titlePage,
+    bool? evenAndOddHeaders,
     OfficeStyleCatalog? styleCatalog,
   }) {
     final signatures = _beginSignatureOperation();
     try {
-      final docx = DocxReader.read(sourceBytes);
-      _applyEditedRegions(docx, headers: headers, footers: footers);
+      var docx = DocxReader.read(sourceBytes,
+          expandTocControls: sourceMap['expandedTocControls'] == true);
+      docx = _applyEditedRegions(docx,
+          headers: headers,
+          footers: footers,
+          titlePage: titlePage,
+          evenAndOddHeaders: evenAndOddHeaders);
       return _exportEditedFile(
         docx,
         _anchorsOf(sourceMap),
         doc,
         semanticTableAnchorHashes: _usesSemanticTableAnchorHashes(sourceMap),
         pageSetup: pageSetup,
+        sectionSetups: sectionSetups,
         styleCatalog: styleCatalog,
       );
     } finally {
@@ -1311,47 +1338,229 @@ class OfficeDocxCodec {
   /// regerá-lo do zero perderia declarações de namespace que o pacote usa em
   /// outros lugares (`mc:Ignorable`, `w14`, `wp14`), e o Word rejeita o
   /// documento inteiro quando um prefixo usado não está declarado.
-  void _applyEditedRegions(
+  DocxFile _applyEditedRegions(
     DocxFile docx, {
     required Map<String, PMNode> headers,
     required Map<String, PMNode> footers,
+    bool? titlePage,
+    bool? evenAndOddHeaders,
   }) {
-    if (headers.isEmpty && footers.isEmpty) return;
+    if (headers.isEmpty &&
+        footers.isEmpty &&
+        titlePage == null &&
+        evenAndOddHeaders == null) return docx;
     _activeFile = docx;
-    _applyEditedRegionGroup(docx, docx.headersByType, headers, 'w:hdr');
-    _applyEditedRegionGroup(docx, docx.footersByType, footers, 'w:ftr');
+    _prepareDrawingExport(docx);
+    _generatedListNumIds.clear();
+    final base = docx.document.section ?? const WpSectionProperties();
+    final section = XmlDocument.parse(
+      base.geometryOverridden
+          ? DocxWriter.serializeSection(base)
+          : base.sourceXml ?? DocxWriter.serializeSection(base),
+    ).rootElement;
+    var sectionChanged = false;
+    for (final group in [
+      (docx.headersByType, headers, 'header', 'w:hdr'),
+      (docx.footersByType, footers, 'footer', 'w:ftr'),
+    ]) {
+      sectionChanged = _applyEditedRegionGroup(
+            docx,
+            group.$1,
+            group.$2,
+            group.$3,
+            group.$4,
+            section,
+          ) ||
+          sectionChanged;
+    }
+    if (titlePage != null && titlePage != base.titlePage) {
+      final existing = section.firstChild('w:titlePg');
+      if (existing != null) section.remove(existing);
+      if (titlePage) {
+        // CT_SectPr: titlePg follows noEndnote and precedes textDirection.
+        final following = {
+          'w:textDirection',
+          'w:bidi',
+          'w:rtlGutter',
+          'w:docGrid',
+          'w:printerSettings',
+          'w:sectPrChange'
+        };
+        final index = section.children.indexWhere(
+            (child) => child is XmlElement && following.contains(child.qname));
+        section.insert(index < 0 ? section.children.length : index,
+            XmlElement('w:titlePg'));
+      }
+      sectionChanged = true;
+    }
+    if (evenAndOddHeaders != null &&
+        evenAndOddHeaders != docx.settings.evenAndOddHeaders) {
+      _writeEvenAndOddHeaders(docx, evenAndOddHeaders);
+    }
+    if (!sectionChanged) return docx;
+    return _editedFile(docx, docx.document.body,
+        section: WpSectionProperties.fromXml(section));
   }
 
-  void _applyEditedRegionGroup(
+  bool _applyEditedRegionGroup(
     DocxFile docx,
     Map<String, WpHeaderFooter> parts,
     Map<String, PMNode> edited,
+    String kind,
     String rootTag,
+    XmlElement section,
   ) {
-    edited.forEach((type, doc) {
+    var created = false;
+    for (final entry in edited.entries) {
+      final type = entry.key;
+      if (!const {'default', 'first', 'even'}.contains(type)) {
+        throw ArgumentError.value(type, 'type', 'Variante de região inválida');
+      }
       final part = parts[type];
-      // Uma variante que o pacote NÃO tem (o usuário ligou "primeira página
-      // diferente" numa sessão) exigiria criar a parte, a relação e a
-      // referência no sectPr. Isso é criação de estrutura, não edição, e
-      // fica de fora até haver caminho completo — silenciosamente ignorar é
-      // melhor que gravar um pacote inconsistente que o Word recusa.
-      if (part == null) return;
-      final original = docx.package.partString(part.partName);
-      if (original == null) return;
+      final String partName;
+      final String original;
+      if (part == null) {
+        partName = _createRelatedPart(
+            docx, kind, kind == 'header' ? RelType.header : RelType.footer);
+        final rel = docx.package.relationshipsFor(docx.mainPartName).items.last;
+        final reference = XmlElement('w:${kind}Reference', [
+          XmlAttribute('w:type', type),
+          XmlAttribute('r:id', rel.id),
+          XmlAttribute('xmlns:r',
+              'http://schemas.openxmlformats.org/officeDocument/2006/relationships'),
+        ]);
+        // References precede geometry; headers precede footers.
+        final index = section.children.indexWhere((child) =>
+            child is XmlElement &&
+            child.qname != 'w:headerReference' &&
+            (kind == 'header' || child.qname != 'w:footerReference'));
+        section.insert(index < 0 ? section.children.length : index, reference);
+        original = '<$rootTag '
+            'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+            '></$rootTag>';
+        created = true;
+      } else {
+        partName = part.partName;
+        original = docx.package.partString(partName) ?? '';
+      }
       final open = original.indexOf('<$rootTag');
       final close = original.lastIndexOf('</$rootTag>');
-      if (open < 0 || close < 0) return;
-      final bodyStart = original.indexOf('>', open);
-      if (bodyStart < 0 || bodyStart > close) return;
-
-      final buffer = StringBuffer(original.substring(0, bodyStart + 1));
-      for (final block in doc.children) {
-        buffer.write(DocxWriter.serializeBlock(_nodeToBlock(block)));
+      if (open < 0 || close < 0) {
+        throw FormatException('Região inválida: $partName');
       }
-      buffer.write(original.substring(close));
-      final xml = buffer.toString();
-      if (xml != original) docx.package.setPartString(part.partName, xml);
-    });
+      final bodyStart = original.indexOf('>', open);
+      final previousPart = _activeWritePart;
+      _activeWritePart = partName;
+      try {
+        final buffer = StringBuffer(original.substring(0, bodyStart + 1));
+        buffer.writeAll(DocxWriter.serializeBlockGroups(
+            [for (final block in entry.value.children) _nodeToBlock(block)]));
+        buffer.write(original.substring(close));
+        final xml = kind == 'header'
+            ? OfficeDocxWatermarks.retainIn(original, buffer.toString())
+            : buffer.toString();
+        if (xml != original) docx.package.setPartString(partName, xml);
+      } finally {
+        _activeWritePart = previousPart;
+      }
+    }
+    return created;
+  }
+
+  /// Allocate a collision-free sibling part, relationship and content type.
+  String _createRelatedPart(DocxFile docx, String kind, String relType) {
+    final package = docx.package;
+    var number = 1;
+    String target;
+    String partName;
+    do {
+      target = '$kind${number++}.xml';
+      partName = package.resolveTarget(docx.mainPartName, target);
+    } while (package.hasPart(partName));
+    final rels = package.relationshipsFor(docx.mainPartName);
+    rels.add(Relationship(id: rels.nextId(), type: relType, target: target));
+    package.setRelationshipsFor(docx.mainPartName, rels);
+    package.contentTypes.setOverride(partName,
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.$kind+xml');
+    package.setPartString(
+        '[Content_Types].xml', package.contentTypes.toXmlString());
+    return partName;
+  }
+
+  void _writeEvenAndOddHeaders(DocxFile docx, bool enabled) {
+    final package = docx.package;
+    final rel = package
+        .relationshipsFor(docx.mainPartName)
+        .firstOfType(RelType.settings);
+    final partName = rel == null
+        ? _createRelatedPart(docx, 'settings', RelType.settings)
+        : package.resolveTarget(docx.mainPartName, rel.target);
+    final root = XmlDocument.parse(package.partString(partName) ??
+            '<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>')
+        .rootElement;
+    final existing = root.firstChild('w:evenAndOddHeaders');
+    if (existing != null) {
+      existing.setAttribute('w:val', enabled ? '1' : '0');
+    } else {
+      // Insert before the settings that follow evenAndOddHeaders in CT_Settings.
+      const preceding = {
+        'w:writeProtection',
+        'w:view',
+        'w:zoom',
+        'w:removePersonalInformation',
+        'w:removeDateAndTime',
+        'w:doNotDisplayPageBoundaries',
+        'w:displayBackgroundShape',
+        'w:printPostScriptOverText',
+        'w:printFractionalCharacterWidth',
+        'w:printFormsData',
+        'w:embedTrueTypeFonts',
+        'w:embedSystemFonts',
+        'w:saveSubsetFonts',
+        'w:saveFormsData',
+        'w:mirrorMargins',
+        'w:alignBordersAndEdges',
+        'w:bordersDoNotSurroundHeader',
+        'w:bordersDoNotSurroundFooter',
+        'w:gutterAtTop',
+        'w:hideSpellingErrors',
+        'w:hideGrammaticalErrors',
+        'w:activeWritingStyle',
+        'w:proofState',
+        'w:formsDesign',
+        'w:attachedTemplate',
+        'w:linkStyles',
+        'w:stylePaneFormatFilter',
+        'w:stylePaneSortMethod',
+        'w:documentType',
+        'w:mailMerge',
+        'w:revisionView',
+        'w:trackRevisions',
+        'w:doNotTrackMoves',
+        'w:doNotTrackFormatting',
+        'w:documentProtection',
+        'w:autoFormatOverride',
+        'w:styleLockTheme',
+        'w:styleLockQFSet',
+        'w:defaultTabStop',
+        'w:autoHyphenation',
+        'w:consecutiveHyphenLimit',
+        'w:hyphenationZone',
+        'w:doNotHyphenateCaps',
+        'w:showEnvelope',
+        'w:summaryLength',
+        'w:clickAndTypeStyle',
+        'w:defaultTableStyle'
+      };
+      final index = root.children.indexWhere(
+          (child) => child is XmlElement && !preceding.contains(child.qname));
+      root.insert(
+          index < 0 ? root.children.length : index,
+          XmlElement('w:evenAndOddHeaders',
+              [XmlAttribute('w:val', enabled ? '1' : '0')]));
+    }
+    package.setPartString(partName, root.toXmlString());
   }
 
   /// Fast path cooperativo para o botão Salvar/Exportar do browser.
@@ -1360,8 +1569,11 @@ class OfficeDocxCodec {
     Map<String, dynamic> sourceMap,
     PMNode doc, {
     PageSetupTwips? pageSetup,
+    List<PageSetupTwips>? sectionSetups,
     Map<String, PMNode> headers = const {},
     Map<String, PMNode> footers = const {},
+    bool? titlePage,
+    bool? evenAndOddHeaders,
     OfficeStyleCatalog? styleCatalog,
     Map<String, int>? timings,
   }) async {
@@ -1369,8 +1581,9 @@ class OfficeDocxCodec {
     try {
       final readerTimings = <String, int>{};
       final readerWatch = Stopwatch()..start();
-      final docx = await DocxReader.readAsync(
+      var docx = await DocxReader.readAsync(
         sourceBytes,
+        expandTocControls: sourceMap['expandedTocControls'] == true,
         timings: readerTimings,
       );
       readerWatch.stop();
@@ -1381,13 +1594,18 @@ class OfficeDocxCodec {
         }
       }
       await Future<void>.delayed(Duration.zero);
-      _applyEditedRegions(docx, headers: headers, footers: footers);
+      docx = _applyEditedRegions(docx,
+          headers: headers,
+          footers: footers,
+          titlePage: titlePage,
+          evenAndOddHeaders: evenAndOddHeaders);
       return await _exportEditedFileAsync(
         docx,
         _anchorsOf(sourceMap),
         doc,
         semanticTableAnchorHashes: _usesSemanticTableAnchorHashes(sourceMap),
         pageSetup: pageSetup,
+        sectionSetups: sectionSetups,
         styleCatalog: styleCatalog,
         timings: timings,
       );
@@ -1403,6 +1621,7 @@ class OfficeDocxCodec {
     PMNode doc, {
     required bool semanticTableAnchorHashes,
     PageSetupTwips? pageSetup,
+    List<PageSetupTwips>? sectionSetups,
     OfficeStyleCatalog? styleCatalog,
   }) {
     _activeFile = docx;
@@ -1418,6 +1637,8 @@ class OfficeDocxCodec {
     final emittedAnchors = <int>{};
     final blocks = <WpBlock>[];
     var documentChanged = false;
+    final sectionBlock = _sectionExporter(doc, sectionSetups,
+        onChanged: () => documentChanged = true);
     var lastAnchorOrdinal = -1;
 
     void emitOpaqueUpTo(int limit) {
@@ -1437,7 +1658,7 @@ class OfficeDocxCodec {
 
       if (anchor == null || anchor.ordinal >= original.length) {
         // Nó NOVO: entra exatamente onde a árvore o colocou.
-        blocks.add(_nodeToBlock(node));
+        blocks.add(sectionBlock(node, _nodeToBlock(node)));
         documentChanged = true;
         continue;
       }
@@ -1453,12 +1674,12 @@ class OfficeDocxCodec {
               ? _semanticSignature(node)
               : _nodeSignature(node));
       if (!unchanged) documentChanged = true;
-      blocks.add(unchanged
+      blocks.add(sectionBlock(node, unchanged
           // Intocado: o XML original volta verbatim, com tudo que o nosso
           // modelo nem representa (bookmarks, proofing, campos, extensões).
           ? original[anchor.ordinal]
           // Editado: `sourceXml: null` faz o writer serializar do modelo.
-          : _nodeToBlock(node, base: original[anchor.ordinal]));
+          : _nodeToBlock(node, base: original[anchor.ordinal])));
     }
 
     // Cauda: o que sobrou de opaco depois do último nó ancorado. Um bloco
@@ -1477,8 +1698,12 @@ class OfficeDocxCodec {
           docx,
           blocks,
           pageSetup: pageSetup,
+          sectionSetups: sectionSetups,
         ),
-        invalidateRenderedPageBreaks: documentChanged || pageSetup != null);
+        invalidateRenderedPageBreaks: documentChanged || pageSetup != null ||
+            (sectionSetups != null && (docx.document.section == null ||
+             !_sameSectionGeometry(docx.document.section!, sectionSetups.last,
+                 preserveExistingAncillary: false))));
   }
 
   Future<Uint8List> _exportEditedFileAsync(
@@ -1487,6 +1712,7 @@ class OfficeDocxCodec {
     PMNode doc, {
     required bool semanticTableAnchorHashes,
     PageSetupTwips? pageSetup,
+    List<PageSetupTwips>? sectionSetups,
     OfficeStyleCatalog? styleCatalog,
     Map<String, int>? timings,
   }) async {
@@ -1501,6 +1727,8 @@ class OfficeDocxCodec {
     final emittedAnchors = <int>{};
     final blocks = <WpBlock>[];
     var documentChanged = false;
+    final sectionBlock = _sectionExporter(doc, sectionSetups,
+        onChanged: () => documentChanged = true);
     var lastAnchorOrdinal = -1;
 
     void emitOpaqueUpTo(int limit) {
@@ -1520,9 +1748,9 @@ class OfficeDocxCodec {
       final anchor = nodeId == null ? null : anchors[nodeId];
 
       if (anchor == null || anchor.ordinal >= original.length) {
-        blocks.add(node.type.name == 'table'
+        blocks.add(sectionBlock(node, node.type.name == 'table'
             ? await _nodeToTableAsync(node, clock: clock)
-            : _nodeToBlock(node));
+            : _nodeToBlock(node)));
         documentChanged = true;
         continue;
       }
@@ -1546,19 +1774,19 @@ class OfficeDocxCodec {
               : _nodeSignature(node);
       if (clock.expired) await clock.yieldNow();
       if (anchor.rawHash == signature) {
-        blocks.add(original[anchor.ordinal]);
+        blocks.add(sectionBlock(node, original[anchor.ordinal]));
         continue;
       }
       documentChanged = true;
 
       final base = original[anchor.ordinal];
-      blocks.add(node.type.name == 'table'
+      blocks.add(sectionBlock(node, node.type.name == 'table'
           ? await _nodeToTableAsync(
               node,
               base: base is WpTable ? base : null,
               clock: clock,
             )
-          : _nodeToBlock(node, base: base));
+          : _nodeToBlock(node, base: base)));
     }
 
     emitOpaqueUpTo(original.length);
@@ -1573,9 +1801,12 @@ class OfficeDocxCodec {
     _applyStyleCatalog(docx, styleCatalog);
     await Future<void>.delayed(Duration.zero);
     return DocxWriter.writeAsync(
-      _editedFile(docx, blocks, pageSetup: pageSetup),
+      _editedFile(docx, blocks, pageSetup: pageSetup, sectionSetups: sectionSetups),
       timings: timings,
-      invalidateRenderedPageBreaks: documentChanged || pageSetup != null,
+      invalidateRenderedPageBreaks: documentChanged || pageSetup != null ||
+            (sectionSetups != null && (docx.document.section == null ||
+             !_sameSectionGeometry(docx.document.section!, sectionSetups.last,
+                 preserveExistingAncillary: false))),
     );
   }
 
@@ -1594,31 +1825,126 @@ class OfficeDocxCodec {
     if (patched != original) docx.package.setPartString(part, patched);
   }
 
+  List<Map<String, dynamic>> _sectionsWithWatermarks(DocxFile docx) {
+    final inherited = <String, String>{};
+    final rels = docx.package.relationshipsFor(docx.mainPartName);
+    return [
+      for (final section in [
+        ..._sectionBreaks,
+        if (docx.document.section != null) docx.document.section!,
+      ]) (() {
+        for (final ref in section.headerReferences) {
+          final rel = rels.byId(ref.relId);
+          if (rel != null) inherited[ref.type] =
+              docx.package.resolveTarget(docx.mainPartName, rel.target);
+        }
+        final part = inherited['default'];
+        final mark = OfficeDocxWatermarks.read(
+            part == null ? null : docx.package.partString(part));
+        return {..._sectionToJson(section),
+          if (mark != null) 'watermark': mark.toJson()};
+      })(),
+    ];
+  }
+
+  DocxFile _applyPageWatermark(DocxFile docx, OfficePageWatermark? mark) {
+    if (mark?.isEmpty ?? false) mark = null;
+    final base = docx.document.section ?? const WpSectionProperties();
+    final rels = docx.package.relationshipsFor(docx.mainPartName);
+    String? partFor(String variant) {
+      final ref = base.headerReferences.where((r) => r.type == variant).firstOrNull;
+      final rel = ref == null ? null : rels.byId(ref.relId);
+      return rel == null ? null : docx.package.resolveTarget(docx.mainPartName, rel.target);
+    }
+    final defaultPart = partFor('default');
+    final current = OfficeDocxWatermarks.read(defaultPart == null
+        ? null : docx.package.partString(defaultPart));
+    if (current == mark) return docx;
+    final section = XmlDocument.parse(DocxWriter.serializeSection(base)).rootElement;
+    var created = false;
+    for (final variant in const ['default', 'first', 'even']) {
+      var part = partFor(variant);
+      if (part == null) {
+        if (mark == null) continue;
+        part = _createRelatedPart(docx, 'header', RelType.header);
+        final rel = docx.package.relationshipsFor(docx.mainPartName).items.last;
+        section.insert(0, XmlElement('w:headerReference', [
+          XmlAttribute('w:type', variant), XmlAttribute('r:id', rel.id),
+          XmlAttribute('xmlns:r', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'),
+        ]));
+        docx.package.setPartString(part,
+            '<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"></w:hdr>');
+        created = true;
+      }
+      final original = docx.package.partString(part)!;
+      final edited = OfficeDocxWatermarks.replace(original, mark);
+      if (edited != original) docx.package.setPartString(part, edited);
+    }
+    return created ? _editedFile(docx, docx.document.body,
+        section: WpSectionProperties.fromXml(section)) : docx;
+  }
+
   DocxFile _editedFile(
     DocxFile docx,
     List<WpBlock> blocks, {
     PageSetupTwips? pageSetup,
+    List<PageSetupTwips>? sectionSetups,
+    WpSectionProperties? section,
   }) {
+    final finalSetup = sectionSetups?.last ?? pageSetup;
+    if (pageSetup != null) docx = _applyPageWatermark(docx, pageSetup.watermark);
     return DocxFile(
       package: docx.package,
       document: WpDocumentModel(
         body: blocks,
         section: _sectionWithPageSetup(
-          docx.document.section,
-          pageSetup,
-          preserveExistingAncillary: true,
+          section ?? docx.document.section,
+          finalSetup,
+          preserveExistingAncillary: sectionSetups == null,
         ),
       ),
       styles: docx.styles,
       numbering: docx.numbering,
       settings: docx.settings,
       mainPartName: docx.mainPartName,
-      documentBodyPrefix: docx.documentBodyPrefix,
+      documentBodyPrefix: _pageColorPrefix(docx, pageSetup),
       documentBodySuffix: docx.documentBodySuffix,
       headersByType: docx.headersByType,
       footersByType: docx.footersByType,
       fidelityNotes: docx.fidelityNotes,
     );
+  }
+
+  // A cor de página pertence a w:document, fora do corpo e do sectPr.
+  // Ler somente o envelope evita analisar novamente um corpo de 140 páginas.
+  static String? _readPageColor(DocxFile docx) {
+    final root = XmlDocument.parse(
+        docx.documentBodyPrefix + docx.documentBodySuffix).rootElement;
+    final raw = root.firstChild('w:background')?.getAttribute('w:color');
+    return raw != null && RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(raw)
+        ? '#${raw.toUpperCase()}' : null;
+  }
+
+  static String _pageColorPrefix(DocxFile docx, PageSetupTwips? setup) {
+    if (setup == null) return docx.documentBodyPrefix;
+    final raw = setup.pageColor?.replaceFirst('#', '').toUpperCase();
+    if (raw != null && !RegExp(r'^[0-9A-F]{6}$').hasMatch(raw)) {
+      throw ArgumentError.value(setup.pageColor, 'pageColor', 'Cor RGB inválida');
+    }
+    final color = raw == null ? null : '#$raw';
+    // Preserva gradientes, atributos de tema e XML verbatim se não mudou.
+    if (color == _readPageColor(docx)) return docx.documentBodyPrefix;
+    final root = XmlDocument.parse(
+        docx.documentBodyPrefix + docx.documentBodySuffix).rootElement;
+    final background = root.firstChild('w:background');
+    if (background != null) root.remove(background);
+    if (raw != null) {
+      root.insert(0, XmlElement('w:background', [XmlAttribute('w:color', raw)]));
+    }
+    final xml = root.toXmlString();
+    final body = xml.indexOf('<w:body');
+    if (body < 0) throw const FormatException('Documento sem w:body');
+    return '${xml.substring(0, body)}<w:body>';
   }
 
   /// Cabeçalhos/rodapés viram RAÍZES próprias do snapshot, indexadas pela
@@ -1634,6 +1960,11 @@ class OfficeDocxCodec {
       final blocks = <PMNode>[];
       var ordinal = 0;
       for (final block in region.blocks) {
+        if (block is WpParagraph &&
+            OfficeDocxWatermarks.isWatermarkOnlyParagraph(block.sourceXml)) {
+          ordinal++;
+          continue;
+        }
         final node = _blockToNode(block, report, '$variant-$ordinal',
             fromPart: region.partName);
         ordinal++;
@@ -1659,6 +1990,8 @@ class OfficeDocxCodec {
       for (var ordinal = 0; ordinal < region.blocks.length; ordinal++) {
         if (clock.expired) await clock.yieldNow();
         final sourceBlock = region.blocks[ordinal];
+        if (sourceBlock is WpParagraph &&
+            OfficeDocxWatermarks.isWatermarkOnlyParagraph(sourceBlock.sourceXml)) continue;
         final nodeId = '$variant-$ordinal';
         final PMNode? node;
         if (sourceBlock is WpTable) {
@@ -1740,19 +2073,83 @@ class OfficeDocxCodec {
         'titlePage': section.titlePage,
       };
 
-  /// Substitui somente a geometria editável da seção final.
-  ///
-  /// Os objetos repetidos e as opções sem UI própria continuam pertencendo
-  /// ao DOCX de origem. `sourceXml: null` força o writer a regenerar apenas
-  /// este `sectPr`; quebras de seção intermediárias permanecem intactas nos
-  /// parágrafos preservados.
+  /// A lista segue os parágrafos que encerram cada seção; a última entrada
+  /// pertence ao sectPr final do body. Blocos opacos não deslocam o índice.
+  WpBlock Function(PMNode, WpBlock) _sectionExporter(
+      PMNode doc, List<PageSetupTwips>? setups, {void Function()? onChanged}) {
+    if (setups == null) return (_, block) => block;
+    final count = 1 + [for (var i = 0; i < doc.childCount; i++)
+      if (_asMap(doc.child(i).attrs['style'])?['sectionBreak'] == true) i].length;
+    if (setups.length != count) {
+      throw ArgumentError('Configurações de seção: esperado $count, recebido ${setups.length}');
+    }
+    var index = 0;
+    return (node, block) {
+      final endsSection = _asMap(node.attrs['style'])?['sectionBreak'] == true;
+      final setup = endsSection ? setups[index++] : null;
+      if (block is! WpParagraph) return block;
+      final old = block.properties?.sectionBreak;
+      if (old == null && !endsSection) return block;
+      if (old != null && setup != null &&
+          _sameSectionGeometry(old, setup, preserveExistingAncillary: false)) {
+        return block;
+      }
+      onChanged?.call();
+      final root = XmlDocument.parse(DocxWriter.serializeBlock(block)).rootElement;
+      var pPr = root.firstChild('w:pPr');
+      if (pPr == null) {
+        pPr = XmlElement('w:pPr');
+        root.insert(0, pPr);
+      }
+      final previous = pPr.firstChild('w:sectPr');
+      var position = previous == null ? pPr.children.length : pPr.children.indexOf(previous);
+      if (previous != null) pPr.children.remove(previous);
+      if (setup != null) {
+        final base = old ?? WpSectionProperties.fromXml(XmlDocument.parse(
+            '<w:sectPr><w:type w:val="nextPage"/></w:sectPr>').rootElement);
+        final section = _sectionWithPageSetup(base, setup,
+            preserveExistingAncillary: false)!;
+        final change = pPr.firstChild('w:pPrChange');
+        if (change != null) position = pPr.children.indexOf(change);
+        pPr.insert(position, XmlDocument.parse(DocxWriter.serializeSection(section)).rootElement);
+      }
+      return WpParagraph(properties: WpParagraphProperties.fromXml(pPr),
+          attributes: block.attributes, inlines: block.inlines, tocControl: block.tocControl,
+          sourceXml: root.toXmlString());
+    };
+  }
+
+  static bool _sameSectionGeometry(WpSectionProperties source,
+      PageSetupTwips setup, {required bool preserveExistingAncillary}) {
+    const fallback = PageSetupTwips();
+    return setup.widthTwips == (source.pageWidthTwips ?? fallback.widthTwips) &&
+        setup.heightTwips == (source.pageHeightTwips ?? fallback.heightTwips) &&
+        setup.marginTopTwips == (source.marginTopTwips ?? fallback.marginTopTwips) &&
+        setup.marginBottomTwips == (source.marginBottomTwips ?? fallback.marginBottomTwips) &&
+        setup.marginLeftTwips == (source.marginLeftTwips ?? fallback.marginLeftTwips) &&
+        setup.marginRightTwips == (source.marginRightTwips ?? fallback.marginRightTwips) &&
+        (preserveExistingAncillary ||
+          (setup.headerDistanceTwips == (source.headerDistanceTwips ?? fallback.headerDistanceTwips) &&
+           setup.footerDistanceTwips == (source.footerDistanceTwips ?? fallback.footerDistanceTwips) &&
+           setup.documentGridType == source.documentGridType &&
+           setup.documentGridLinePitchTwips == source.documentGridLinePitchTwips)) &&
+        (setup.columnCount == null ||
+          (setup.columnCount == (source.columnCount ?? 1) &&
+           setup.columnSpacingTwips == (source.columnSpacingTwips ?? 720))) &&
+        _pageBordersOverride(source, setup) == null;
+  }
+
+  /// Sobrepõe a geometria editável de uma seção, preservando referências,
+  /// propriedades desconhecidas e sua ordem no XML de origem.
   static WpSectionProperties? _sectionWithPageSetup(
     WpSectionProperties? source,
     PageSetupTwips? setup, {
     required bool preserveExistingAncillary,
   }) {
     if (setup == null) return source;
-    final base = source ?? const WpSectionProperties();
+    if (source != null && _sameSectionGeometry(source, setup,
+        preserveExistingAncillary: preserveExistingAncillary)) return source;
+    final base = source ?? const WpSectionProperties(sourceXml: '<w:sectPr/>');
     return WpSectionProperties(
       pageWidthTwips: setup.widthTwips,
       pageHeightTwips: setup.heightTwips,
@@ -1784,11 +2181,13 @@ class OfficeDocxCodec {
       // "não mexi", o que faz o writer deixar o `w:cols` de origem intacto —
       // inclusive `w:equalWidth` e os `w:col` que o editor não modela.
       columnCount: setup.columnCount == null ||
-              setup.columnCount == (base.columnCount ?? 1)
+              (setup.columnCount == (base.columnCount ?? 1) &&
+               setup.columnSpacingTwips == (base.columnSpacingTwips ?? 720))
           ? null
           : setup.columnCount,
       columnSpacingTwips: setup.columnCount == null ||
-              setup.columnCount == (base.columnCount ?? 1)
+              (setup.columnCount == (base.columnCount ?? 1) &&
+               setup.columnSpacingTwips == (base.columnSpacingTwips ?? 720))
           ? null
           : setup.columnSpacingTwips,
       // A moldura de página só chega ao arquivo quando MUDOU, pela mesma
@@ -1854,7 +2253,8 @@ class OfficeDocxCodec {
       // O chrome da folha (aba Design).
       pageBorders: officePageBordersFromOoxml(section['pageBorders']),
       pageBorderSpacePt: officePageBorderSpaceOf(section['pageBorders']),
-      pageColor: section['pageColor'] as String?,
+      pageColor: snapshot.resources.settings['pageColor'] as String? ??
+          section['pageColor'] as String?,
       watermark: OfficePageWatermark.fromJson(section['watermark']),
     );
   }
@@ -1908,7 +2308,7 @@ class OfficeDocxCodec {
   /// "abriu certo e o PDF saiu diferente".
   static PageSetupTwips pageSetupOf(OfficeDocumentSnapshot snapshot) =>
       snapshot.resources.sections.isEmpty
-          ? const PageSetupTwips()
+          ? PageSetupTwips(pageColor: snapshot.resources.settings['pageColor'] as String?)
           : _setupAt(snapshot, 0);
 
   Map<String, OfficeSourceAnchor> _anchorsOf(Map<String, dynamic> sourceMap) {
@@ -1964,9 +2364,8 @@ class OfficeDocxCodec {
       return xml;
     }
     final content = StringBuffer();
-    for (var i = 0; i < doc.childCount; i++) {
-      content.write(DocxWriter.serializeBlock(_nodeToBlock(doc.child(i))));
-    }
+    content.writeAll(DocxWriter.serializeBlockGroups(
+        [for (var i = 0; i < doc.childCount; i++) _nodeToBlock(doc.child(i))]));
     return _replaceTextBoxContent(xml, content.toString());
   }
 
@@ -2156,9 +2555,8 @@ class OfficeDocxCodec {
       }
     }
     if (doc != null && doc.type.name == 'doc' && doc.childCount > 0) {
-      for (var i = 0; i < doc.childCount; i++) {
-        content.write(DocxWriter.serializeBlock(_nodeToBlock(doc.child(i))));
-      }
+      content.writeAll(DocxWriter.serializeBlockGroups(
+          [for (var i = 0; i < doc.childCount; i++) _nodeToBlock(doc.child(i))]));
     } else {
       for (final line in '${node.attrs['text'] ?? ''}'.split('\n')) {
         content.write(DocxWriter.serializeParagraph(WpParagraph(inlines: [
@@ -2241,12 +2639,58 @@ class OfficeDocxCodec {
     }
   }
 
+  // Presentation defaults are also consumed by LayoutComposer when a run
+  // has no explicit marks. Materialize only differences from the Word style
+  // cascade, so an ordinary text edit does not freeze inherited typography.
+  WpRunProperties? _presentationRunOverrides(PMNode node) {
+    final raw = _asMap(node.attrs['style']);
+    if (raw == null) return null;
+    final styles = _activeFile?.styles;
+    final word = _asMap(node.attrs['word']);
+    final styleId = word?['styleId'] as String? ??
+        (node.type.name == 'heading'
+            ? 'Heading${node.attrs['level']}'
+            : styles?.defaultOf('paragraph')?.id);
+    var inherited = styles?.docDefaultsRun;
+    if (styles != null) {
+      for (final style in _styleChain(styleId, styles)) {
+        final run = style.runProperties;
+        if (run != null)
+          inherited = inherited == null ? run : inherited.mergedWith(run);
+      }
+    }
+    final family = raw['family'] is String ? raw['family'] as String : null;
+    final size =
+        raw['sizePt'] is num ? (raw['sizePt'] as num).toDouble() : null;
+    final bold = raw['bold'] is bool ? raw['bold'] as bool : null;
+    final fontOverride = family != null &&
+            family != (inherited?.fontAscii ?? inherited?.fontHAnsi)
+        ? family
+        : null;
+    final sizeOverride = size != null &&
+            size.isFinite &&
+            size > 0 &&
+            (size * 2).round() != inherited?.sizeHalfPoints
+        ? (size * 2).round()
+        : null;
+    final boldOverride =
+        bold != null && bold != (inherited?.bold ?? false) ? bold : null;
+    if (fontOverride == null && sizeOverride == null && boldOverride == null)
+      return null;
+    return WpRunProperties(
+        fontAscii: fontOverride,
+        fontHAnsi: fontOverride,
+        sizeHalfPoints: sizeOverride,
+        bold: boldOverride);
+  }
+
   /// Nó textual editado vira parágrafo Word SEM `sourceXml`, para o writer
   /// serializá-lo a partir do modelo. As propriedades Word importadas ficam
   /// em `attrs.word`; assim uma correção de texto não achata numeração,
   /// alinhamento, espaçamento, tabulações ou bordas do parágrafo.
   WpParagraph _nodeToParagraph(PMNode node, {WpParagraph? base}) {
     final inlines = <WpInline>[];
+    final presentation = _presentationRunOverrides(node);
     final baseTextRuns = base?.allRuns
             .where((run) => run.content.any((content) => content is WpText))
             .toList(growable: false) ??
@@ -2263,9 +2707,13 @@ class OfficeDocxCodec {
                 ? baseTextRuns.first
                 : null;
         textRunIndex++;
+        final directProperties = _runPropertiesFromMarks(child.marks);
+        final runProperties = presentation == null
+            ? directProperties
+            : presentation.mergedWith(directProperties ?? const WpRunProperties());
         final run = WpRun(
           properties: _withPreservedRunProperties(
-            _runPropertiesFromMarks(child.marks),
+            runProperties,
             baseRun?.properties,
           ),
           // ProseMirror represents an editable tab as a literal U+0009 in
@@ -2342,6 +2790,13 @@ class OfficeDocxCodec {
         properties, node.attrs['style'], node.attrs['align']);
     properties =
         _withPreservedParagraphProperties(properties, base?.properties);
+    if (presentation != null) {
+      final json = _paragraphPropertiesToJson(properties) ?? <String, dynamic>{};
+      final mark = properties?.markRunProperties;
+      json['markRunProperties'] = _runPropertiesToJson(
+          mark == null ? presentation : mark.mergedWith(presentation));
+      properties = _paragraphPropertiesFromJson(json);
+    }
     if (node.type.name == 'listItem') {
       final kind = node.attrs['kind'] == 'ordered' ? 'ordered' : 'bullet';
       final style = _asMap(node.attrs['style']);
@@ -2366,6 +2821,7 @@ class OfficeDocxCodec {
           _copyParagraphProperties(properties, styleId: 'Heading$level');
     }
     return WpParagraph(
+      tocControl: WpTocControl.fromJson(_asMap(node.attrs['word'])?['tocControl']),
       properties: properties,
       attributes:
           _paragraphAttributesFromJson(node.attrs['word']) ?? base?.attributes,
@@ -2869,6 +3325,14 @@ class OfficeDocxCodec {
           }
       }
     }
+    // Imported Word highlight is mirrored by the editable background mark.
+    // If that mark was changed or removed, stale preservation metadata must
+    // not restore the old color (including an inherited highlight).
+    final originalHighlight = _highlightColor(highlight);
+    if (originalHighlight != null &&
+        shading?.fill?.toLowerCase() != originalHighlight.toLowerCase()) {
+      highlight = 'none';
+    }
     if (bold == null &&
         italic == null &&
         strike == null &&
@@ -2911,7 +3375,7 @@ class OfficeDocxCodec {
   String _relIdForUrl(String url) {
     final file = _activeFile;
     if (file == null) return '';
-    final rels = file.package.relationshipsFor(file.mainPartName);
+    final rels = file.package.relationshipsFor(_writePartOf(file));
     for (final rel in rels.items) {
       if (rel.isExternal && rel.target == url) return rel.id;
     }
@@ -2922,7 +3386,7 @@ class OfficeDocxCodec {
       target: url,
       isExternal: true,
     ));
-    file.package.setRelationshipsFor(file.mainPartName, rels);
+    file.package.setRelationshipsFor(_writePartOf(file), rels);
     return id;
   }
 
@@ -3057,13 +3521,13 @@ class OfficeDocxCodec {
         _ => null,
       };
 
-  static bool _embeddedImageMatches(
+  bool _embeddedImageMatches(
       DocxFile file, String relId, _DocxImageData image) {
-    final rel = file.package.relationshipsFor(file.mainPartName).byId(relId);
+    final rel = file.package.relationshipsFor(_writePartOf(file)).byId(relId);
     if (rel == null || rel.isExternal || rel.type != RelType.image) {
       return false;
     }
-    final partName = file.package.resolveTarget(file.mainPartName, rel.target);
+    final partName = file.package.resolveTarget(_writePartOf(file), rel.target);
     final bytes = file.package.partBytes(partName);
     final contentType = file.package.contentTypeOf(partName);
     return bytes != null &&
@@ -3079,9 +3543,9 @@ class OfficeDocxCodec {
           'MIME de imagem não suportado para DOCX: ${image.mimeType}');
     }
 
-    final mainSlash = file.mainPartName.lastIndexOf('/');
+    final mainSlash = _writePartOf(file).lastIndexOf('/');
     final mainDirectory =
-        mainSlash < 0 ? '' : file.mainPartName.substring(0, mainSlash + 1);
+        mainSlash < 0 ? '' : _writePartOf(file).substring(0, mainSlash + 1);
     final fileName = 'dq-${image.digest}.$extension';
     final partName = '${mainDirectory}media/$fileName';
     final target = 'media/$fileName';
@@ -3108,23 +3572,23 @@ class OfficeDocxCodec {
           '[Content_Types].xml', file.package.contentTypes.toXmlString());
     }
 
-    final rels = file.package.relationshipsFor(file.mainPartName);
+    final rels = file.package.relationshipsFor(_writePartOf(file));
     for (final rel in rels.items) {
       if (!rel.isExternal &&
           rel.type == RelType.image &&
-          file.package.resolveTarget(file.mainPartName, rel.target) ==
+          file.package.resolveTarget(_writePartOf(file), rel.target) ==
               partName) {
         return rel.id;
       }
     }
     final relId = rels.nextId();
     rels.add(Relationship(id: relId, type: RelType.image, target: target));
-    file.package.setRelationshipsFor(file.mainPartName, rels);
+    file.package.setRelationshipsFor(_writePartOf(file), rels);
     return relId;
   }
 
-  static bool _hasExternalImageRelationship(DocxFile file, String relId) {
-    final rel = file.package.relationshipsFor(file.mainPartName).byId(relId);
+  bool _hasExternalImageRelationship(DocxFile file, String relId) {
+    final rel = file.package.relationshipsFor(_writePartOf(file)).byId(relId);
     return rel != null && rel.isExternal && rel.type == RelType.image;
   }
 
@@ -3429,6 +3893,7 @@ class OfficeDocxCodec {
         _paragraphPropertiesToJson(paragraph.properties) ?? <String, dynamic>{};
     final attributes = _paragraphAttributesToJson(paragraph.attributes);
     if (attributes != null) result['paragraphAttributes'] = attributes;
+    if (paragraph.tocControl != null) result['tocControl'] = paragraph.tocControl!.toJson();
     return result.isEmpty ? null : result;
   }
 
@@ -3534,7 +3999,7 @@ class OfficeDocxCodec {
       outlineLvl: (map['outlineLvl'] as num?)?.toInt(),
       markRunProperties: _runPropertiesFromJson(map['markRunProperties']),
       sectionBreak: sectionXml is String
-          ? WpSectionProperties(sourceXml: sectionXml)
+          ? WpSectionProperties.fromXml(XmlDocument.parse(sectionXml).rootElement)
           : null,
     );
   }
@@ -3585,6 +4050,9 @@ class OfficeDocxCodec {
         touchedSpacing = true;
       }
       if (touchedSpacing) json['spacing'] = spacing;
+      // Explicit ruler/TOC stops override the imported paragraph properties.
+      // Keeping only spacing and indents loses alignment/leaders on DOCX export.
+      if (style['tabs'] is List) json['tabs'] = style['tabs'];
       for (final key in const [
         'keepNext',
         'keepLines',
@@ -3742,21 +4210,32 @@ class OfficeDocxCodec {
   /// (`DocxFile.createEmpty`) e serializa cada bloco da árvore. Quando o
   /// documento veio de um DOCX importado, o caminho certo continua sendo
   /// [exportEdited], que preserva o que não foi tocado.
-  Uint8List exportDocument(PMNode doc, {PageSetupTwips? pageSetup}) {
-    final empty = DocxReader.createEmpty();
+  Uint8List exportDocument(
+    PMNode doc, {
+    PageSetupTwips? pageSetup,
+    List<PageSetupTwips>? sectionSetups,
+    Map<String, PMNode> headers = const {},
+    Map<String, PMNode> footers = const {},
+    bool? titlePage,
+    bool? evenAndOddHeaders,
+    OfficeStyleCatalog? styleCatalog,
+  }) {
+    final empty = DocxReader.createEmpty(stylesXml: OfficeStyleCatalog.newDocumentStylesXml());
+    _applyStyleCatalog(empty, styleCatalog);
     _activeFile = empty;
     _prepareDrawingExport(empty);
     _generatedListNumIds.clear();
+    final sectionBlock = _sectionExporter(doc, sectionSetups);
     final blocks = <WpBlock>[
-      for (var i = 0; i < doc.childCount; i++) _nodeToBlock(doc.child(i))
+      for (var i = 0; i < doc.childCount; i++) sectionBlock(doc.child(i), _nodeToBlock(doc.child(i)))
     ];
-    return DocxWriter.write(DocxFile(
+    final file = DocxFile(
       package: empty.package,
       document: WpDocumentModel(
         body: blocks,
         section: _sectionWithPageSetup(
           empty.document.section,
-          pageSetup,
+          sectionSetups?.last ?? pageSetup,
           preserveExistingAncillary: false,
         ),
       ),
@@ -3764,12 +4243,45 @@ class OfficeDocxCodec {
       numbering: empty.numbering,
       settings: empty.settings,
       mainPartName: empty.mainPartName,
-      documentBodyPrefix: empty.documentBodyPrefix,
+      documentBodyPrefix: _pageColorPrefix(empty, pageSetup),
       documentBodySuffix: empty.documentBodySuffix,
       headersByType: empty.headersByType,
       footersByType: empty.footersByType,
       fidelityNotes: const [],
-    ));
+    );
+    file.package
+        .setPartString(file.mainPartName, DocxWriter.buildDocumentXml(file));
+    var withRegions = _applyEditedRegions(file,
+        headers: headers,
+        footers: footers,
+        titlePage: titlePage,
+        evenAndOddHeaders: evenAndOddHeaders);
+    // Em um documento novo os cabeçalhos globais também precisam começar
+    // na primeira seção. Referências só no sectPr final deixariam as
+    // seções anteriores sem cabeçalho no Word (herança anda para a frente).
+    if (sectionSetups != null && sectionSetups.length > 1 &&
+        (headers.isNotEmpty || footers.isNotEmpty)) {
+      final finalSection = withRegions.document.section!;
+      final refs = XmlDocument.parse(finalSection.sourceXml ??
+          DocxWriter.serializeSection(finalSection)).rootElement.children
+          .whereType<XmlElement>().where((el) =>
+              el.qname == 'w:headerReference' || el.qname == 'w:footerReference').toList();
+      final withRefs = List<WpBlock>.of(withRegions.document.body);
+      for (var i = 0; i < withRefs.length; i++) {
+        final block = withRefs[i];
+        if (block is! WpParagraph || block.properties?.sectionBreak == null) continue;
+        final root = XmlDocument.parse(DocxWriter.serializeBlock(block)).rootElement;
+        final properties = root.firstChild('w:pPr')!;
+        final section = properties.firstChild('w:sectPr')!;
+        for (var j = 0; j < refs.length; j++) section.insert(j, refs[j].copy());
+        withRefs[i] = WpParagraph(properties: WpParagraphProperties.fromXml(properties),
+            attributes: block.attributes, inlines: block.inlines, tocControl: block.tocControl, sourceXml: root.toXmlString());
+        break;
+      }
+      withRegions = _editedFile(withRegions, withRefs);
+    }
+    return DocxWriter.write(pageSetup == null ? withRegions :
+        _applyPageWatermark(withRegions, pageSetup.watermark));
   }
 
   // -- corpo -----------------------------------------------------------------
@@ -4437,6 +4949,8 @@ class OfficeDocxCodec {
                 null,
                 marks));
           case WpPreservedRunContent preserved:
+            if (fromPart != _activeFile?.mainPartName &&
+                OfficeDocxWatermarks.isWatermarkOnlyParagraph(preserved.xml)) continue;
             inline.add(schema.node(
                 'opaqueInline',
                 {
@@ -4658,7 +5172,7 @@ class OfficeDocxCodec {
           .add(schema.marks['color']!.create({'value': '#${effective.color}'}));
     }
     final background =
-        effective?.shading?.fill ?? _highlightColor(effective?.highlight);
+        _highlightColor(effective?.highlight) ?? effective?.shading?.fill;
     if (background != null && background != 'auto') {
       marks.add(schema.marks['background']!.create({'value': '#$background'}));
     }

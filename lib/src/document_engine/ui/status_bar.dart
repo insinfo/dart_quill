@@ -6,8 +6,12 @@ library;
 
 import '../../platform/dom.dart';
 import '../model/index.dart' show PMNode;
+import '../state/index.dart' show NodeSelection;
 import 'controller.dart';
+import 'find_replace.dart';
+import 'dialogs/word_count_dialog.dart';
 import 'word_options.dart';
+import 'view_preferences.dart';
 
 class OfficeStatusBar {
   OfficeStatusBar(this.controller) : _kit = OfficeDomKit(controller.adapter);
@@ -30,9 +34,13 @@ class OfficeStatusBar {
 
   DomElement build() {
     final bar = _kit.el('div', 'dq-office-statusbar');
-    _page = _kit.el('span', 'dq-office-status-item');
+    _page = _kit.button('', 'Navegar pelas páginas',
+        () => officeFindPanel(controller).openNavigation(),
+        extraClass: 'dq-office-status-item');
     bar.append(_page!);
-    _words = _kit.el('span', 'dq-office-status-item');
+    _words = _kit.button(
+        '', 'Contar Palavras', () => openWordCountDialog(controller),
+        extraClass: 'dq-office-status-item');
     bar.append(_words!);
 
     if (controller.options.mode == OfficeWordMode.word) {
@@ -58,9 +66,9 @@ class OfficeStatusBar {
 
     final slider = _kit.el('input', 'dq-office-zoom-slider');
     slider.setAttribute('type', 'range');
-    slider.setAttribute('min', '50');
-    slider.setAttribute('max', '200');
-    slider.setAttribute('step', '10');
+    slider.setAttribute('min', '10');
+    slider.setAttribute('max', '500');
+    slider.setAttribute('step', '1');
     slider.setAttribute('title', 'Zoom');
     slider.value = '${(controller.zoom * 100).round()}';
     slider.addEventListener('input', (_) => _updateZoomLabel());
@@ -75,15 +83,18 @@ class OfficeStatusBar {
     plus.addEventListener('click', (_) => _stepZoom(10));
     wrap.append(plus);
 
-    _zoomLabel = _kit.el('span', 'dq-office-zoom-label');
+    _zoomLabel = _kit.el('button', 'dq-office-zoom-label');
     _kit.setText(_zoomLabel!, '${(controller.zoom * 100).round()}%');
+    _zoomLabel!.setAttribute('type', 'button');
+    _zoomLabel!.setAttribute('title', 'Zoom');
+    _zoomLabel!.addEventListener('click', (_) => openZoomDialog(controller));
     wrap.append(_zoomLabel!);
     return wrap;
   }
 
   void _stepZoom(int deltaPercent) {
     final current = (controller.zoom * 100).round();
-    final next = (current + deltaPercent).clamp(50, 200);
+    final next = (current + deltaPercent).clamp(10, 500);
     if (next == current) return;
     _zoomSlider?.value = '$next';
     _updateZoomLabel();
@@ -94,7 +105,7 @@ class OfficeStatusBar {
     final value = int.tryParse(_zoomSlider?.value ?? '');
     if (value == null) return;
     _updateZoomLabel();
-    controller.setZoom(value.clamp(50, 200) / 100);
+    controller.setZoom(value.clamp(10, 500) / 100);
   }
 
   void _updateZoomLabel() {
@@ -107,13 +118,40 @@ class OfficeStatusBar {
   void update() {
     if (_page == null || !controller.viewReady) return;
     final graph = controller.view.pageGraph;
-    final current = controller.view.visiblePageIndex + 1;
+    final current = (controller.headerFooter.isActive
+            ? controller.headerFooter.pageIndex
+            : controller.view.visiblePageIndex) + 1;
     _kit.setText(_page!, 'Página $current de ${graph.pages.length}');
     final doc = controller.view.state.doc;
     if (!identical(doc, _countedDoc)) {
       _countedDoc = doc;
-      _wordCount = _wordPattern.allMatches(doc.textContent).length;
+      _wordCount = _wordPattern
+          .allMatches(doc.textBetween(0, doc.content.size,
+              blockSeparator: '\n', leafText: _leafText))
+          .length;
     }
-    _kit.setText(_words!, '$_wordCount palavras');
+    final selection = controller.activeView.state.selection;
+    final imageSelected =
+        selection is NodeSelection && selection.node.type.name == 'image';
+    final selected =
+        selection.empty || imageSelected ? null : selection.content().content;
+    final count = selected == null
+        ? _wordCount
+        : _wordPattern
+            .allMatches(selected.textBetween(0, selected.size,
+                blockSeparator: '\n', leafText: _leafText))
+            .length;
+    _kit.setText(_words!, '$count ${count == 1 ? 'palavra' : 'palavras'}');
+    _words!.setAttribute(
+        'title',
+        selected == null
+            ? 'Número de palavras no documento'
+            : 'Número de palavras na seleção');
+    final percent = (controller.zoom * 100).round();
+    _zoomSlider?.value = '$percent';
+    if (_zoomLabel != null) _kit.setText(_zoomLabel!, '$percent%');
   }
+
+  static String _leafText(PMNode node) =>
+      node.type.name == 'textBox' ? ' ${node.attrs['text'] ?? ''} ' : ' ';
 }

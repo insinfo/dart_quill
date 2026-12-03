@@ -2,7 +2,7 @@
 ///
 /// O defeito que estes testes protegem é visível no PDF do ETP de referência:
 /// um run em NEGRITO era medido pelo compositor com a largura do peso normal
-/// (o `FontRegistry` não tem variante de peso) e desenhado com
+/// (o `FontRegistry` originalmente não distinguia peso) e desenhado com
 /// Helvetica-Bold, ~4% mais larga. O run invadia o seguinte, e a linha saía
 /// "…gestão pública municipa[l], no modelo…" com as duas partes sobrepostas.
 /// O mesmo acontecia com a Ecofont dos corpora PGCTIC, que o registro resolve
@@ -73,7 +73,7 @@ void main() {
 
     test('negrito medido como normal é COMPRIMIDO até a caixa', () {
       // A caixa que o compositor reservou: ele mediu com métricas do peso
-      // NORMAL, porque é só isso que o registro tem.
+      // NORMAL, simulando o fallback anterior à medição por variante.
       final box = officeStandard14NaturalWidthPt(
         text: text,
         pdfFont: 'Helvetica',

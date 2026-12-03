@@ -27,6 +27,7 @@ library;
 import '../commands/index.dart' as cmd;
 import '../history/history.dart' as history;
 import '../model/index.dart';
+import '../office/text_box_identity.dart';
 import '../state/index.dart';
 
 /// Um comando nomeado, invocável pela UI (`view.runCommand('bold')`).
@@ -118,7 +119,7 @@ class _KeyStroke {
   /// Letra vira minúscula (Shift já é modificador explícito); o resto —
   /// `Enter`, `Backspace`, `ArrowLeft` — mantém o nome do browser.
   static String _normalizeKey(String key) =>
-      key.length == 1 ? key.toLowerCase() : key;
+      key == 'Minus' ? '-' : key.length == 1 ? key.toLowerCase() : key;
 
   @override
   bool operator ==(Object other) =>
@@ -260,6 +261,41 @@ class OfficeMarksExtension extends OfficeExtensionBase {
     return cmd.toggleMark(type);
   }
 
+  Command _toggleScript(String value) => (state, [dispatch, view]) {
+    final type = schema.marks['script'];
+    final selection = state.selection;
+    if (type == null || selection is NodeSelection) return false;
+    if (selection.empty && !selection.fromRes.parent.type.allowsMarkType(type)) {
+      return false;
+    }
+    var remove = false;
+    if (selection.empty) {
+      remove = type.isInSet(state.storedMarks ?? selection.fromRes.marks())
+          ?.attrs['value'] == value;
+    } else {
+      state.doc.nodesBetween(selection.from, selection.to, (node, pos, parent, index) {
+        if (type.isInSet(node.marks)?.attrs['value'] == value) remove = true;
+        return true;
+      });
+    }
+    if (dispatch != null) {
+      final tr = state.tr;
+      if (selection.empty) {
+        if (remove) {
+          tr.removeStoredMark(type);
+        } else {
+          tr.addStoredMark(type.create({'value': value}));
+        }
+      } else if (remove) {
+        tr.removeMark(selection.from, selection.to, type);
+      } else {
+        tr.addMark(selection.from, selection.to, type.create({'value': value}));
+      }
+      dispatch(tr);
+    }
+    return true;
+  };
+
   @override
   List<OfficeCommandEntry> get commands => [
         for (final mark in const [
@@ -278,12 +314,26 @@ class OfficeMarksExtension extends OfficeExtensionBase {
         OfficeKeyBinding('Mod-i', _toggle('italic')),
         OfficeKeyBinding('Mod-u', _toggle('underline')),
         OfficeKeyBinding('Mod-Shift-x', _toggle('strike')),
+        OfficeKeyBinding('Mod-=', _toggleScript('sub')),
+        OfficeKeyBinding('Mod-Shift-Minus', _toggleScript('sub')),
+        OfficeKeyBinding('Mod-Shift-_', _toggleScript('sub')),
+        OfficeKeyBinding('Mod-Shift-=', _toggleScript('super')),
+        OfficeKeyBinding('Mod-Shift-+', _toggleScript('super')),
       ];
+}
+
+class OfficeTextBoxIdentityExtension extends OfficeExtensionBase {
+  const OfficeTextBoxIdentityExtension();
+  @override
+  String get name => 'textBoxIdentity';
+  @override
+  List<Plugin> get plugins => [officeTextBoxIdentityPlugin()];
 }
 
 /// O conjunto padrão de um editor Office sobre o perfil Quill.
 List<OfficeExtension> officeDefaultExtensions(Schema schema) => [
       const OfficeHistoryExtension(),
+      const OfficeTextBoxIdentityExtension(),
       const OfficeBaseKeymapExtension(),
       OfficeMarksExtension(schema),
     ];

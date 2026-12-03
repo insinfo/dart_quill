@@ -185,6 +185,7 @@ void openLinkDialog(OfficeWordController c) {
   OfficeDialog(
     controller: c,
     title: existing == null ? 'Inserir Link' : 'Editar Link',
+    initialField: 'href',
     fields: [
       OfficeDialogField(
         key: 'text',

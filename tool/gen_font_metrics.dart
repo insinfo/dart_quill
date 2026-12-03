@@ -1,7 +1,7 @@
 /// Gera e opcionalmente anexa um bloco `FontMetrics.fromPacked`.
 ///
 /// Uso:
-///   dart run tool/gen_font_metrics.dart <família> <fonte.ttf> [arquivo.dart]
+///   dart run tool/gen_font_metrics.dart <família> <fonte.ttf> [arquivo.dart] [--bold] [--italic]
 ///
 /// Sem o terceiro argumento, imprime o bloco. Com ele, insere o registro
 /// antes da chave final do `registerEmbeddedFonts` e recusa duplicatas.
@@ -33,10 +33,13 @@ const _officePunctuation = <int>[
 ];
 
 void main(List<String> arguments) {
+  final bold = arguments.contains('--bold');
+  final italic = arguments.contains('--italic');
+  arguments = arguments.where((a) => a != '--bold' && a != '--italic').toList();
   if (arguments.length < 2 || arguments.length > 3) {
     stderr.writeln(
       'Uso: dart run tool/gen_font_metrics.dart '
-      '<família> <fonte.ttf> [arquivo.dart]',
+      '<família> <fonte.ttf> [arquivo.dart] [--bold] [--italic]',
     );
     exitCode = 64;
     return;
@@ -87,7 +90,8 @@ void main(List<String> arguments) {
   }
   block
     ..writeln('        ],')
-    ..writeln('      ));');
+    ..writeln(
+        '      ),${bold ? ' bold: true,' : ''}${italic ? ' italic: true,' : ''});');
 
   if (arguments.length == 2) {
     stdout.write(block);
@@ -96,7 +100,11 @@ void main(List<String> arguments) {
 
   final output = File(arguments[2]);
   final source = output.readAsStringSync();
-  if (source.contains("registry.register(\n      '$family',")) {
+  final marker = '// metrics-face: $family bold=$bold italic=$italic';
+  if (source.contains(marker) ||
+      (!bold &&
+          !italic &&
+          source.contains("registry.register(\n      '$family',"))) {
     stderr.writeln('Família já registrada: $family');
     exitCode = 65;
     return;
@@ -109,7 +117,7 @@ void main(List<String> arguments) {
     return;
   }
   output.writeAsStringSync(
-    '${source.substring(0, insertAt)}${block.toString()}${source.substring(insertAt)}',
+    '${source.substring(0, insertAt)}\n  $marker\n${block.toString()}${source.substring(insertAt)}',
   );
   stdout.writeln(
     'Registrada $family: ${pairs.length} codepoints, '

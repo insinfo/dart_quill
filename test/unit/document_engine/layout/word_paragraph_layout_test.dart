@@ -235,6 +235,56 @@ void main() {
       );
     });
 
+    test('frase da célula TR cabe sem acumular arredondamento por palavra', () {
+      final text = schema.text(
+        'Migração / Implantação / Capacitação / Treinamento',
+        [schema.marks['letterSpacing']!.create({'twips': -2})],
+      );
+      final paragraph = styledParagraph([text], style: {
+        'family': 'Arial', 'sizePt': 10, 'align': 'justify',
+      });
+      final fragment = LayoutComposer(setup: const PageSetupTwips(
+        widthTwips: 2015, heightTwips: 10000,
+        marginTopTwips: 0, marginBottomTwips: 0,
+        marginLeftTwips: 0, marginRightTwips: 0,
+      )).compose(docOf(paragraph)).pages.single.fragments.single
+          as BlockFragment;
+      expect(fragment.lines, hasLength(3));
+      expect(fragment.lines.first.segments.map((s) => s.text).join().trimRight(),
+          'Migração / Implantação');
+    });
+
+    test('numeração com recuo zerado mantém o sufixo e as continuações', () {
+      BlockFragment compose(String suffix, {int firstLine = 0}) {
+        final paragraph = styledParagraph([
+          schema.text('Texto numerado que continua em mais de uma linha. ' * 5),
+        ], style: {
+          'family': 'Arial', 'sizePt': 10,
+          'marker': '1.1. ', 'markerSuffix': suffix,
+          'indentTwips': 0, 'firstLineIndentTwips': firstLine,
+        });
+        return LayoutComposer(setup: const PageSetupTwips(
+          widthTwips: 5000, heightTwips: 10000,
+          marginTopTwips: 0, marginBottomTwips: 0,
+          marginLeftTwips: 0, marginRightTwips: 0,
+        )).compose(docOf(paragraph)).pages.single.fragments.single
+            as BlockFragment;
+      }
+      final tab = compose('tab');
+      expect(tab.markerPositionTwips, 0);
+      expect(tab.indentTwips, 0);
+      expect(tab.lines.first.indentTwips, 708);
+      expect(tab.lines.skip(1).map((l) => l.indentTwips), everyElement(0));
+      final nothing = compose('nothing').lines.first.indentTwips;
+      final space = compose('space').lines.first.indentTwips;
+      expect(nothing, greaterThan(0));
+      expect(space, greaterThan(nothing));
+      expect(space, lessThan(708));
+      final positive = compose('tab', firstLine: 240);
+      expect(positive.markerPositionTwips, 240);
+      expect(positive.lines.first.indentTwips, 708);
+    });
+
     test('marcador multinível longo avança ao próximo tab sem tocar o texto',
         () {
       BlockFragment composeMarker(String marker) {

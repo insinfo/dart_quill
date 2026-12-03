@@ -17,6 +17,7 @@ import '../ribbon.dart';
 List<DomElement> buildFileTab(RibbonContext ctx) {
   final c = ctx.controller;
   final kit = ctx.kit;
+  const fileButtonClass = 'dq-office-btn-labeled dq-office-btn-big';
   return [
     kit.group('Abrir', [
       kit.row([
@@ -161,7 +162,7 @@ List<DomElement> buildFileTab(RibbonContext ctx) {
               );
             });
           });
-        }),
+        }, extraClass: fileButtonClass, icon: 'open'),
         kit.button('Delta', 'Abrir Delta Quill (.json)', () {
           c.adapter.pickFile('.json,application/json', (name, bytes) {
             final decoded = jsonDecode(utf8.decode(bytes));
@@ -172,25 +173,26 @@ List<DomElement> buildFileTab(RibbonContext ctx) {
               sourceFileName: name,
             );
           });
-        }),
+        }, extraClass: fileButtonClass, icon: 'open'),
       ]),
     ]),
     kit.group('Exportar', [
       kit.row([
         kit.button('PDF', 'Exportar PDF — as mesmas páginas da tela', () async {
           await c.savePdf();
-        }),
+        }, extraClass: fileButtonClass, icon: 'export-pdf'),
         kit.button('DOCX', 'Exportar DOCX', () async {
           await c.saveDocx();
-        }),
+        }, extraClass: fileButtonClass, icon: 'save-as'),
         kit.button('Delta', 'Exportar Delta Quill (.json)', () {
+          c.textBoxSession.flush();
           c.adapter.downloadBytes(
             '${c.documentBaseName}.json',
             'application/json',
             utf8.encode(
                 jsonEncode({'ops': exportQuillDelta(c.view.state.doc)})),
           );
-        }),
+        }, extraClass: fileButtonClass, icon: 'download'),
       ]),
     ]),
   ];

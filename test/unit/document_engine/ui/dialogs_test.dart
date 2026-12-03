@@ -167,7 +167,7 @@ void main() {
       openFontDialog(editor);
       field('family').value = 'Georgia';
       field('size').value = '13.5';
-      field('bold').value = 'true';
+      field('bold').checked = true;
       click(footerButton('OK'));
 
       final marks = editor.state.doc.child(0).firstChild!.marks;

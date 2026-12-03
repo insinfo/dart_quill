@@ -333,9 +333,10 @@ void main() {
       expect(counter(), '1 de 2');
 
       final matchCase = field('matchCase') as FakeDomElement;
+      matchCase.checked = true;
       matchCase.dispatchEvent('change', FakeDomEvent('change', matchCase));
 
-      expect(matchCase.value, 'true');
+      expect(matchCase.checked, isTrue);
       expect(counter(), '1 de 1');
     });
 
@@ -416,13 +417,14 @@ void main() {
       officeFindPanel(editor).open();
       type(field('find'), 'zzz');
       final matchCase = field('matchCase') as FakeDomElement;
+      matchCase.checked = true;
       matchCase.dispatchEvent('change', FakeDomEvent('change', matchCase));
 
       officeFindPanel(editor).close();
       officeFindPanel(editor).open();
 
       expect(field('find').value, 'zzz');
-      expect(field('matchCase').value, 'true');
+      expect(field('matchCase').checked, isTrue);
     });
 
     test('fechar tira o painel do overlay', () {

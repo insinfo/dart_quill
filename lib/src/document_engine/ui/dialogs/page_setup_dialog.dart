@@ -145,7 +145,10 @@ PageSetupTwips? officePageSetupFromForm(
     if (raw == null || raw.trim().isEmpty) return fallback;
     // Vírgula decimal: é o que o usuário em pt-BR digita, e o que os hints
     // do formulário mostram.
-    final parsed = double.tryParse(raw.trim().replaceAll(',', '.'));
+    final normalized = raw.trim().replaceAll(',', '.');
+    // Mostrar duas casas não autoriza arredondar a geometria armazenada.
+    if (normalized == _cm(fallback).replaceAll(',', '.')) return fallback;
+    final parsed = double.tryParse(normalized);
     if (parsed == null || parsed.isNaN || parsed < 0) return null;
     return (parsed * officeTwipsPerCm).round();
   }
@@ -172,7 +175,7 @@ PageSetupTwips? officePageSetupFromForm(
   if (left + right >= width) return null;
   if (top + bottom >= height) return null;
 
-  return PageSetupTwips(
+  return current.copyWith(
     widthTwips: width,
     heightTwips: height,
     marginTopTwips: top,
@@ -181,11 +184,6 @@ PageSetupTwips? officePageSetupFromForm(
     marginLeftTwips: left,
     headerDistanceTwips: header,
     footerDistanceTwips: footer,
-    // A grade de texto do documento não é um campo do formulário: ela vem do
-    // `w:docGrid` importado e afeta a altura das linhas. Recriá-la a partir
-    // de valores que o usuário não viu apagaria a métrica do documento.
-    documentGridLinePitchTwips: current.documentGridLinePitchTwips,
-    documentGridType: current.documentGridType,
   );
 }
 

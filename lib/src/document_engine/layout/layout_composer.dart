@@ -19,6 +19,7 @@
 library;
 
 import 'dart:collection';
+import 'dart:math' as math;
 
 import '../../office/document/fonts/font_metrics.dart';
 import '../../office/document/fonts/font_registry.dart';
@@ -342,6 +343,20 @@ class LayoutComposer {
   static const String defaultBaseFontFamily = 'Arial';
   static const double defaultBaseFontSizePt = 12;
 
+  /// Word stores font sizes in half points. Share the fallback with DOCX
+  /// export so a heading cannot change size just by saving and reopening.
+  static double headingSizePt(int level, double baseSizePt) {
+    final scale = switch (level) {
+      1 => 2.0,
+      2 => 1.5,
+      3 => 1.17,
+      4 => 1.0,
+      5 => 0.83,
+      _ => 0.67,
+    };
+    return (baseSizePt * scale * 2).round() / 2;
+  }
+
   LayoutComposer({
     this.setup = const PageSetupTwips(),
     this.quality = LayoutQuality.draft,
@@ -635,10 +650,14 @@ class LayoutComposer {
   /// [changedFromDocPos] é a MENOR posição tocada pela transação. Tudo antes
   /// dela é idêntico no documento novo e no antigo, inclusive as posições —
   /// é o que torna o reuso do prefixo seguro sem remapear nada.
+  /// [changedToDocPos] limita a última posição alterada no documento novo:
+  /// só depois dela é seguro reutilizar um sufixo. Omita apenas para uma
+  /// alteração pontual cuja extensão já foi coberta na página recomposta.
   PageGraph composeIncremental(
     PMNode doc, {
     required PageGraph previous,
     required int changedFromDocPos,
+    int? changedToDocPos,
   }) {
     // `lastRenderedPageBreak` é um cache do layout que produziu o DOCX, não
     // uma quebra manual. Depois da primeira edição ele fica obsoleto: faz a
@@ -664,6 +683,7 @@ class LayoutComposer {
       return _composeFrom(
         doc,
         convergeAgainst: previous,
+        convergeAfterDocPos: changedToDocPos ?? changedFromDocPos,
         honorRenderedPageBreaks: false,
       );
     }
@@ -680,6 +700,7 @@ class LayoutComposer {
       startListOrdinal: signature.carryListOrdinal,
       startSuppressSpaceBeforeAtPageTop: signature.suppressSpaceBeforeAtPageTop,
       convergeAgainst: previous,
+      convergeAfterDocPos: changedToDocPos ?? changedFromDocPos,
       convergeFromPage: resumeAt,
       honorRenderedPageBreaks: false,
     );
@@ -695,6 +716,7 @@ class LayoutComposer {
     bool startSuppressSpaceBeforeAtPageTop = false,
     PageGraph? convergeAgainst,
     int convergeFromPage = 0,
+    int convergeAfterDocPos = 0,
     bool honorRenderedPageBreaks = true,
     int? stopAfterPages,
   }) {
@@ -905,6 +927,7 @@ class LayoutComposer {
     /// entrar sendo [blockIndex]. Só vale com a página vazia: com
     /// fragmentos pendentes, a página em construção não é comparável.
     bool tryConverge(int blockIndex, int blockOffset, int ordinal) {
+      if (blockOffset < convergeAfterDocPos) return false;
       if (currentFragments.isNotEmpty || pendingMetadataFragments.isNotEmpty) {
         return false;
       }
@@ -2487,6 +2510,7 @@ class LayoutComposer {
       // marcador heurístico: ele é o que o Word desenharia.
       marker:
           raw['marker'] is String ? raw['marker'] as String : heuristic.marker,
+      hasExplicitMarker: raw['marker'] is String,
       markerSuffix: raw['markerSuffix'] is String
           ? raw['markerSuffix'] as String
           : heuristic.markerSuffix,
@@ -2554,17 +2578,9 @@ class LayoutComposer {
     switch (block.type.name) {
       case 'heading':
         final level = (block.attrs['level'] as num?)?.toInt() ?? 1;
-        final scale = switch (level) {
-          1 => 2.0,
-          2 => 1.5,
-          3 => 1.17,
-          4 => 1.0,
-          5 => 0.83,
-          _ => 0.67,
-        };
         return _BlockStyle(
           align: align,
-          baseSizePt: baseFontSizePt * scale,
+          baseSizePt: headingSizePt(level, baseFontSizePt),
           bold: true,
         );
       case 'listItem':
@@ -2598,9 +2614,10 @@ class LayoutComposer {
 
   // -- Quebra de linha -------------------------------------------------------
 
-  FontMetrics _metricsFor(String family) =>
-      FontRegistry.instance.lookup(family) ??
-      FontRegistry.instance.lookup(null)!;
+  FontMetrics _metricsFor(String family,
+          {bool bold = false, bool italic = false}) =>
+      FontRegistry.instance.lookup(family, bold: bold, italic: italic) ??
+      FontRegistry.instance.lookup(null, bold: bold, italic: italic)!;
 
   /// Cache tipográfico: a MESMA palavra, no mesmo estilo, é medida uma vez.
   ///
@@ -2629,7 +2646,7 @@ class LayoutComposer {
   double _measurePt(ResolvedRunStyle style, String text) {
     final face =
         fonts.faceFor(style.family, bold: style.bold, italic: style.italic);
-    final authority = face ?? _metricsFor(style.family);
+    final authority = face ?? _metricsFor(style.family, bold: style.bold, italic: style.italic);
     final key = _MeasurementKey(
       authority: authority,
       sizePt: style.sizePt,
@@ -2650,20 +2667,21 @@ class LayoutComposer {
 
   ({double ascent, double descent, double lineGap}) _verticalPt(
       ResolvedRunStyle style) {
+    final sizePt = style.scriptBaseSizePt ?? style.sizePt;
     final face =
         fonts.faceFor(style.family, bold: style.bold, italic: style.italic);
     if (face != null) {
       return (
-        ascent: face.ascentPt(style.sizePt),
-        descent: face.descentPt(style.sizePt),
-        lineGap: face.lineGapPt(style.sizePt),
+        ascent: face.ascentPt(sizePt),
+        descent: face.descentPt(sizePt),
+        lineGap: face.lineGapPt(sizePt),
       );
     }
-    final m = _metricsFor(style.family);
+    final m = _metricsFor(style.family, bold: style.bold, italic: style.italic);
     return (
-      ascent: m.ascentPx(style.sizePt),
-      descent: m.descentPx(style.sizePt),
-      lineGap: m.lineGapPx(style.sizePt),
+      ascent: m.ascentPx(sizePt),
+      descent: m.descentPx(sizePt),
+      lineGap: m.lineGapPx(sizePt),
     );
   }
 
@@ -2709,7 +2727,7 @@ class LayoutComposer {
     var bold = blockStyle.bold;
     var italic = false, underline = false, strike = false;
     var color = '#000000';
-    String? link;
+    String? link, script, backgroundColor;
     var letterSpacingTwips = 0;
     for (final mark in text.marks) {
       switch (mark.type.name) {
@@ -2727,8 +2745,12 @@ class LayoutComposer {
           sizePt = _parseSizePt('${mark.attrs['value']}') ?? sizePt;
         case 'color':
           color = '${mark.attrs['value']}';
+        case 'background':
+          backgroundColor = '${mark.attrs['value']}';
         case 'link':
           link = '${mark.attrs['href']}';
+        case 'script':
+          script = '${mark.attrs['value']}';
         case 'letterSpacing':
           final raw = mark.attrs['twips'];
           letterSpacingTwips = raw is num
@@ -2736,14 +2758,19 @@ class LayoutComposer {
               : int.tryParse('$raw') ?? letterSpacingTwips;
       }
     }
+    final isScript = script == 'super' || script == 'sub';
     return ResolvedRunStyle(
       family: family,
-      sizePt: sizePt,
+      sizePt: isScript ? sizePt * .65 : sizePt,
+      scriptBaseSizePt: isScript ? sizePt : null,
+      baselineShiftPt: script == 'super' ? sizePt * .35 :
+          script == 'sub' ? -sizePt * .1 : 0,
       bold: bold,
       italic: italic,
       underline: underline,
       strike: strike,
       color: color,
+      backgroundColor: backgroundColor,
       link: link,
       letterSpacingTwips: letterSpacingTwips,
     );
@@ -2781,7 +2808,10 @@ class LayoutComposer {
       );
     }
 
-    if (style.firstLineIndentTwips < 0) {
+    // Imported numbering has a suffix even when direct formatting clears
+    // the hanging indent. A zero/positive first-line indent positions the
+    // number; it does not remove the tab/space between number and text.
+    if (style.firstLineIndentTwips < 0 || style.hasExplicitMarker) {
       final rawMarker = style.indentTwips + style.firstLineIndentTwips;
       final marker = rawMarker > 0 ? rawMarker : 0;
       final continuationIndent = style.indentTwips > 0 ? style.indentTwips : 0;
@@ -3066,14 +3096,29 @@ class LayoutComposer {
         // Tab é unidade própria: não pode ser colapsado junto com espaços,
         // especialmente quando abre o parágrafo.
         final re = RegExp(r'(\t)|([^\S\t]+)|([^\s]+)');
+        // Round cumulative advances instead of every word/space separately.
+        // Independent rounding can add several twips to a line and reject a
+        // word that fits (the TR table's "Migração / Implantação").
+        var advanceTwips = 0.0;
+        var roundedAdvanceTwips = 0;
         for (final m in re.allMatches(text)) {
           final piece = m.group(0)!;
           final isTab = m.group(1) != null;
+          var widthTwips = 0;
+          if (isTab) {
+            advanceTwips = 0;
+            roundedAdvanceTwips = 0;
+          } else {
+            advanceTwips += _measurePt(style, piece) * 20;
+            final rounded = advanceTwips.round();
+            widthTwips = rounded - roundedAdvanceTwips;
+            roundedAdvanceTwips = rounded;
+          }
           tokens.add(_Token(
             text: piece,
             style: style,
             isSpace: m.group(2) != null,
-            widthTwips: isTab ? 0 : _ptToTwips(_measurePt(style, piece)),
+            widthTwips: widthTwips,
             charStart: charOffset + m.start,
             isTab: isTab,
           ));
@@ -3382,19 +3427,22 @@ class LayoutComposer {
             ));
           }
         }
-        var ascent = 0, height = 0;
+        var ascent = 0, height = 0, inlineImageHeight = 0;
+        var hasInlineText = false;
         for (final segment in segments) {
           if (segment.isOpaqueInline || segment.textBox != null) continue;
+          if (segment.imageHeightTwips != null) {
+            inlineImageHeight =
+                math.max(inlineImageHeight, segment.imageHeightTwips!);
+            continue;
+          }
+          hasInlineText = hasInlineText || segment.text.trim().isNotEmpty;
           final v = _verticalPt(segment.style);
           final gap = _ptToTwips(v.lineGap);
           final a = _ptToTwips(v.ascent) + gap ~/ 2;
           final h = _ptToTwips(v.ascent) + _ptToTwips(v.descent) + gap;
           if (a > ascent) ascent = a;
           if (h > height) height = h;
-          if (segment.imageHeightTwips != null &&
-              segment.imageHeightTwips! > height) {
-            height = segment.imageHeightTwips!;
-          }
         }
         if (height == 0) {
           height = _lineHeightTwips(baseFontFamily, blockStyle.baseSizePt);
@@ -3407,6 +3455,25 @@ class LayoutComposer {
           gridLinePitchTwips: gridLinePitchTwips,
         );
         ascent += (height - naturalHeight) ~/ 2;
+        // Inline drawings sit on the text baseline in Word. Only mixed
+        // text/image lines reserve the typographic descent and extra leading;
+        // image-only paragraphs retain their physical extent (TR risk matrix).
+        if (inlineImageHeight > 0 &&
+            blockStyle.lineRule?.toLowerCase() != 'exact') {
+          final leading = math.max(0, height - naturalHeight);
+          final naturalAscent = ascent - (height - naturalHeight) ~/ 2;
+          final descent = hasInlineText ? naturalHeight - naturalAscent : 0;
+          ascent = math.max(naturalAscent, inlineImageHeight);
+          final extraLeading = hasInlineText &&
+                  blockStyle.lineRule?.toLowerCase() != 'atleast'
+              ? leading
+              : 0;
+          height = math.max(height, ascent + descent + extraLeading);
+          final pitch = gridLinePitchTwips;
+          if (pitch != null && pitch > 0) {
+            height = ((height + pitch - 1) ~/ pitch) * pitch;
+          }
+        }
         if (ascent < 0) ascent = 0;
         if (ascent > height) ascent = height;
         lines.add(LineBox(
@@ -5051,6 +5118,7 @@ class _BlockStyle {
     this.tabs = const [],
     this.marker,
     this.markerSuffix = 'tab',
+    this.hasExplicitMarker = false,
     this.family,
   });
 
@@ -5084,6 +5152,7 @@ class _BlockStyle {
 
   final String? marker;
   final String markerSuffix;
+  final bool hasExplicitMarker;
   final String? family;
 }
 

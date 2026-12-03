@@ -1,0 +1,1363 @@
+# Auditoria de experiência do editor avançado — 02/12/2026
+
+## Referência e escopo
+
+Referência principal: Microsoft Word para macOS, em português (Brasil), aberto e inspecionado pelo desktop nesta sessão, além das capturas fornecidas pelo usuário. Diferenças de comportamento, atalhos, diálogos, iconografia, alinhamento e recursos são bugs de compatibilidade. Este documento não certifica paridade integral com o Word.
+
+Aplicação executada: `example/office_editor`, em `http://localhost:8080`, com `dart run build_runner serve web:8080`. Testes manuais pelo navegador integrado, mouse, teclado e área de transferência; testes adicionais em Chrome real. Documento inicial: demonstração de 34 páginas. As edições manuais foram feitas em documentos de teste. O documento real aberto pelo usuário foi preservado na aba original; uma segunda aba recebeu uma cópia para testar caixas de texto. Alterações locais que já existiam no checkout foram preservadas.
+
+## Correções reproduzidas e retestadas
+
+| ID | Problema anterior | Correção e evidência |
+|---|---|---|
+| UX-01 | Inserir exibia ícone + emoji simultaneamente; menus escondiam rótulos e cortavam nomes dos grupos. | Um ícone por comando, rótulos textuais, tamanhos maiores nos comandos principais e linhas compactas nos grupos de três comandos. Ver capturas abaixo. |
+| UX-02 | Digitar a primeira letra em Localizar devolvia o foco ao documento. Navegar para página distante também roubava o foco. | A projeção da seleção preserva o campo externo focado e seu caret, inclusive durante rolagem e paginação. Busca manual por “Seção 24”, com 25 ocorrências, chegou à página 32. |
+| UX-03 | Escape ao fechar Localizar deixava o foco no corpo da página web. | Fechamento devolve o foco e a seleção ao editor. |
+| UX-04 | Diálogos abriam sem foco inicial e não continham a navegação por teclado. | Foco inicial, Tab/Shift+Tab cíclicos, Ctrl+Tab entre abas, Enter para confirmar, Enter em Cancelar para cancelar e Escape com retorno ao documento. Atalhos do documento não atravessam o modal. |
+| UX-05 | Ctrl+A criava AllSelection no modelo, mas não uma seleção nativa utilizável. | Mapeamento dos extremos da seleção total, preservação das fronteiras no modelo e retorno ao início ao substituir todo o documento. Validado Ctrl+A → Backspace → colar texto e desfazer. |
+| UX-06 | Ctrl+D não abria Fonte. | Atalho abre o diálogo Fonte e mantém a seleção; Enter aplica, desfazer restaura. |
+| UX-07 | Tab na última célula não acrescentava linha, ao contrário do Word. | Acrescenta linha e posiciona o caret na primeira célula numa transação. Teste manual: tabela 2×2 passou a 3×2 e recebeu “A3”. Testes antigos que exigiam a divergência foram atualizados. |
+| UX-08 | Contagem concatenava palavras entre parágrafos e células. | Usa separadores de bloco ao contar. O documento manual passou de 8 para 13 palavras após inserir A1/B1/A2/B2/A3. A demonstração passa de 21.388 para 21.989 palavras. |
+| UX-09 | Configurar Página mostrava medidas vazias: HTML number rejeitava `2,00` em value e `0,1` em step. | Normalização no contrato HTML; o navegador continua apresentando vírgula conforme locale. Confirmar sem editar preserva medidas originais em twips. |
+| UX-10 | Layout tinha Quebras abaixo de Margens, ícones pequenos e menus sem miniaturas. | Cinco comandos alinhados em uma linha; ícones de 28 px; previews com proporções de página/margens; campos de recuo e espaçamento separados e com unidades. |
+| UX-11 | Menus não ofereciam navegação consistente por teclado. | Foco inicial; setas, Home/End, Enter/Espaço e Escape. Testado Margens → seta para Estreita → Enter; escolha altera o layout. |
+| UX-12 | Cursor vertical gigante ao lado da caixa selecionada no cabeçalho. | A seleção de nó mantém o foco para operações sobre o objeto, mas oculta o caret nativo. Seleção textual restaura o caret normal. Reproduzido na aba original e retestado na cópia. |
+| UX-13 | Duplo clique não abria edição in-place. | Selecionar sem alterar o documento não recria o DOM quando a janela de páginas é a mesma. O elemento permanece entre os cliques e o navegador entrega dblclick. Testados entrada, seleção total, duas linhas de texto, Escape e reentrada. |
+| UX-14 | Texto antigo aparecia por baixo da superfície de edição. | A projeção antiga da caixa é ocultada durante a edição; a região ativa substitui sua cópia do cabeçalho. A faixa de edição inclui a altura dos objetos flutuantes. |
+| UX-15 | Botão direito no cabeçalho abria menu do navegador e faltava Editar Texto. | O menu do editor também recebe eventos das superfícies de cabeçalho e caixa; Editar Texto entra na caixa selecionada. Testado manualmente no cabeçalho. |
+| UX-16 | Salvar com caixa ainda em edição não incluía o texto pendente. Fechar o cabeçalho deixava a sessão da caixa ativa. | Flush antes de exportar; fechamento/troca da região grava a caixa primeiro. DOCX baixado com a caixa ainda aberta contém as duas linhas novas em `word/header2.xml`; foco permaneceu na caixa. |
+| UX-17 | Exportar reserializava cabeçalhos/rodapés não editados. | Só variantes efetivamente alteradas são enviadas ao codec. XML de quatro partes de região do corpus foi comparado byte a byte após exportações síncrona e assíncrona. |
+| UX-18 | Editar uma região e salvar podia perder imagens do timbre. | Relações de imagens e hyperlinks são resolvidas e gravadas na parte de cabeçalho/rodapé correspondente, em vez de `document.xml`. Teste de importar → editar cabeçalho → exportar → reimportar preserva os data URIs das imagens. |
+| UX-19 | Régua continuava usando as margens da página ao selecionar/editar caixa de texto ou célula. | Origem, faixa branca, recuos e tabulações passam a usar os limites internos do objeto/célula. Divisas da tabela continuam visíveis. Arrastar recuo da caixa entra no editor dela e não modifica o parágrafo da âncora. Voltar ao corpo restaura as margens da página. |
+| UX-20 | Moldura do cabeçalho e régua ficavam deslocadas após redimensionar a janela ou mudar a barra de rolagem. | ResizeObserver recalcula superfícies, adornos e régua quando canvas/páginas mudam de tamanho. Na janela de 1.000 px, página em x=95,6406 e moldura em x=95,5938: diferença inferior a 0,05 px, em vez do deslocamento de aproximadamente 112 px reproduzido antes. |
+| UX-21 | Texto parecia apagado ao levar a caixa para cima da distância inicial do cabeçalho. | O texto permanecia no DOM/modelo; era recortado porque a superfície começava na distância do cabeçalho, não na borda física da página. A superfície passa a incluir essa faixa superior, mantendo o conteúdo normal na distância configurada. Teste manual com offsetY negativo preserva todas as linhas. |
+| UX-22 | Entrar no cabeçalho deslocava o timbre e a caixa 18 px para cima. | `overflow:hidden` permitia rolagem automática interna quando o caret recebia foco. A região usa `overflow:clip`, que não cria área rolável. Antes/depois de entrar, topo da caixa permanece em 229,71875 px. |
+| UX-23 | Redimensionar pelas alças superiores/esquerdas mostrava uma posição durante o arrasto e gravava outra. | Tamanho e deslocamento são gravados juntos, compensando o alinhamento horizontal. No teste manual NW, topo passou de 229,72 para 188,73 px, mantendo direita em 953,70 e base em 305,38 px. Um Cmd+Z restaurou a geometria anterior. O gesto inicia um evento separado de histórico. |
+| UX-24 | Aba Exibir inexistente; faltavam ajuste à página, diálogo de zoom e controle de réguas. | Exibir agora oferece Foco/Esc, Régua, Linhas de Grade, Zoom, 100%, Uma Página e Largura da Página. Diálogo com presets, porcentagem, OK e Cancelar. Zoom mantém histórico/seleção e também escala editores ativos de cabeçalho e caixa. Outros comandos de Exibir continuam pendentes. |
+| UX-25 | Barra de status ignorava a seleção e não contava texto das caixas. | Conta seleção do editor ativo, inclusive caixa e células; seleção da caixa do documento real mostra 12 palavras. Sem seleção volta ao total; selecionar imagem conserva o total. Contagem total usa texto das caixas do corpo, com separadores. |
+| UX-26 | Véu modal cancelava a ativação nativa de rádios/checkboxes. | Cliques dentro do diálogo não chegam ao cancelamento do véu; leitura/escrita usa `checked`. O teste de preset 150% falhou antes da correção e passou depois; Enter confirma, Escape cancela. |
+| UX-27 | Faltava Painel de Navegação; a busca era um popup que podia fechar ao trocar a ribbon. | Barra lateral persistente com Páginas, Títulos e Localizar; checkbox em Exibir e clique no status da página. Miniaturas reais renderizadas sob demanda, mapa hierárquico com recolhimento e resultados com trechos destacados. Navegação não modifica o documento. |
+| UX-28 | Barra de palavras não abria estatísticas detalhadas. | Clique abre Contar Palavras com páginas, palavras, caracteres com/sem espaços, parágrafos e linhas; respeita seleção, inclusive caixa e editor in-place. Opção de incluir caixas; Tab, Enter e Escape. Caixa do cabeçalho real: 12 palavras, 75 caracteres sem espaços, 84 com espaços, 4 parágrafos e 4 linhas. Precisão integral frente ao Word segue pendente. |
+| UX-29 | Na primeira implementação das miniaturas, clicar na página 140 deixava o status em 139. | Corrigido o deslocamento que omitia o espaço inicial do canvas; verificado manualmente Página 140 de 140, retorno à página 1 e teste Chrome da página 2. Miniaturas usam escala visual para preservar proporção das bordas de tabela. |
+| UX-30 | Estatísticas da caixa selecionada incluíam o parágrafo e a linha de sua âncora; seleção começando na segunda linha contava também a primeira. | Contagem da caixa usa seu documento interno e suas linhas; intervalos de linha respeitam a fronteira inicial da seleção. Regressões específicas cobrem ambos os casos. |
+| UX-31 | Clique em outra imagem/texto deixava a edição da caixa ativa; o corpo não recebia duplo clique para sair do cabeçalho. | Clique em outra projeção grava a caixa e posiciona a seleção no destino. O corpo continua protegido contra edição no modo cabeçalho, mas recebe o duplo clique que encerra esse modo e retorna o caret ao ponto clicado. Testado no DOCX real. |
+| UX-32 | Editar caixa no corpo esmaecia o documento inteiro; alças desapareciam durante a edição. | Esmaecimento restrito ao modo cabeçalho/rodapé. Oito alças permanecem durante edição interna; iniciar arrasto pela alça grava o texto e seleciona o objeto antes do gesto. Controles de fonte mantêm a sessão ativa. |
+| UX-33 | Alças circulares azuis e contorno tracejado ao redor de todo o cabeçalho divergiam das capturas do Word. | Alças quadradas brancas com bordas cinza; limite inferior azul do cabeçalho e etiqueta azul. Ausência de rotação/âncora e demais diferenças continuam abertas. |
+| UX-34 | Duas edições rápidas da caixa eram desfeitas juntas; desfazer o conteúdo recém-digitado também desfazia a inserção da caixa. | A gravação da sessão fecha os grupos de histórico antes e depois. Cada sessão fica independente da inserção e das ações adjacentes; regressões verificam dois desfazeres e dois refazeres. |
+| UX-35 | Digitar, desfazer tudo dentro da caixa e sair criava uma alteração sem efeito no documento. | Comparação estrutural do conteúdo, além da identidade: uma sessão que retorna ao texto original não grava nem acrescenta evento de histórico. |
+| UX-36 | Cmd+Shift+Z abria a barra de formatação textual no canto superior esquerdo, sobre a ribbon. | O término de seleção por teclado é reconhecido apenas nas teclas de seleção. Seleção de objeto não abre barra textual; sem geometria ou ponteiro, não se inventa a posição (0, 0). Cmd+A dentro da caixa continua abrindo a barra junto ao texto. |
+| UX-37 | Régua vertical continuava com a área útil da página ao selecionar ou editar uma caixa. | Origem e faixa branca acompanham os limites internos da caixa, inclusive no cabeçalho e com zoom. Ao sair, voltam à página. A referência foi conferida no Word local. |
+| UX-38 | Régua vertical não mudava de página ao editar cabeçalho de outra página/seção; a numeração era deslocada em relação à margem. | Usa a página da região ativa e sua configuração de seção. Marcações partem da origem útil, com conversão exata de centímetros para twips em ambas as réguas; tabulações só arredondam ao gravar no modelo. |
+| UX-39 | Ao rolar, a régua contextual podia incorporar a posição antiga da superfície do cabeçalho. | Superfícies são reposicionadas antes de réguas e alças. Regressão Chrome com rolagem de 60 px falhou antes e passou depois; verificação manual adicional com rolagem de 720 px manteve os recuos internos alinhados. |
+| UX-40 | Cabeçalhos e rodapés criados na sessão desapareciam ao exportar DOCX; documento novo e snapshot também omitiam regiões. | Exportação cria partes, relações, content types e referências de seção. Três caminhos de origem e versões síncrona/assíncrona cobertos; criado, baixado e reaberto no navegador e no Word. |
+| UX-41 | Primeira página e pares/ímpares não persistiam; ativar uma variante ausente podia editar o cabeçalho padrão. | Flags gravadas no DOCX; variantes ausentes começam vazias, sessão muda para a região correta e conteúdo padrão permanece. Alternar, editar, salvar e reabrir verificados. |
+| UX-42 | Leitura de settings usava nome fixo, ignorando o relacionamento OPC quando a parte tinha outro nome. | Reader síncrono e assíncrono resolvem a parte pelo relacionamento. Configuração de pares/ímpares preservada ao reabrir `settings1.xml`. |
+| UX-43 | Digitar após Ctrl+A deixava a primeira letra no final da frase, no corpo, cabeçalho e caixa. | O caret passa a usar o fim efetivo da inserção, incluindo o parágrafo criado ao substituir todo o documento. Três regressões Chrome falharam antes (caret 1 em vez de 2 após “T”) e passaram depois. |
+| UX-44 | Ctrl+A seguido de Enter não substituía o conteúdo; o laço tentava dividir a posição 0 fora do parágrafo. | A divisão usa uma posição textual válida no documento após a remoção, e o caret segue o fim da divisão. Regressão Chrome falhou antes e passou depois; Shift+Enter também retestado. |
+| UX-45 | Os cinco comandos de Arquivo apareciam apenas como texto, sem ícones. | Aplicados os glifos existentes de abrir, PDF, salvar como e baixar, com rótulos permanentes e botões grandes alinhados. Fonte e geometria verificadas no Chrome, além de captura do aplicativo compilado. |
+| UX-46 | Régua vertical sem marcadores para ajustar a altura das linhas da tabela selecionada. | Marcadores acompanham as bordas projetadas na página ativa, inclusive no cabeçalho e com zoom. Arrasto altera a linha indicada ao soltar; Escape/pointercancel e clique parado não alteram o documento. Altura persiste no DOCX. |
+| UX-47 | Desfazer o redimensionamento podia apagar também a tabela recém-inserida no cabeçalho. | A operação de altura inicia um grupo próprio no histórico. Regressão falhou antes e passou após separar o gesto da inserção anterior. |
+| UX-48 | Alterar margens pelo menu/régua ou por Configurar Página apagava colunas, cor, bordas e marca-d’água; a ação direta também perdia a grade de texto. | Os dois caminhos agora copiam a configuração existente e alteram somente os campos informados. Duas regressões falharam antes e passaram após a correção; verificados layout visual e round-trip de colunas, grade e bordas no DOCX. |
+| UX-49 — implementação corrigida; comparação visual com Word pendente | Cor da página e marca-d’água configuradas na aba Design não eram gravadas na exportação DOCX. | Cor RGB e marca textual VML passam pelos caminhos novo, snapshot e bytes síncrono/assíncrono. Reabertura manual do DOCX confirma fundo e MINUTA; preservados timbre, palavras, imagens/links nos testes. Abertura do arquivo produzido no Word ainda não verificada; ver rodada 15. |
+| UX-50 | Cor da página mudava somente a seção do cursor, divergindo da propriedade global `w:background` do DOCX. | A alteração/remoção propaga somente a cor a todas as seções, preservando dimensões e margens individuais. Regressão com capa/corpo/anexo falhou antes e passou depois. |
+| UX-51 | Aba Design tinha ícones pequenos sem nomes visíveis e Cor da Página usava o caractere `▤`. | Três comandos grandes com ícones da fonte e nomes visíveis. Teste em Chrome verifica carregamento dos glifos, tamanho de 28 px e ausência de sobreposição a 560 e 1.100 px. |
+| UX-52 — corrigido no cenário reproduzido | Exportar e reabrir a demonstração mudava a paginação de 34 para 22 páginas; títulos pretos reabriam azuis e menores. | O DOCX de documento novo agora recebe os estilos efetivamente usados pelo compositor: Arial 12 e títulos pretos nos tamanhos exibidos. Exportação/reabertura manual manteve 34 páginas e 21.989 palavras. Teste compara a geometria de todas as páginas. Paridade com a paginação nativa do Word continua pendente. |
+| UX-53 — corrigido | Documentos novos/Delta só tinham cartões fixos; criar e modificar estilos exigia importar DOCX antes. Alterar Normal também ignorava parágrafos sem styleId. | Catálogo inicial real com Normal e Título 1–6, compartilhado com a exportação; criação/modificação e persistência de estilos no primeiro DOCX. Normal atualiza também seus parágrafos implícitos. |
+| UX-54 — corrigido | Listas HTML dos diálogos exibiam uma opção, mas entregavam string vazia ao confirmar: fonte/base/alinhamento/entrelinha do estilo se perdiam. | O adaptador DOM lê e escreve HTMLSelectElement, inclusive no proxy de evento. Regressão em Chrome confirma seleção nativa, confirmação e exportação/reimportação. |
+| UX-55 — corrigido | Criar estilo a partir de um título novo mostrava Arial 12 sem negrito, embora a tela desenhasse Arial 24 em negrito. A ribbon também mostrava o tamanho incorreto. | A leitura efetiva do tamanho usa a mesma escala de títulos do compositor; a criação reconhece o negrito do título quando não há valor explícito. |
+| UX-56 — corrigido no corpo | Desfazer Modificar Estilo restaurava os parágrafos, mas deixava o catálogo alterado; renomear/remover da galeria não tinham histórico e criar um estilo não era desfeito por inteiro. | Definições e parágrafos entram no mesmo evento reversível. Criar/aplicar no corpo é uma única operação; renomear e remover têm eventos próprios. Exportar após desfazer usa a definição restaurada. Históricos entre corpo/regiões continuam separados. |
+| UX-57 — corrigido para propriedades editáveis no corpo | Alterar um estilo base não atualizava seus derivados. Renomear/editar podia gravar os valores herdados como próprios. A lista de bases permitia ciclos. | Catálogo separa propriedades declaradas de resolvidas; recompõe cadeias e parágrafos derivados, preservando overrides explícitos. XML dos derivados não tocados permanece intacto. Diálogo exclui o próprio estilo e seus descendentes; API rejeita ciclos. |
+| UX-58 — corrigido no cenário reproduzido | Após mudança global de fonte/tamanho, a paginação reaproveitava páginas antigas: a demonstração mostrava 35 páginas e reabria com 43. | Convergência de sufixo só ocorre após a última posição alterada; operações sem faixa segura recompõem o documento. Reteste manual manteve 43 páginas antes/depois do DOCX. |
+| UX-59 — corrigido no fluxo de estilos | Aplicar/modificar estilo não solicitava as novas faces ao fontLoader; elas só eram solicitadas ao abrir o documento. | Ações de estilo solicitam as faces usadas após a alteração. Teste com loader confirma a solicitação. Essa correção isolada não resolveu UX-58; a causa da paginação era o reaproveitamento incorreto. |
+
+## Testes manuais realizados
+
+| Fluxo | Resultado observado |
+|---|---|
+| Abrir demonstração e paginar | 34 páginas, documento acessível. |
+| Localizar consulta com vários caracteres | Consulta mantida integralmente; foco preservado. |
+| Enter / Shift+Enter na busca | Avança / retorna entre ocorrências. |
+| Escape na busca e nos diálogos | Fecha e devolve foco ao documento. |
+| Ctrl+A e Backspace | Documento inteiro removido, mantendo uma página vazia editável. |
+| Colar texto com acentos e duas linhas | Texto e parágrafos preservados. |
+| Ctrl+B / Ctrl+I / Ctrl+U | Negrito, itálico e sublinhado visíveis na seleção e na ribbon. |
+| Ctrl+Z / Ctrl+Y | Desfaz e refaz formatação. |
+| Ctrl+D | Abre Fonte com foco inicial. |
+| Inserir → Tabela → 2×2 | Tabela inserida; abas contextuais aparecem. |
+| Tab entre células e no fim | Navegação entre células e criação da terceira linha. |
+| Exportar DOCX e reabrir pelo seletor de arquivo | Duas linhas de texto, tabela 3×2 e 13 palavras preservadas; sem erros de console. |
+| Exportar PDF | Arquivo de uma página; renderização inspecionada, tabela, acentos, cabeçalho e rodapé presentes. |
+| Layout → Orientação → Paisagem | Página e régua mudam de largura; demonstração repaginada para 36 páginas. |
+| Layout → Margens Personalizadas | Valores aparecem; Escape cancela. |
+| `?mode=view` | Sem botões de edição e sem elementos contenteditable=true. |
+| `?mode=flow` | Barra compacta e superfície de edição presentes; não certifica equivalência ao Layout da Web do Word. |
+
+## Comparação direta com o Word do usuário e pendências
+
+O Word instalado foi aberto em um documento descartável. A aba Layout e o menu Margens foram inspecionados via acessibilidade e screenshot do desktop.
+
+- **Preset Normal:** nesta instalação, 2,5 cm superior/inferior e 3 cm esquerda/direita. A referência local prevalece sobre a documentação genérica da Microsoft que descreve margens de uma polegada. O preset foi restaurado para esses valores; Moderada mostra 1,91 cm nas laterais.
+- **Layout:** Word usa uma linha de controles grandes alinhados, miniaturas no menu Margens, ícones distintos em Retrato/Paisagem, grupos Recuar e Espaçamento com unidades visíveis, e grupo Organizar. Corrigidos a sobreposição de Quebras/Margens, os tamanhos dos ícones, as miniaturas de Margens/Orientação/Tamanho e as unidades cm/pt. Ainda faltam Margens Espelhadas e os comandos completos de Organizar.
+- **Recursos ausentes nas capturas do editor:** abas Desenhar, Referências, Correspondências e Revisão; comandos como equações, formas, notas de rodapé, sumário, comentários e controle de alterações não estão disponíveis na ribbon atual. Ausência é pendência de compatibilidade, não teste aprovado.
+- **Exibir:** implementados os controles de UX-24. Painel de Navegação implementado em UX-27. Ainda faltam modos equivalentes a Web/Rascunho/Contorno, múltiplas páginas, organização/divisão de janelas e demais comandos do Word. O diálogo Zoom ainda não tem a prévia visual do Word.
+- **Diálogos:** corrigir a navegação não torna seus campos e organização idênticos aos do Word; Fonte, Configurar Página e Localizar/Substituir ainda precisam de comparação de conteúdo e estrutura.
+
+### Diferenças que continuam abertas
+
+- **Decoração e fidelidade (UX-49/52):** cor RGB e marca textual já são gravadas/lidas. Falta comparar visualmente o DOCX produzido no Word, cobrir marcas por variante/seção, opacidade e tamanho automático do Word. Gradientes/cores de tema continuam sem representação editável própria. A mudança de 34 para 22 páginas ao reabrir a demonstração foi corrigida na rodada 16 (UX-52). Ainda falta comparar a paginação produzida pelo Word nativo.
+
+- A primeira captura mostrava Word com 51 páginas e o editor com 140; capturas posteriores mostram **140 no próprio Word**. Portanto 51 versus 140 não basta para concluir um erro de paginação: é necessário comparar o mesmo arquivo/estado após a paginação terminar. A cópia exportada antes das correções de relações abriu com 137 páginas; essa rodada não certifica fidelidade completa de round-trip do documento real.
+- A contagem da seleção foi corrigida (UX-25), mas o algoritmo ainda separa palavras por espaços. A diferença do total real em relação ao Word, regras de pontuação/campos/notas continuam pendentes. O diálogo Contar Palavras foi implementado em UX-28, mas ainda exige comparação de todas as regras de campos, notas, caracteres compostos e seleção de células descontínuas. A opção atual cobre caixas de texto; não oferece notas de rodapé/fim ainda ausentes no editor. Não se declara equivalência exata do total.
+- Linha azul/etiqueta do cabeçalho e alças quadradas corrigidas em UX-33. A régua horizontal é contextual à caixa/célula (UX-19) e a vertical acompanha a caixa (UX-37). Marcadores e arrasto de alturas de linhas implementados em UX-46. Arrasto das margens verticais, casos complexos de mesclagem/linhas divididas e equivalência de todos os modificadores do gesto ainda estão pendentes.
+- O adorno ainda carece de alça de rotação e âncora visual. O menu de objetos ainda não tem toda a estrutura de Agrupar/Trazer para Frente/Enviar para Trás/Formatar Forma do Word.
+- A edição entra por duplo clique ou Editar Texto e sai com Escape, clique em outra parte do documento ou fechamento da região. Sessões rápidas agora têm grupos separados de desfazer (UX-34), mas salvar cada sessão no documento continua sendo uma única transação. Essa limitação foi corrigida na rodada 24: o histórico interno agora é preservado e integrado à sequência do documento. Seleções complexas também exigem cobertura adicional.
+- Criação e exportação de regiões/variantes implementadas em UX-40–42. Ainda falta modelar cabeçalhos/rodapés independentes por seção e “Vincular ao anterior”: a UI usa um conjunto global por tipo e o codec associa partes novas à seção final. Documentos com várias seções exigem essa ampliação; não há declaração de equivalência nesse caso.
+- Delta Quill exporta o corpo; não preserva o pacote completo de layout/cabeçalhos/rodapés. Foi inadequado como cópia fiel do documento real; a reprodução de cabeçalho foi feita via DOCX.
+- Não há declaração de paridade integral de atalhos macOS, diálogos ou recursos com o Word. As abas e recursos ausentes listados acima continuam bugs de compatibilidade.
+
+### Documento real e evidências da segunda rodada
+
+A aba original com o documento do usuário não foi recarregada nem substituída. As capturas abaixo são da cópia de teste: ela foi gerada **antes** da correção das relações das imagens do cabeçalho e já estava sem o timbre. Isso não é evidência de recuperação dessa imagem na cópia antiga; a preservação após a correção foi verificada separadamente com o corpus DOCX e comparação dos dados das imagens.
+
+![Edição dentro da caixa](screenshots/ux-2026-12-02/caixa-edicao-in-place.jpg)
+
+![Seleção sem cursor gigante](screenshots/ux-2026-12-02/caixa-selecionada-sem-cursor.jpg)
+
+![Layout e miniaturas de margens](screenshots/ux-2026-12-02/layout-margens-corrigido.jpg)
+
+## Terceira rodada: régua, geometria e Exibir
+
+Reimportado o arquivo original de `resources/PGCTIC1_-_TR_-_SISTEMA_GESTAO_PUBLICA__Recuperação_Automática_.docx` em uma terceira aba de teste. O timbre e a caixa estão presentes; 140 páginas. As abas anteriores, inclusive a cópia que o usuário estava editando, não foram recarregadas nem substituídas. A aba de teste foi deixada aberta na versão atualizada.
+
+Verificações manuais adicionais:
+
+- Caixa selecionada e caixa em edição: origem da régua dentro da caixa; Cmd+A seleciona seu texto; status mostra 12 palavras.
+- Célula “Serviço / Mês”: origem e recuos da régua acompanham a célula, mantendo marcadores de colunas.
+- Janela de 1.000 px e retorno ao tamanho normal: cabeçalho/régua permanecem alinhados. Override de viewport removido ao terminar.
+- Diálogo Zoom → 150% → OK: caixa continua selecionada, régua contextual e status em 150%. Retorno a 100%.
+- Desmarcar/marcar Régua: esconde/restaura; Foco → Escape: restaura a interface.
+- Arrastar canto superior esquerdo para próximo da borda física do papel: texto inteiro visível com offset negativo; Cmd+Z restaura tamanho e posição.
+- Sem erros de console observados na aba da versão final.
+
+![Régua contextual e seleção dentro da caixa](screenshots/ux-2026-12-02/regua-contextual-caixa.jpg)
+
+![Régua da célula ativa](screenshots/ux-2026-12-02/regua-contextual-celula.jpg)
+
+![Caixa ampliada para cima preservando o texto](screenshots/ux-2026-12-02/caixa-redimensionada-texto-preservado.jpg)
+
+![Aba Exibir e diálogo de zoom](screenshots/ux-2026-12-02/exibir-dialogo-zoom.jpg)
+
+## Quarta rodada: navegação e estatísticas
+
+Inspecionado o painel lateral da instalação local do Word, com miniaturas e abas de navegação. A implementação oferece páginas, títulos e busca; revisão e reorganização de seções por arrastar continuam ausentes. A estrutura exata dos controles ainda difere do Word para macOS e permanece pendência visual.
+
+Usada a terceira aba de testes, recarregada e reimportada a partir do DOCX original em `resources`. As abas originais do usuário foram preservadas. O arquivo em disco não foi sobrescrito.
+
+- Miniaturas reais do timbre, caixa e tabelas; somente quatro prévias montadas no teste do documento de 140 páginas. Clique na página 140 exibe **Página 140 de 140**; clique na 1 retorna ao início.
+- Mapa do documento mostra títulos importados como “CONDIÇÕES GERAIS DA CONTRATAÇÃO”, “REQUISITOS DA CONTRATAÇÃO” e seus subtítulos. Clique em título distante testado também na demonstração de 34 páginas. Títulos dentro de tabelas e caixas ficam fora do mapa.
+- Busca “contratação”: 107 resultados, trechos destacados e manutenção do campo ao trocar a aba da ribbon. A pesquisa mantém seu escopo no editor ativo; busca unificada por todas as regiões/notas ainda não está implementada.
+- Régua contextual retestada com a barra lateral aberta: página e régua começam em x=365,640625 px; caixa em x=895,984375 px, largura de 187,71875 px e origem interna em 8.099 twips. Seleção de caixa e edição in-place usam contexto `textBox`; célula “ITEM” usa `tableCell`.
+- Cmd+A dentro da caixa seleciona seu texto e mostra 12 palavras. O texto original foi mantido. Diálogo da caixa confirma quatro parágrafos e quatro linhas, sem contar a âncora.
+- O painel em `mode=view` permite busca e navegação, mas oculta substituição e impede alterações por esses comandos.
+- Fechar o diálogo mantém seleção e conteúdo. Navegação e estatísticas não geram alterações de documento nos testes automatizados.
+
+![Miniaturas do documento real](screenshots/ux-2026-12-02/navegacao-miniaturas.jpg)
+
+![Busca com trechos destacados](screenshots/ux-2026-12-02/navegacao-busca.jpg)
+
+![Contagem da caixa e régua contextual](screenshots/ux-2026-12-02/contagem-caixa-dialogo.jpg)
+
+Referências auxiliares: [painel de navegação do Word](https://support.microsoft.com/en-us/word/use-the-navigation-pane-in-word) (a Microsoft distingue as versões Windows/Mac) e [contagem de palavras](https://support.microsoft.com/en-us/word/training/show-word-count?ad=us&rs=en-us&ui=en-us). O Word local e as capturas do usuário continuam sendo a referência visual principal.
+
+## Quinta rodada: saída da caixa e régua contextual
+
+Retestada a régua solicitada nas novas capturas do usuário, tanto com o objeto selecionado quanto durante a edição in-place. A referência visual desta rodada foram as capturas fornecidas: a tentativa de nova inspeção do Word pelo desktop expirou, portanto não se registra uma nova comparação interativa bem-sucedida com o Word nesta rodada.
+
+- Reimportado o DOCX original na terceira aba. Selecionar a caixa mostra contexto `textBox`, origem interna em **8.099 twips**, caixa em x=765,984375 px e régua/página em x=235,640625 px. A faixa branca começa dentro da caixa, respeitando seu recuo interno; a parte anterior fica cinza com numeração regressiva.
+- Duplo clique entra na caixa mantendo a régua contextual e as oito alças quadradas. O caret fica dentro do texto, sem cursor gigante ao lado.
+- Digitado ` TESTE` no título da caixa. Clique no timbre encerrou a sessão da caixa e preservou o texto alterado; o cabeçalho permaneceu ativo. Duplo clique no título do corpo encerrou o cabeçalho e removeu o esmaecimento.
+- Clique na célula “ESPECIFICAÇÃO” mudou a régua para `tableCell`, origem em **1.936 twips**, mantendo divisas das colunas. Ao voltar ao corpo, o contexto é `page`.
+- Testes Chrome cobrem saída por clique com escrita posterior no corpo, preservação da sessão ao usar Fonte, início de arrasto pela alça e transição caixa → imagem → corpo no cabeçalho.
+- Ao terminar, reimportado o original para remover ` TESTE` da cópia. A aba ficou aberta em Exibir, com caixa selecionada e régua contextual. Arquivo original em disco e abas anteriores preservados. Nenhum erro de console observado.
+
+![Caixa selecionada com régua contextual](screenshots/ux-2026-12-02/regua-caixa-selecionada-round5.jpg)
+
+![Edição in-place com alças e régua contextual](screenshots/ux-2026-12-02/regua-caixa-edicao-alcas.jpg)
+
+![Régua da célula ESPECIFICAÇÃO](screenshots/ux-2026-12-02/regua-celula-ativa-round5.jpg)
+
+## Sexta rodada: histórico das caixas e barra flutuante
+
+Três regressões de unidade falharam antes das correções: duas sessões rápidas fundidas no mesmo undo, inserção de caixa fundida à edição de conteúdo e gravação desnecessária após desfazer tudo dentro da caixa. As três passaram após a correção.
+
+Validação manual em uma aba descartável da demonstração, usando o código recompilado:
+
+- Inserir → Caixa de Texto, digitar “Conteúdo preservado”, Escape, Cmd+Z: a caixa continua existindo e fica vazia.
+- Segundo Cmd+Z: a caixa é removida. Dois Cmd+Shift+Z: caixa e texto são restaurados.
+- A sequência revelou uma barra textual indevida em (0, 0). Corrigido o reconhecimento de Shift no término da seleção; repetir a sequência deixou zero barras flutuantes sobre a ribbon.
+- Duplo clique na caixa restaurada e Cmd+A: texto integral selecionado e barra textual em x=320,80 / y=203,39 px, junto à seleção. Portanto a correção mantém a formatação de texto selecionado disponível.
+- Nenhum erro de console observado. A aba descartável foi fechada; abas do documento real não foram recarregadas.
+
+![Caixa e texto restaurados, sem barra sobre a ribbon](screenshots/ux-2026-12-02/undo-caixa-refazer-corrigido.jpg)
+
+Validação desta rodada: **473 testes executados e aprovados** (442 de unidade de UI/view + 31 regressões de UX em Chrome), `dart analyze lib test example/office_editor` sem problemas e `git diff --check` com `cr-at-eol` sem erros. As outras 23 verificações Chrome e 70 do codec mantêm os resultados da quinta rodada, sem nova execução nesta sexta rodada. O conjunto acumulado contém 566 testes; isso não certifica paridade integral com o Word.
+
+## Sétima rodada: régua vertical contextual e escala
+
+Inspeção visual do Word local confirmou faixa vertical branca limitada à área útil da caixa selecionada e origem relativa ao objeto. A árvore de acessibilidade também apresentou marcadores verticais próprios da caixa. Uma tentativa posterior de selecionar a célula no Word expirou; não se concluiu nova validação da régua vertical para tabelas.
+
+- Implementada atualização da régua vertical sem recriar suas marcações quando a geometria não mudou. Seleção e edição in-place da caixa compartilham a mesma faixa.
+- Na cópia do DOCX real, caixa entre y=229,71875 e y=305,375 px; faixa útil entre y=234,53125 e y=300,59375 px, respeitando os insets de 72 twips. Origem em 713 twips e fim em 1.704 twips, relativos à página.
+- Em 150%, os recuos observados foram 7,21875 px no topo e 7,1875 px embaixo, compatíveis com 7,2 px e arredondamento de projeção. Retorno a 100% preservou seleção e texto.
+- Após rolagem real de 720 px, recuos permaneceram 4,8125 e 4,78125 px. O teste Chrome cobre a mesma relação com rolagem de 60 px, sem alteração de documento.
+- A escala passou a usar 1 cm = 1440/2,54 twips, sem arredondar cada quarto de centímetro. Medida no navegador em 100%: **37,79527 px por cm**. Parada de 3,25 cm agora é gravada como 1.843 twips; compositor e teste de arrasto foram verificados com a conversão corrigida.
+- Regressões verificam cabeçalho da segunda página e seção com altura diferente da primeira. A geometria da régua segue a seção efetiva.
+- Usada nova cópia de teste na aba 5; documento original em disco e abas anteriores preservados. Nenhum texto foi alterado nessa cópia. Deixada selecionada a caixa do cabeçalho, zoom em 100%, sem erros de console.
+
+![Referência local do Word: régua vertical da caixa](screenshots/ux-2026-12-02/word-regua-vertical-caixa.jpg)
+
+![Editor: faixa vertical limitada à caixa](screenshots/ux-2026-12-02/regua-vertical-caixa.jpg)
+
+Validação desta rodada: **475 testes executados e aprovados** (442 de unidade UI/view e 33 regressões Chrome). `dart analyze lib test example/office_editor` sem problemas. `git diff --check` com `cr-at-eol` sem erros. Os demais conjuntos mantêm as verificações anteriores; o total acumulado é 568 testes, sem declaração de paridade integral com o Word.
+
+## Oitava rodada: regiões novas sobrevivem ao DOCX
+
+Correção da perda silenciosa ao criar um cabeçalho/rodapé que não existia no arquivo. Antes, `_applyEditedRegionGroup` simplesmente ignorava uma variante sem parte original; o caminho de documento novo nem recebia as regiões. Agora os caminhos de documento novo, bytes de origem e snapshot transportam as regiões editadas. Nomes de partes e IDs de relações são alocados sem sobrescrever partes existentes, inclusive órfãs. Regiões intocadas continuam byte a byte; imagens e hyperlinks ficam relacionados à parte correta.
+
+“Primeira Página Diferente” e “Páginas Pares e Ímpares Diferentes” passam a ser persistidas. Uma variante ausente é criada vazia; a sessão ativa passa a editar essa variante e mantém o foco. Desligar e religar a opção conserva os conteúdos separados. A leitura de `settings` passou a seguir o relacionamento OPC, tanto no reader normal quanto no cooperativo.
+
+Verificações desta rodada:
+
+- Nova aba de teste (6), sem modificar as abas anteriores. Corpo da demonstração substituído por uma frase de teste; cabeçalho “Cabeçalho criado no navegador” e rodapé “Rodapé criado no navegador” inseridos pela ribbon. Exportação e reimportação pela aba Arquivo preservaram ambos.
+- No DOCX reaberto, criadas as variantes de primeira página com “Cabeçalho exclusivo da primeira página” e “Rodapé exclusivo da primeira página”. Após nova exportação/reimportação, as duas opções estavam marcadas e os textos corretos apareciam. Desativar a primeira página restaurou “Cabeçalho criado no navegador”; reativar restaurou o texto exclusivo.
+- O DOCX baixado pelo navegador foi aberto no Microsoft Word para macOS. Abriu sem diálogo de reparo, em Modo de Compatibilidade. A árvore de acessibilidade do Word identificou os textos em “Cabeçalho da primeira página -Seção 1-” e “Rodapé da primeira página -Seção 1-”. Documento de teste deixado aberto, sem salvar alterações pelo Word.
+- Regressões cobrem origem nova/bytes/snapshot, exportação síncrona/assíncrona, partes preexistentes não sobrescritas, imagem e hyperlink na parte correta, flags ligadas/desligadas, edição com a sessão ainda aberta, foco após trocar variante e preservação das medidas da página.
+- Observação adicional a investigar: ao substituir toda a demonstração com a entrada automatizada `typeText`, o primeiro “T” da frase apareceu no final. Colagem nos cabeçalhos/rodapés manteve a ordem correta. Isso foi preservado nas capturas. A causa foi isolada e corrigida na nona rodada (UX-43): o caret era reposicionado antes da primeira letra após substituir AllSelection; não era perda na exportação.
+
+![Primeira página após reabrir DOCX no editor](screenshots/ux-2026-12-02/cabecalho-novo-docx-reaberto.jpg)
+
+![Mesmo DOCX aberto no Word](screenshots/ux-2026-12-02/word-docx-regioes-novas.jpg)
+
+**575 testes executados e aprovados nesta rodada:** 446 de UI/view, 72 do codec DOCX e 57 em Chrome (34 regressões UX + 23 testes de view/editor). `dart analyze lib test example/office_editor` sem problemas; `git diff --check` com `cr-at-eol` sem erros. As falhas intermediárias de geometria da página e leitura de `settings1.xml` foram corrigidas e os conjuntos completos acima reexecutados. Não se declara paridade integral com o Word.
+
+## Nona rodada: digitação após selecionar tudo
+
+Reproduzida a observação da rodada anterior em Chrome, em três superfícies: corpo de documento com 120 parágrafos, cabeçalho e edição interna de caixa de texto. Depois de Ctrl+A e `beforeinput` com “T”, o texto estava correto, mas tanto a seleção do modelo quanto o caret nativo voltavam à posição 1, antes da letra. A próxima entrada era inserida à esquerda de “T”.
+
+A causa estava em `_transactionFor`: mapear o início antigo (posição 0 da seleção total) não identifica o fim do texto quando a substituição precisa criar um parágrafo. A correção usa `selectionToInsertionEnd`, o mesmo mecanismo de `Selection.replaceWith`, nas inserções de texto e quebra de linha. Apagamentos e divisão de parágrafo conservam seu tratamento próprio.
+
+Evidência automatizada: os três testes novos falharam antes da alteração e passaram depois. Cada um envia os trechos “T”, “es”, “te” e “ 😀”, verificando conteúdo, posição no modelo e seleção nativa após cada entrada e permitindo que `selectionchange` seja processado entre elas. O resultado é “Teste 😀”, com o caret após o emoji.
+
+**506 testes executados e aprovados nesta rodada:** 446 de UI/view e 60 em Chrome (37 regressões UX + 23 de view/editor). Análise `dart analyze lib test example/office_editor` e verificação de whitespace sem problemas. Os 72 testes de codec permanecem com a evidência da rodada anterior, sem nova execução nesta mudança do laço de entrada.
+
+Limite desta rodada: o controle manual CUA deixou de estar disponível durante a continuidade da sessão. A reprodução e o reteste foram feitos em Chrome real pelo runner, com eventos de entrada disparados pelos testes; não houve nova verificação por teclado físico/controle desktop nem nova captura visual. O comportamento de composição IME permanece fora desta correção. As demais pendências de paridade continuam abertas.
+
+## Décima rodada: Enter após selecionar tudo
+
+A investigação de UX-43 foi ampliada para os eventos de quebra. No Chrome, `insertParagraph` após Ctrl+A mantinha o conteúdo anterior: a transação removia a seleção, mas tentava dividir a posição 0, que é a fronteira do documento e não uma posição dentro do parágrafo criado automaticamente. A operação não chegava ao dispatch. `insertLineBreak` já passou na reprodução inicial.
+
+A correção resolve uma posição textual válida após a remoção, divide nesse ponto e coloca o caret no fim efetivo da divisão. O teste retoma a digitação com “Novo texto” e verifica que só esse texto permanece, no último parágrafo, com a seleção nativa sincronizada. A regressão de Shift+Enter verifica um único parágrafo com `hardBreak` seguido do texto.
+
+**508 testes executados e aprovados:** 446 de UI/view e 62 em Chrome (39 regressões UX + 23 de view/editor). Análise estática dirigida sem problemas e diff sem erros de whitespace. Logs desta rodada: `/tmp/dart_quill_round10_before.log`, `/tmp/dart_quill_round10_after.log`, `/tmp/dart_quill_round10_units.log`, `/tmp/dart_quill_round10_browser.log` e `/tmp/dart_quill_round10_analyze.log`.
+
+A validação comprova a correção da operação sem efeito e a continuidade da edição. O controle manual de navegador/desktop segue indisponível; não se declara nesta rodada comparação visual da quantidade de marcas de parágrafo com o Word nem cobertura completa de teclas estruturais em listas/tabelas. Essas verificações, a iconografia restante e os demais recursos ausentes continuam no escopo da auditoria.
+
+## Décima primeira rodada: ícones da aba Arquivo
+
+Os comandos Abrir DOCX, Abrir Delta, Exportar PDF, Exportar DOCX e Exportar Delta agora usam a fonte Quill Icons do projeto. Os glifos `open`, `export-pdf` e `save-as` foram incluídos no CSS gerado; `download` já existia. Os cinco botões usam o mesmo tamanho e alinhamento dos controles grandes da ribbon, com os formatos visíveis abaixo dos ícones. Títulos acessíveis e ações de arquivo foram preservados.
+
+**108 testes aprovados nesta rodada:** 67 do editor (incluindo importação e exportação DOCX/Delta/PDF), 40 regressões em Chrome e um e2e de iconografia executado no aplicativo compilado. O novo teste de navegador aguarda a fonte carregar e verifica glifos, rótulos, alinhamento e ausência de sobreposição nas larguras de 560 e 1100 px. O e2e verifica a integração dos assets e gera a captura abaixo, inspecionada visualmente: cinco ícones presentes, rótulos legíveis e grupos separados. Não foram reexecutadas todas as suítes das rodadas anteriores.
+
+`dart analyze lib test example/office_editor` sem problemas; gerador com `--check` verifica **127 classes** e os assets da fonte; diff verificado com `core.whitespace=cr-at-eol`. Logs: `/tmp/dart_quill_round11_units.log`, `/tmp/dart_quill_round11_browser.log`, `/tmp/dart_quill_round11_e2e.log` e `/tmp/dart_quill_round11_analyze.log`.
+
+![Aba Arquivo com ícones no aplicativo compilado, captura automatizada](screenshots/ux-2026-12-02/arquivo-icones.png)
+
+A captura é de Chrome controlado pelo teste e2e, não de interação manual no desktop. O controle CUA continua indisponível. A correção trata a ausência dos ícones; a aba Arquivo ainda não reproduz toda a organização e os recursos de arquivo do Word. As demais pendências desta auditoria continuam abertas.
+
+## Décima segunda rodada: altura de linhas pela régua vertical
+
+A régua passa a desenhar marcadores nas bordas inferiores das linhas da tabela ativa. Usa as posições da projeção na página selecionada; para o corpo, consulta somente o DOM daquela página, evitando medir todas as linhas de um documento longo a cada atualização. A altura inicial vem do grafo de páginas, desconsiderando cópias de cabeçalho repetido. O gesto aplica uma única alteração de conteúdo no `pointerup`, na view que iniciou o arrasto, preservando a seleção textual e as demais linhas. Uma alteração concorrente do documento ou troca de view invalida o gesto.
+
+Clique sem deslocamento, botão secundário, `pointercancel` e Escape não gravam altura. Os marcadores expõem valor em centímetros para acessibilidade; setas ajustam um ponto por vez e preservam o foco após a atualização. Alturas automáticas passam a mínimas (`atLeast`); uma regra `exact` já existente é preservada. O teste de desfazer no cabeçalho revelou que o gesto estava sendo agrupado com a criação da tabela: corrigido com uma fronteira própria no histórico.
+
+Verificação no aplicativo e no Word local:
+
+- O controle CUA voltou a estar disponível durante esta rodada. Aberta uma nova aba no Chrome pelo controle de desktop, com o editor em `localhost:8080`; substituída apenas a demonstração desta aba por uma tabela 3×3 com “Primeira linha”. Arrastado o primeiro marcador da régua 40 px para baixo: a primeira linha cresceu e as linhas seguintes desceram. Cmd+Z restaurou a altura, mantendo o texto.
+- Criado um documento descartável novo no Microsoft Word com tabela 3×3 e o mesmo texto. A árvore de acessibilidade apresentou três `ruler_row_marker`. O arrasto pela API nativa retornou `AXError.failure`; ajustar o valor do marcador pela acessibilidade funcionou, aumentou somente a primeira linha e mostrou “Desfazer Altura da Linha”. Cmd+Z restaurou a altura anterior. Não foi feita alteração em documento original do usuário.
+- As capturas abaixo registram as duas interfaces após aumentar a primeira linha. Escalas e margens são diferentes; são evidência do comportamento, não comparação pixel a pixel.
+
+![Editor: primeira linha ampliada pela régua](screenshots/ux-2026-12-02/regua-linha-arrasto.png)
+
+![Word: altura alterada pelo marcador contextual](screenshots/ux-2026-12-02/word-regua-linha.png)
+
+**512 testes aprovados:** 446 de UI/view e 66 em Chrome (43 regressões UX e 23 de view/editor). Os novos cenários verificam corpo/cabeçalho, zoom 150%, posição da alça, prévia sem mutação, cancelamento, botão secundário, desfazer, teclado, preservação do texto e exportação/reimportação DOCX. Uma tabela de 70 linhas verifica os marcadores da página selecionada a 125% e a remoção ao sair da tabela. `dart analyze lib test example/office_editor` sem problemas; diff sem erros com `core.whitespace=cr-at-eol`.
+
+Logs desta validação: `/tmp/dart_quill_round12_units.log`, `/tmp/dart_quill_round12_all_browser.log` e `/tmp/dart_quill_round12_analyze.log`. As suítes próprias do codec não foram reexecutadas; os dois testes novos de navegador exercitam o round-trip das alturas. Ainda faltam validação de tabelas aninhadas/mescladas, linhas individuais divididas entre páginas, modificadores Alt/Shift e arrasto das margens verticais. A documentação da Microsoft também descreve [o ajuste de altura pelos marcadores da régua](https://support.microsoft.com/en-us/word/resize-a-table-column-or-row). Não se declara paridade integral com o Word.
+
+## Décima terceira rodada: alterar margens sem apagar configuração
+
+Ao preparar o arrasto das margens verticais, foi encontrada uma perda de dados no caminho compartilhado de margens. `setMarginsTwips` construía uma nova `PageSetupTwips` somente com medidas de papel/margens/cabeçalho/rodapé; `officePageSetupFromForm` preservava adicionalmente a grade, mas ainda descartava colunas e decoração. Ambos agora usam `copyWith`. A implementação das novas alças verticais permanece pendente; a prioridade desta rodada foi eliminar essa perda antes de reutilizar o caminho.
+
+Duas regressões, uma para a ação de margem e outra para o formulário, falharam inicialmente porque a contagem de colunas passava de 2 para null. Depois da correção verificam também espaçamento entre colunas, grade de texto, cor, marca-d’água, bordas, distância da borda e distâncias de cabeçalho/rodapé. A exportação/reimportação verifica medidas, colunas, grade e bordas no DOCX.
+
+Validação no Chrome pelo controle desktop: na demonstração, selecionadas Duas colunas, marca-d’água MINUTA, cor `#f2f2f2` e borda dupla. Alterada a margem superior de 2 para 3 cm pelo diálogo e, depois, aplicado o preset Estreita. A página foi recomposta, mantendo os quatro recursos. A tentativa de `setValue` do controlador de acessibilidade não mudou o campo; a medida foi digitada e observada como 3 antes de confirmar. O arquivo baixado como `Estudo Técnico Preliminar (2).docx` contém margens de 720 twips, duas colunas com espaço de 720 twips e bordas duplas de 12 oitavos de ponto.
+
+![Duas colunas e decoração preservadas após mudar a margem superior para 3 cm](screenshots/ux-2026-12-02/margens-preservam-decoracao.png)
+
+A inspeção desse mesmo DOCX descobriu **UX-49**: o fundo e a marca-d’água não são serializados. A correção de UX-48 preserva esses valores durante a edição, mas não resolve a lacuna de exportação. Não se certifica a preservação integral da decoração no Word.
+
+**48 testes direcionados aprovados** (`design_tab_test`, `page_setup_dialog_test` e `ruler_interaction_test`). Análise `dart analyze lib test example/office_editor` sem problemas e diff verificado com `core.whitespace=cr-at-eol`. Logs: `/tmp/dart_quill_round13_units.log` e `/tmp/dart_quill_round13_analyze.log`. As suítes completas de UI, Chrome e codec conservam suas evidências anteriores e não foram reexecutadas nesta alteração dos dois construtores.
+
+## Décima quarta rodada: cor no DOCX e controles de Design
+
+O fundo RGB da folha agora é lido de `w:document/w:background` e armazenado nas configurações globais do snapshot. Exportar documento novo ou editar um arquivo existente grava a cor no envelope de `document.xml`, fora do corpo e de `sectPr`. Remover a cor apaga esse elemento. Quando a cor não muda, o prefixo XML original permanece intacto, inclusive ao trocar margens. Não se reanalisa o corpo inteiro para essa propriedade.
+
+A regressão do codec cobre criação, importação síncrona/assíncrona, edição pelo snapshot, edição pelos bytes originais, troca de cor, remoção assíncrona, preservação do texto e alteração de margem sem reescrever o fundo. A cor passa a valer para todas as seções também na UI: o teste com capa/corpo em retrato e anexo em paisagem reproduziu `null` na segunda seção antes da correção. Depois, todas as páginas recebem/removem a cor, mantendo as dimensões de cada seção. A exportação recebe a configuração da última seção, para não substituir a paisagem pela geometria da capa.
+
+A inspeção desktop da aba Design revelou três controles pequenos, dois sem rótulo visível e o terceiro com o glifo textual `▤`. Eles agora seguem o padrão dos comandos grandes de Layout, com ícones `watermark`, `paracolor` e `border-all` e rótulos completos. O teste de geometria real em Chrome foi ampliado de Arquivo para Design e passa nas larguras de 560 e 1.100 px.
+
+**589 testes aprovados nesta rodada:** 449 de UI/view, 73 do codec DOCX e 67 em Chrome (44 regressões UX e 23 de view/editor). `dart analyze lib test example/office_editor` sem problemas; 127 classes de ícones e assets conferidos pelo gerador; diff sem erros de whitespace. Logs: `/tmp/dart_quill_round14_ui.log`, `/tmp/dart_quill_round14_codec.log`, `/tmp/dart_quill_round14_browser.log` e `/tmp/dart_quill_round14_analyze.log`.
+
+### Comparação desktop e limites desta rodada
+
+No Word, foi aberto um documento novo e inspecionado Design → Marca-d’Água. O diálogo oferece texto/imagem, fonte, tamanho, negrito/itálico, transparência, cor e orientação horizontal/diagonal. Antes de conseguir salvar a referência, o controlador desktop falhou (`input_required`, depois timeout). O Chrome foi reaberto para validação manual; a captura confirmou os problemas da aba Design antes da correção, mas novas ações retornaram `noWindowsAvailable`, inclusive após tentar elevar a janela e recarregar. O servidor recompilou com sucesso; não se confunde essa falha da ferramenta de controle com falha do editor.
+
+Por isso, **não foi concluída a inspeção manual pós-correção nem a abertura do DOCX colorido no Word nesta rodada**. A validação da correção é automatizada em Chrome e no codec. A marca-d’água permanece aberta em UX-49: ainda falta implementá-la no DOCX, conferir a preservação dos cabeçalhos e validar a abertura no Word. Esta rodada não certifica paridade integral.
+
+## Décima quinta rodada: marca-d’água textual no DOCX
+
+Foi localizado `resources/word_reference/watermark.docx`, um documento de teste já existente gerado pelo Word, com MINUTA no cabeçalho padrão. Seu XML usa `w:pict`, `v:shapetype` 136 e `v:shape` com nome `PowerPlusWaterMarkObject`; o texto usa Calibri a `1in` (72 pt), cor silver e rotação 315°. A fixture foi incorporada em `test/assets/docx/word_watermark.docx`, com os nomes de autor em `docProps/core.xml` substituídos por um identificador genérico. O corpo já continha apenas texto de teste. Cabeçalhos, mídia, relações e demais partes foram mantidos.
+
+A importação reconhece a marca textual como decoração da seção, sem acrescentar objeto opaco ao conteúdo editável. A exportação cria partes de cabeçalho relacionadas quando necessário, grava a marca atrás do texto e preserva os textos/imagens existentes. Trocar texto/orientação/fonte/tamanho/cor e remover a marca também funciona nos caminhos de exportação do codec. Apenas formas com nome de marca-d’água e `v:textpath` são tratadas; desenhos comuns não são removidos deliberadamente. O desenho original fica intacto quando não há alteração da marca. Referência auxiliar do formato: [TextPath na documentação Microsoft](https://learn.microsoft.com/en-us/windows/win32/vml/msdn-online-vml-textpath-element).
+
+Ao editar o cabeçalho, a marca original é recolocada no primeiro parágrafo, com os namespaces de seu contexto. Uma regressão detectou a linha adicional criada pela primeira implementação; o teste agora exige um único parágrafo. Outras verificações cobrem IDs de forma/tipo sem duplicação, namespaces declarados, XML/OPC válidos, caracteres especiais no texto, as três variantes, cabeçalho ausente, preservação de imagens/hyperlinks/relações e remoção sem apagar o corpo nem a cor de fundo. A fixture do Word é testada tanto na importação síncrona quanto na assíncrona.
+
+### Teste manual no navegador integrado
+
+O acesso direto ao navegador integrado voltou a estar disponível. Em uma aba de teste nova, aplicada MINUTA e cor `#f2f2f2`, exportado `Estudo Técnico Preliminar (3).docx` e reaberto pelo seletor de arquivos do editor. A marca e a cor permaneceram; a marca foi inspecionada no centro da folha e a aba Design mostra os três comandos com ícones e nomes completos. A inspeção independente do ZIP confirmou `w:background` F2F2F2 e MINUTA nos três cabeçalhos. `header1.xml` mantém o timbre “PREFEITURA MUNICIPAL — Secretaria de Administração”; todas as partes XML foram aceitas pelo parser namespace-aware do Python.
+
+![Aba Design, fundo e documento reaberto](screenshots/ux-2026-12-02/marca-cor-docx-reaberto.jpg)
+
+![Marca MINUTA atrás do texto no centro da página reaberta](screenshots/ux-2026-12-02/marca-cor-docx-reaberto-centro.jpg)
+
+O mesmo teste revelou **UX-52**: 34 páginas antes da exportação e 22 após reabrir, mantendo 21.989 palavras. Títulos antes pretos também reabriram azuis e menores. A causa ainda não havia sido isolada nesta rodada; foi corrigida na rodada 16 abaixo. A preservação da decoração não deve ser apresentada como preservação integral do layout.
+
+**594 testes aprovados:** 527 em VM (449 UI/view, 73 codec e 5 novos de marca-d’água) e 67 em Chrome. Análise `dart analyze lib test example/office_editor` sem problemas; diff sem erros com `core.whitespace=cr-at-eol`. Logs: `/tmp/dart_quill_round15_units.log`, `/tmp/dart_quill_round15_browser.log` e `/tmp/dart_quill_round15_analyze.log`.
+
+### Pendências específicas
+
+A abertura do DOCX produzido no Word continua sem verificação: a tentativa desktop nesta rodada expirou, e a consulta ao conector não encontrou sessão Word conectada. A fixture real melhora a cobertura do formato, mas não substitui essa abertura. A largura inicial do WordArt exportado é estimada; ainda falta conferir tamanho/posição visual no Word. Também faltam representação de marcas distintas por variante, opacidade/efeitos/autoajuste do Word e edição/exportação de marcas em seções intermediárias. Não se declara equivalência integral dessas opções.
+
+## Décima sexta rodada — estilos e paginação no primeiro salvamento
+
+**UX-52:** o editor desenhava documentos novos em Arial 12, mas o pacote DOCX inicial inseria estilos de outro modelo: Calibri 11 no corpo, títulos azuis e menores, espaçamento e regras de manutenção de parágrafos diferentes. Na reabertura, o importador aplicava esses estilos, alterando a aparência e a paginação sem alteração do texto.
+
+A exportação de documentos novos agora constrói estilos Normal e Heading1–6 coerentes com os padrões do compositor. Os tamanhos de título usam uma função compartilhada e são quantizados em meios pontos, a precisão do DOCX. O template padrão de `DocxReader.createEmpty()` continua disponível para os demais consumidores; o codec fornece explicitamente seu conjunto de estilos. Documentos importados continuam usando os estilos do pacote original.
+
+### Teste de experiência no navegador
+
+Na demonstração recém-carregada em `http://localhost:8080`:
+
+1. Antes de exportar: **34 páginas e 21.989 palavras**, títulos pretos.
+2. Arquivo → Exportar DOCX; arquivo produzido: `~/Downloads/Estudo Técnico Preliminar (4).docx`.
+3. Arquivo → Abrir DOCX, selecionando o arquivo produzido e aguardando o término da importação.
+4. Depois de reabrir: **34 páginas e 21.989 palavras**. A captura da primeira página confirma os mesmos títulos, tamanhos, quebras de linha e posição do cabeçalho.
+
+![Documento antes de exportar](screenshots/ux-2026-12-02/docx-estilos-antes-exportar.jpg)
+
+![Mesmo documento após reabrir o DOCX](screenshots/ux-2026-12-02/docx-estilos-apos-reabrir.jpg)
+
+### Regressão e verificações
+
+O novo teste `test/unit/document_engine/office/docx_layout_roundtrip_test.dart` reproduzia a falha **34 → 22 páginas** antes da correção. Agora compara, em todas as páginas, posições verticais dos blocos, alturas de linha, segmentação do texto, família/tamanho da fonte, negrito e cor, incluindo os seis níveis de títulos.
+
+**794 testes aprovados:** 727 em VM (incluindo a suíte de layout nesta rodada) e 67 em Chrome serial. `dart analyze lib test example/office_editor` sem problemas. Logs: `/tmp/dart_quill_round16_units.log`, `/tmp/dart_quill_round16_browser.log`, `/tmp/dart_quill_round16_analyze.log`. O servidor foi reconstruído após falha do cache de build ao observar arquivos de testes novos na dependência local; a compilação terminou com sucesso e o teste manual usou a versão atual.
+
+Esta correção verifica a estabilidade da exportação/reabertura no próprio editor. Não certifica a mesma quantidade de páginas no Microsoft Word nem todas as combinações de estilos, tabelas e objetos de documentos reais.
+
+## Décima sétima rodada — estilos em documentos novos e listas dos diálogos
+
+### Reprodução e correções
+
+No navegador, a demonstração sem DOCX de origem só oferecia quatro cartões; o painel Mais estilos não tinha Criar e o botão direito em Normal não abria o menu de edição. Documentos novos agora recebem um catálogo independente por documento, com Normal e Título 1–6. O mesmo XML inicial alimenta a UI e o DOCX. Estilos criados/alterados são aplicados ao pacote no primeiro salvamento, e abrir outro documento novo reinicia o catálogo.
+
+Modificar Normal passa a alcançar parágrafos que usam implicitamente o estilo padrão. Teste manual: mudar Normal de 12 para 16 pontos ampliou os parágrafos da demonstração e repaginou de 34 para 39 páginas, mantendo 21.989 palavras. Os títulos com tamanho próprio permaneceram com seu tamanho.
+
+![Normal modificado em documento novo](screenshots/ux-2026-12-02/normal-novo-modificado.jpg)
+
+O teste manual seguinte encontrou **UX-54**, invisível no DOM simulado: escolher Verdana no diálogo e confirmar gravava `w:rFonts` vazio, perdia a base e usava os valores padrão de alinhamento/entrelinha. A implementação de `DomElement.value` tratava input/textarea, mas não select. O adaptador nativo e o proxy de alvo de evento agora suportam leitura e escrita de `HTMLSelectElement.value`.
+
+Também foi corrigido **UX-55**: o diálogo de criação e o tamanho da fonte na ribbon ignoravam o tamanho implícito de headings. Criar a partir do primeiro título da demonstração agora inicia com **24 pontos e negrito**, como a página.
+
+### Validação manual após as correções
+
+1. Mais estilos → Criar Novo Estilo; nome **Destaque de teste**, baseado em Título 1.
+2. Escolher Verdana, 18 pontos, negrito, Centralizado e Duplo; confirmar. A ribbon refletiu Verdana 18.
+3. Exportar `~/Downloads/Estudo Técnico Preliminar (6).docx`, reabrir e acessar Modificar no cartão do estilo.
+4. O diálogo reaberto manteve **Título 1, Verdana, 18, negrito, Centralizado e Duplo**. Documento com 34 páginas e 21.989 palavras.
+
+![Estilo personalizado preservado na reabertura](screenshots/ux-2026-12-02/estilo-novo-reaberto-corrigido.jpg)
+
+A captura `estilo-novo-reaberto.jpg` registra a falha intermediária de fonte vazia, antes da correção do select; a captura acima é a verificação final.
+
+### Testes e limites
+
+**617 testes aprovados:** 549 em VM (UI/view, codec, marca-d’água, round-trip de layout e catálogo) e 68 em Chrome. Análise de `lib test example/office_editor` sem problemas; diff sem erros. Logs: `/tmp/dart_quill_round17_units.log`, `/tmp/dart_quill_round17_browser.log`, `/tmp/dart_quill_round17_analyze.log`.
+
+As regressões novas cobrem catálogo inicial e seu isolamento, criar/exportar/reabrir estilo, Normal implícito, formatação efetiva de título e controles select no DOM real. O teste de select falhava com fonte vazia antes da correção. Os testes de round-trip de paginação da rodada anterior continuam aprovados.
+
+Esta rodada não torna o diálogo idêntico ao Word: ainda faltam propriedades como cor/itálico/sublinhado do estilo, tipo e estilo do parágrafo seguinte. A propagação para derivados foi corrigida na rodada 19 para as propriedades editáveis do corpo; a propagação para cabeçalhos/rodapés continua pendente. O desfazer do catálogo, que nesta rodada só tinha cobertura dos parágrafos, foi corrigido para as operações do corpo na rodada 18. A abertura deste DOCX no Word nativo não foi verificada nesta rodada.
+
+## Décima oitava rodada — desfazer/refazer de definições de estilo
+
+### Falha reproduzida
+
+No navegador, Modificar Normal de 12 para 16 pontos produziu 39 páginas. Desfazer voltou a 34 páginas, mas reabrir Modificar Normal ainda mostrava **16 pontos**. A tela e o catálogo divergiam, e o próximo salvamento conservava a definição alterada. A regressão automatizada reproduziu também a ausência de undo de renomear/remover e a criação de estilo que permanecia no catálogo após desfazer.
+
+### Correção
+
+Um plugin de estado mantém snapshots independentes do catálogo. Um passo reversível acompanha a mesma transação que altera os parágrafos, sem inserir metadados de sessão no conteúdo do documento. Desfazer/refazer restaura definições, ordem/visibilidade da galeria e lista de estilos editados usada pela exportação. Cada operação de estilo tem limites explícitos no histórico para não se misturar à digitação imediatamente seguinte.
+
+Criar estilo e aplicá-lo à seleção do corpo agora formam uma única operação. Renomear e remover da galeria entram no histórico mesmo sem alterar texto. Restaurar um catálogo intacto também restaura a condição que evita reescrever estilos do pacote de origem desnecessariamente.
+
+### Verificação na interface e no arquivo
+
+- Normal 12 → 16: **34 → 39 páginas**.
+- Desfazer: **34 páginas** e diálogo Normal mostrando **12 pontos**.
+- Refazer: **39 páginas**.
+- Desfazer novamente, exportar `~/Downloads/Estudo Técnico Preliminar (7).docx` e reabrir: **34 páginas e 21.989 palavras**.
+
+![Definição Normal restaurada pelo desfazer](screenshots/ux-2026-12-02/estilo-normal-desfazer.jpg)
+
+![DOCX salvo após desfazer e reaberto](screenshots/ux-2026-12-02/docx-desfazer-estilo-reaberto.jpg)
+
+### Verificações automatizadas e limites
+
+**621 testes aprovados:** 552 em VM e 69 em Chrome. Regressões cobrem definição e parágrafos no mesmo undo, criação/aplicação, rename/remoção, refazer, separação da digitação, catálogo exportado após undo e atalhos Ctrl+Z/Ctrl+Y no DOM real. Análise `dart analyze lib test example/office_editor` sem problemas; diff sem erros. Logs: `/tmp/dart_quill_round18_units.log`, `/tmp/dart_quill_round18_browser.log`, `/tmp/dart_quill_round18_analyze.log`.
+
+A operação global de estilo ainda não propaga alterações às raízes de cabeçalho/rodapé. A propagação aos estilos derivados foi corrigida na rodada 19. Criar a partir de uma região usa o histórico do catálogo no corpo e o histórico local da aplicação; unificar esses históricos é pendência. Os diálogos continuam com os campos limitados descritos na rodada anterior. Nenhuma dessas lacunas é considerada paridade concluída com o Word.
+
+## Décima nona rodada — herança e paginação após mudanças globais
+
+### Herança de estilos
+
+O catálogo armazenava apenas valores resolvidos, perdendo a distinção entre valor próprio e herdado. Agora conserva a formatação declarada de cada estilo e os padrões do documento. Alterar a base recalcula a cadeia, seus previews e os parágrafos afetados no corpo, na mesma operação de desfazer/refazer. A exportação grava propriedades próprias; os estilos derivados não editados continuam com seu XML original e herdam pelo `basedOn`.
+
+Regressões verificam herança em três níveis, tamanho explícito igual ao antigo tamanho da base (deve continuar explícito), troca de base, renomear sem congelar herança, serialização/restauração do histórico, exportação e desfazer/refazer. O diálogo não oferece o próprio estilo nem seus descendentes como base; a API também rejeita ciclos sem modificar o catálogo.
+
+Teste manual: mudar Normal para **Cambria 15** fez Título 1 herdar **Cambria** e manter **24 pontos**, seu tamanho próprio. Desfazer/restaurar alterou corpo e derivados juntos. A alteração de estilo também passou a solicitar as faces ao loader, quando configurado.
+
+![Título herda a família e mantém tamanho próprio](screenshots/ux-2026-12-02/titulo-herda-fonte-preserva-tamanho.jpg)
+
+### Bug de paginação descoberto no mesmo teste
+
+O primeiro teste mostrou **35 páginas antes de salvar e 43 depois de reabrir**. A hipótese inicial de carregamento de fontes não explicou a diferença: solicitar as faces não mudou as 35 páginas. A regressão com as 24 seções da demonstração reproduziu uma diferença entre o grafo da tela e uma composição integral do DOCX reaberto.
+
+A causa era a convergência incremental: ela comparava uma fronteira de página e reutilizava todo o restante do grafo antigo, mesmo quando havia outras alterações adiante. Agora a view calcula a extensão de todas as alterações nas coordenadas finais da transação e o compositor só reutiliza páginas após essa extensão. Marcas/atributos/passos que não fornecem faixa segura levam a recomposição integral. As edições locais com faixa conhecida continuam com reaproveitamento; a suíte incremental verifica equivalência e reuso real.
+
+**Reteste final:** Normal Cambria 15 → **43 páginas** antes de exportar; exportação em `~/Downloads/Estudo Técnico Preliminar (10).docx`; reabertura → **43 páginas**, mantendo **21.989 palavras**. Título 1 continuou Cambria 24.
+
+![Paginação correta antes de exportar](screenshots/ux-2026-12-02/heranca-paginacao-corrigida-antes.jpg)
+
+![Paginação após reabrir o DOCX](screenshots/ux-2026-12-02/heranca-paginacao-corrigida-reaberto.jpg)
+
+As contagens 35 e 39 registradas em testes anteriores de alterações globais eram observações com a reutilização incorreta ainda presente; não devem ser usadas como referência de paginação final. As capturas `heranca-docx-reaberto.jpg` e `heranca-fonte-carregada.jpg` registram etapas do diagnóstico, não a validação final.
+
+### Verificações e pendências
+
+**826 testes aprovados:** 757 em VM, incluindo toda a suíte de layout, e 69 em Chrome. Análise `dart analyze lib test example/office_editor` sem problemas; diff sem erros. Logs: `/tmp/dart_quill_round19_units.log`, `/tmp/dart_quill_round19_browser.log`, `/tmp/dart_quill_round19_analyze.log`. O teste de geometria compara posições de blocos, alturas de linha, texto, família e tamanho antes/depois do DOCX; outro cobre alterações distantes na primeira e última parte do documento.
+
+Continuam pendentes a propagação dos estilos às raízes de cabeçalho/rodapé e a herança completa de propriedades ainda não editáveis (cor/itálico/sublinhado e outras). No reteste, o cabeçalho herdou Normal apenas na reimportação, evidenciando essa pendência. Operações sem faixa segura agora recompõem todas as páginas, o que pode custar mais em documentos longos; otimizações futuras precisam provar a extensão afetada antes de reutilizar páginas. Paridade da paginação com o Word nativo continua sem certificação.
+
+## Rodada 20 — estilos nas regiões e continuidade dos atalhos
+
+### UX-60 — cabeçalhos e rodapés só atualizavam ao reabrir DOCX — corrigido para parágrafos das regiões
+
+Modificar Normal atualizava o corpo, mas deixava cabeçalhos e rodapés com a apresentação antiga. A propagação agora percorre as raízes simples e as variantes `default`, `first` e `even`, incluindo parágrafos de tabelas. A região aberta também recebe a atualização, mantendo a seleção e o conteúdo. O caminho inverso do catálogo re-resolve os documentos atuais ao desfazer/refazer, sem restaurar uma cópia antiga que apagaria texto digitado posteriormente na região.
+
+O teste cobre estilos derivados com fonte/tamanho próprios, marcas de texto importadas, todas as variantes e exportação. Outro modifica o estilo com o cabeçalho aberto, digita texto, desfaz/refaz a alteração global pelo histórico do corpo e verifica que o texto novo permanece.
+
+### UX-61 — alinhamento direto perdido durante a atualização — corrigido
+
+No teste visual desta rodada, o cabeçalho centralizado passou para a esquerda ao modificar Normal. O alinhamento explícito armazenado em `attrs.align` não entrava na comparação da cascata; o novo mapa `style` o encobria. A atualização agora considera esse valor, com precedência do mapa resolvido quando já existe. Regressões de modelo e Chrome verificam que o centro visual do cabeçalho e do rodapé continua coincidindo com o centro da página.
+
+### UX-62 — Ctrl+Y deixava de funcionar após Ctrl+Z com recomposição — corrigido
+
+A atualização das regiões recompõe o documento, removendo a superfície que estava focada. O primeiro atalho funcionava, mas o seguinte já não chegava ao editor. A remontagem preserva agora o foco quando ele estava no corpo. O teste em Chrome envia Ctrl+Z e Ctrl+Y consecutivos, sem refocar entre eles, e confere os tamanhos realmente renderizados nas duas regiões.
+
+### Experiência no navegador
+
+No demo em `localhost:8080`, alterei Normal de Arial 12 para Cambria 15 usando a galeria e o diálogo. O cabeçalho passou a Cambria 15 imediatamente, mantendo seu alinhamento central. Desfazer restaurou Arial e 34 páginas; refazer reaplicou a alteração. Após concluir a paginação, o documento tinha **43 páginas e 21.989 palavras**, tanto antes quanto depois de exportar e reabrir `Estudo Técnico Preliminar (11).docx`. O cabeçalho manteve a mesma aparência. Não houve erros no console consultado.
+
+- [Cabeçalho atualizado e centralizado](screenshots/ux-2026-12-02/estilo-regioes-centralizado.jpg).
+- [Mesmo documento reaberto](screenshots/ux-2026-12-02/estilo-regioes-reaberto.jpg).
+- `estilo-regioes-atualizado.jpg` registra a etapa intermediária com o alinhamento incorreto; não é a evidência final.
+
+### Verificações e limites desta rodada
+
+**830 testes aprovados: 760 em VM e 70 em Chrome.** Análise de `lib`, `test` e `example/office_editor` sem problemas. Verificação dos assets confirmou 127 classes de ícones; diff sem erros de whitespace. Logs: `/tmp/dart_quill_round20_units.log`, `/tmp/dart_quill_round20_browser.log` e `/tmp/dart_quill_round20_analyze.log`.
+
+A propagação corrigida não certifica toda a edição de estilos do Word. Permanecem pendentes:
+
+- propagação para documentos internos das caixas de texto (`textBoxDoc`), inclusive quando a caixa está em edição;
+- histórico único entre corpo, cabeçalhos, rodapés e caixas: os atalhos dentro da região ainda operam seu histórico local; o desfazer global testado nesta rodada pertence ao corpo;
+- herança das propriedades ainda não editáveis no diálogo, como cor, itálico e sublinhado;
+- distinção completa entre formatação direta e herdada quando ambas têm exatamente o mesmo valor no DOCX importado.
+
+As demais pendências de recursos e comparação com o Word registradas nas rodadas anteriores continuam abertas.
+
+## Rodada 21 — estilos, texto invisível e digitação em caixas
+
+### UX-63 — modificar estilo não chegava ao conteúdo das caixas — corrigido
+
+A propagação de estilos percorria apenas os nós da raiz, mas `textBoxDoc` guarda outra árvore de documento como atributo do objeto. A atualização agora entra nessa árvore, inclusive em caixas do cabeçalho/rodapé e em conteúdo legado que só possuía texto plano. Preserva texto, dimensões e atributos do objeto; conteúdo rico inválido é mantido sem conversão destrutiva. O texto ainda em edição é gravado antes de montar a transação global, e a superfície aberta recebe a nova cascata sem fechar nem perder a seleção.
+
+Testes de modelo cobrem caixas ricas e legadas no corpo, cabeçalho e rodapé, persistência no DOCX, undo/redo global, edição antes/depois da mudança e conteúdo inválido. O histórico global continua pertencendo ao corpo; sua unificação com os históricos locais permanece pendente.
+
+### UX-64 — edição gravava numa view do corpo já descartada — corrigido
+
+A sessão conservava a instância da view que era dona da caixa ao abri-la. Zoom, carregamento de fontes ou alteração de estilos podem remontar o corpo durante a sessão; gravar na view descartada não atualizava o documento atual. Para caixas do corpo, a sessão agora resolve a view atual do orquestrador. O teste digita, altera estilo, desfaz/refaz, muda o zoom com a caixa aberta e só então sai, conferindo o texto e a formatação gravados.
+
+### UX-65 — texto da caixa ficava invisível após receber foco — corrigido
+
+Reprodução manual no demo longo: inserir caixa, digitar “Caixa preservada”, modificar Normal de 12 para 18 pontos. A caixa ficou visualmente vazia, embora o DOM ainda contivesse o texto. A superfície interna estava em `y = 267,4 px`, mas sua página editável em `y = -736,6 px`: `overflow: hidden` permitia uma rolagem interna automática de aproximadamente 1.004 px ao focar a página alta. A superfície usa agora `overflow: clip`, como o cabeçalho já usava, preservando o recorte sem criar um scrollport interno.
+
+### UX-66 — repaginação do corpo roubava a seleção da caixa — corrigido
+
+Uma raiz coberta por edição de cabeçalho/caixa continuava escrevendo sua seleção nativa, inclusive nas fatias assíncronas de paginação. O foco podia continuar na caixa, mas `beforeinput` não encontrava uma seleção pertencente àquela raiz e não inseria o texto. A view possui agora controle explícito de escrita da seleção nativa: o corpo suspende essa escrita enquanto outra região está ativa, e o cabeçalho também a suspende enquanto sua caixa está sendo editada. A confirmação do diálogo restaura a seleção da raiz ativa após fechar o grupo do histórico global.
+
+Os dois testes novos em Chrome usam 160 parágrafos e paginação progressiva em fatias de uma página. Esperam sua conclusão e verificam: texto em 18 pontos, seleção nativa dentro da caixa, `scrollTop` interno zero, topo do conteúdo alinhado à superfície, digitação posterior e persistência ao sair depois de mudar o zoom. Há um caso no corpo e outro no cabeçalho.
+
+### Teste manual e evidências
+
+No navegador, inseri a caixa no demo, digitei “Caixa preservada”, alterei Normal para 18 pontos e continuei digitando “ depois”. O conteúdo permaneceu visível e editável. Saí com Escape, exportei `Estudo Técnico Preliminar (12).docx` e reabri pelo botão Abrir DOCX. A caixa reapareceu com **“Caixa preservada depois” em 18 pontos**; a paginação final permaneceu em **68 páginas**, com **21.992 palavras** depois de gravar a sessão. Sem erros no console consultado.
+
+- [Texto visível e edição mantida](screenshots/ux-2026-12-02/caixa-estilo-edicao-preservada.jpg).
+- [Caixa após reabrir DOCX](screenshots/ux-2026-12-02/caixa-estilo-reaberta.jpg).
+- [Falha intermediária: quadro vazio com texto deslocado](screenshots/ux-2026-12-02/caixa-estilo-diagnostico.jpg).
+
+### Validação e pendências
+
+**836 testes aprovados: 764 em VM e 72 em Chrome.** Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dart_quill_round21_units.log`, `/tmp/dart_quill_round21_browser.log`, `/tmp/dart_quill_round21_analyze.log`.
+
+A pendência de propagação para `textBoxDoc` da rodada 20 foi tratada. Continuam abertos o histórico único entre raízes, a granularidade do desfazer ao sair da caixa, a herança de propriedades ainda não editáveis e os demais recursos de paridade com o Word enumerados anteriormente. A reprodução de texto invisível desta rodada foi corrigida; não se presume que ela explique toda ocorrência histórica de desaparecimento de texto em documentos diferentes.
+
+## Rodada 22 — histórico das regiões ao fechar e reabrir
+
+### UX-67 — fechar o cabeçalho/rodapé apagava seu histórico — corrigido
+
+A sessão descartava a view e, junto dela, o `EditorState` com o histórico. O conteúdo era salvo, mas reabrir a mesma região criava uma pilha vazia de desfazer/refazer. O estado agora é conservado por destino (cabeçalho/rodapé e variante), independente da página que o projeta. Reabrir restaura seleção e histórico; a digitação de uma nova sessão é separada da anterior. Abrir outro documento limpa os estados anteriores.
+
+Alterações globais de estilo também re-resolvem os estados das regiões fechadas, sem criar eventos extras de histórico local. A reutilização exige que o documento armazenado corresponda ao documento atual da região; conteúdo substituído externamente não ressuscita uma árvore antiga.
+
+Testes de modelo cobrem fechar/reabrir, undo e redo em sessões distintas, separação de cabeçalho/rodapé e variantes, conservação de histórico após estilo global e descarte ao abrir outro documento. Os testes de isolamento de variantes e atualização de estilo exercitam diretamente a pilha regional, não afirmam que a escolha da pilha pela interface já seja global.
+
+### UX-68 — conteúdo inicial do cabeçalho podia desaparecer ao entrar em edição — corrigido
+
+A página mostrava o texto fornecido em `options.headerText`/`footerText`, mas `regionForPage` consultava apenas as raízes internas. Sem uma raiz interna ainda criada, o modo de edição montava um documento vazio. A resolução da região passa a usar o mesmo fallback de conteúdo que a projeção da página. Os testes conferem o texto original antes de digitar, evitando o falso positivo de testar apenas se o modo abriu.
+
+### Teste manual no navegador
+
+Recarreguei o demo, abri Inserir → Cabeçalho → Editar Cabeçalho e confirmei o conteúdo “PREFEITURA MUNICIPAL — Secretaria de Administração”. Digitei “Teste ”, fechei o modo, reabri e usei o atalho de desfazer: o prefixo foi removido. Fechei e reabri novamente e usei o atalho de refazer: o prefixo voltou. O documento permaneceu com 34 páginas.
+
+- [Cabeçalho desfeito após reabrir](screenshots/ux-2026-12-02/cabecalho-historico-desfeito.jpg).
+- [Cabeçalho refeito após nova reabertura](screenshots/ux-2026-12-02/cabecalho-historico-refeito.jpg).
+
+### Validação e trabalho restante
+
+**843 testes aprovados: 769 em VM e 74 em Chrome.** Os dois novos testes em Chrome enviam Ctrl+Z/Ctrl+Y após reabrir cabeçalho e rodapé e verificam também a seleção nativa. Análise de `lib`, `test` e `example/office_editor` sem problemas; assets dos ícones e diff verificados. Logs: `/tmp/dart_quill_round22_units.log`, `/tmp/dart_quill_round22_browser.log`, `/tmp/dart_quill_round22_analyze.log`.
+
+Esta é a conservação do histórico regional, **não sua unificação com o corpo e as caixas**. Ainda é necessário coordenar a escolha do evento mais recente entre raízes: por exemplo, depois de editar o cabeçalho e voltar ao corpo, desfazer deve alcançar a edição do cabeçalho; após uma mudança global de estilo, desfazer dentro da região deve alcançar essa mudança global. A ordem de redo e sua invalidação por novas edições também precisam ser únicas. Essas exigências permanecem abertas, junto das demais pendências de paridade com o Word.
+
+## Rodada 23 — ordem de desfazer/refazer entre corpo e regiões
+
+### UX-69 — desfazer escolhia a raiz focada, não a última edição — corrigido entre corpo, cabeçalho e rodapé
+
+Foi introduzido um coordenador que ordena os eventos dos históricos existentes do corpo e das variantes de cabeçalho/rodapé. Ele não cria outra cópia dos documentos nem outro algoritmo de inversão de steps: conserva o agrupamento e o limite de profundidade do histórico regional e determina qual evento deve ser desfeito/refeito em seguida.
+
+Comportamentos validados:
+
+- editar corpo, cabeçalho, rodapé e corpo novamente; desfazer quatro vezes percorre a ordem inversa, refazer reconstrói a ordem original;
+- Ctrl+Z no corpo alcança o cabeçalho fechado, abre a região e restaura sua seleção;
+- uma nova edição em outra raiz invalida a sequência global de redo, sem ressuscitar o ramo descartado;
+- modificar um estilo global a partir do cabeçalho e desfazer primeiro o estilo, depois o texto anterior;
+- conteúdo de uma caixa já fechada entra na sequência por sua raiz dona; desfazer distingue editar a caixa de inserir a caixa;
+- atingir o limite regional de histórico não deixa entradas globais apontando para eventos já descartados;
+- abrir outro documento limpa a sequência global.
+
+Os atalhos de teclado e os botões passam pela mesma coordenação nas views de corpo/cabeçalho/rodapé. Trocar de raiz separa grupos de digitação, mesmo quando os eventos ocorrem dentro do intervalo de agrupamento. A alteração de estilo pode remontar o corpo durante undo; o foco é devolvido à view atual após a operação.
+
+### UX-70 — refazer podia focar um cabeçalho fora da área visível — corrigido no fluxo reproduzido
+
+No teste manual, o texto foi refeito corretamente, mas o canvas estava rolado 280 px e a superfície do cabeçalho começava em `y = -93 px`, acima da área visível. Focar o overlay não rola o canvas irmão até ele. Após undo/redo, o orquestrador agora consulta a posição DOM da seleção restaurada, ajusta a rolagem se a linha estiver fora da área visível e reposiciona as superfícies.
+
+O teste em Chrome usa 100 parágrafos e viewport de editor com altura limitada; verifica que a linha do cabeçalho restaurado permanece dentro dos limites verticais do canvas, além da seleção nativa na região.
+
+### Experiência no navegador
+
+No demo de 34 páginas, digitei “CORPO ” no título e “CAB ” no cabeçalho. Fechei o cabeçalho e usei o atalho de desfazer no corpo: a primeira operação retirou “CAB ”, a segunda retirou “CORPO ”. Dois atalhos de refazer restauraram ambos, com o cabeçalho ativo e visível. Nenhum clique adicional foi necessário para retomar a sequência de atalhos.
+
+- [Primeiro desfazer alcança o cabeçalho](screenshots/ux-2026-12-02/historico-global-primeiro-desfazer.jpg).
+- [Resultado final com cabeçalho visível](screenshots/ux-2026-12-02/historico-global-regiao-visivel.jpg).
+- `historico-global-refeito.jpg` e `historico-global-rolagem-diagnostico.jpg` registram a etapa intermediária com o cabeçalho fora da área visível; não são a validação final.
+
+### Validação e limites
+
+**852 testes aprovados: 776 em VM e 76 em Chrome.** Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dart_quill_round23_units.log`, `/tmp/dart_quill_round23_browser.log`, `/tmp/dart_quill_round23_analyze.log`.
+
+A ordem global de corpo/cabeçalho/rodapé está implementada. **A caixa ainda aberta mantém o histórico local de sua sessão**; ao fechar, a sessão entra como uma operação na raiz dona. Unificar esses eventos internos e preservar a granularidade depois de sair da caixa continuam pendentes. Mudanças de geometria/flags de seção também ainda não compõem uma única sequência reversível com o texto. A navegação em páginas distantes ainda não compostas pela paginação progressiva precisa de cobertura adicional. Permanecem as demais lacunas de recursos e paridade com o Word documentadas anteriormente.
+
+## Rodada 24 — histórico interno das caixas integrado ao documento
+
+### UX-71 — sair da caixa perdia os grupos internos de desfazer — corrigido
+
+A caixa agora participa do mesmo coordenador de histórico do corpo, cabeçalhos e rodapés. Sair e reabrir preserva seu estado, seleção e grupos de digitação. Desfazer no corpo pode reabrir a caixa e desfazer apenas seu último grupo; refazer restaura os grupos na ordem original. Inserir o objeto continua sendo um evento separado de editar seu conteúdo.
+
+Cada caixa recebe uma identidade de edição estável antes de montar o documento ou na transação de inserção. O histórico procura essa identidade, não uma posição antiga. A cópia recebe outra identidade, mesmo quando colada antes da original. Excluir e desfazer a exclusão restaura a identidade original. Gravar o conteúdo interno usa alterações de atributos sem adicionar um segundo evento de histórico nem substituir o átomo no mapeamento do dono.
+
+A gravação continua sendo adiada até sair, salvar/exportar ou executar operações que exigem sincronização. Isso evita repaginar todo o documento a cada tecla. Após desfazer/refazer dentro da caixa, o conteúdo também é sincronizado com o modelo do documento.
+
+### UX-72 — desfazer estilo descartava o histórico da caixa — corrigido
+
+A nova regressão reproduziu uma perda de histórico após modificar Normal e desfazer: o dono restaurava atributos implícitos (`style: null`), enquanto o cache da caixa mantinha a representação explícita equivalente (Arial 12). A comparação exata invalidava o cache. Agora atributos e marcas são reconciliados sem substituir o texto quando sua estrutura e conteúdo permanecem iguais. A cascata de estilos atualiza também os estados das caixas fechadas.
+
+### Validação de comportamento
+
+- Dois grupos de digitação, saída, inserção de texto antes da caixa, exclusão do objeto e sequência completa de undo/redo.
+- Duas caixas distintas no cabeçalho, fechamento da região e restauração de cada histórico.
+- Cópia antes da original, edição da cópia e undo/redo sem transferir texto ou histórico entre objetos.
+- Mudança global de estilo com caixa aberta e fechada; desfazer primeiro o estilo, depois o texto, e refazer ambos.
+- Mudança de posição no dono durante uma sessão aberta; a gravação reencontra o objeto pela identidade.
+- Em Chrome, eventos nativos de digitação e atalhos percorrem corpo e caixa, tanto no corpo quanto no cabeçalho. A seleção nativa permanece dentro da caixa reaberta e aceita nova digitação.
+
+No navegador do demo de 34 páginas, digitei `PRIMEIRO`, depois ` SEGUNDO`, saí com Escape e usei Cmd+Z: a caixa reabriu com apenas `PRIMEIRO`. Outro desfazer esvaziou o texto, e dois Cmd+Shift+Z restauraram `PRIMEIRO SEGUNDO`. Repeti no cabeçalho com `CAB A` e ` CAB B`, fechando a região antes de desfazer; a edição interna reabriu na caixa correta. Nenhum erro apareceu no console durante a verificação final.
+
+Evidências:
+
+- [Caixa reaberta após desfazer o segundo grupo](screenshots/ux-2026-12-02/caixa-historico-granular-desfeito.jpg).
+- [Dois grupos restaurados](screenshots/ux-2026-12-02/caixa-historico-granular-refeito.jpg).
+- [Desfazer a partir do corpo reabre a caixa do cabeçalho](screenshots/ux-2026-12-02/caixa-cabecalho-historico-desfeito.jpg).
+
+**911 testes distintos aprovados: 833 em VM e 78 em Chrome.** A execução ampla de VM aprovou 832 testes; a guarda adicional de identidade foi verificada em nova execução dos 31 testes de histórico/edição de caixas, incluindo um teste novo (833 distintos). A cobertura ampla desta rodada inclui também clipboard e extensões, além das suítes da rodada 23. Análise estática sem problemas; verificação dos assets confirmou 127 classes de ícones; `diff --check` sem erros.
+
+Logs: `/tmp/dart_quill_round24_units.log`, `/tmp/dart_quill_round24_final_focused.log`, `/tmp/dart_quill_round24_browser.log`, `/tmp/dart_quill_round24_analyze.log`, `/tmp/dart_quill_round24_final_analyze.log`, `/tmp/dart_quill_round24_icons.log`.
+
+O servidor de desenvolvimento tinha um erro confirmado no cache do build envolvendo testes de um pacote dependente. Foi encerrado, seu cache de build foi limpo com `build_runner clean` e o servidor foi recompilado com sucesso em `http://localhost:8080` antes da validação manual.
+
+### Pendências mantidas
+
+A limitação de histórico interno das caixas descrita na rodada 23 está resolvida nos fluxos acima. Continuam pendentes: histórico único para geometria/flags de seção, navegação a regiões em páginas distantes ainda não compostas, edição de caixas aninhadas e a cobertura de todas as combinações de formatação/estrutura do Word. As demais funcionalidades ausentes listadas neste relatório não foram consideradas resolvidas por esta rodada. O histórico de edição pertence à sessão do editor e não é exportado no DOCX.
+
+## Rodada 25 — configuração de página reversível e folhas largas
+
+### UX-73 — margens, orientação e opções de cabeçalho não entravam no desfazer — corrigido
+
+A configuração da página era alterada diretamente em campos do editor, fora do histórico. Agora um estado documental próprio conserva geometria, lista de seções, opções de primeira página/pares e ímpares e os indicadores usados pela exportação. Um step reversível integra esse estado ao mesmo histórico já usado pelo texto, estilos e caixas.
+
+Foram incluídos papel/orientação, margens, distâncias de cabeçalho/rodapé, colunas e espaçamento, grade, cor, bordas e marca-d’água. O agrupamento separa cada alteração confirmada das edições de texto vizinhas. Confirmar valores iguais não cria evento nem invalida redo; cancelar o diálogo também não cria evento. Undo/redo recompõe a página, atualiza os controles e conserva o texto. As variantes de cabeçalho conservam conteúdo e histórico ao ligar/desligar suas opções; a identidade do cabeçalho padrão é a mesma antes e depois de criar variantes.
+
+Cobertura nova:
+
+- texto → margem → orientação → texto; quatro undo/redo em ordem;
+- margem alterada com uma caixa aberta, preservando edição e histórico interno;
+- primeira página diferente → texto da primeira página → desativar opção; undo/redo preserva as duas variantes;
+- margem de seção intermediária sem alterar a capa ou o anexo em paisagem;
+- exportação DOCX após undo e redo verifica orientação e flags efetivamente reimportadas;
+- serialização/inversão do step conserva decoração, grade, colunas e distâncias;
+- abrir outro documento limpa as operações anteriores.
+
+### UX-74 — desfazer quebra de seção deixava configuração residual — corrigido
+
+A ação marcava o parágrafo e acrescentava uma configuração de seção em caminhos separados. A quebra do texto podia ser desfeita enquanto a lista de seções permanecia alterada. A transação da quebra agora inclui o step da configuração, formando um único evento reversível. O teste desfaz a orientação da segunda seção, desfaz a quebra, refaz ambas e verifica que uma orientação nova após desfazer a quebra afeta a página inteira, sem seção residual. Inserir quebra de seção dentro de cabeçalho ou caixa é recusado.
+
+### UX-75 — paisagem e zoom cortavam a borda esquerda fora da área rolável — corrigido
+
+Descoberto no teste manual da orientação. Com viewport de 835 px, a página de 1122,5 px estava em `left = -151,25 px`, mesmo com `scrollLeft = 0`. O início do título e das linhas ficava inacessível. A faixa das páginas usava centralização dentro de uma largura menor que a folha.
+
+A faixa agora cresce até a largura necessária, conserva no mínimo a largura disponível e inclui 26 px de espaço lateral. Folhas menores continuam centralizadas; folhas maiores ampliam a área rolável. Na repetição manual, a página passou a `left = 26 px` e a largura rolável passou de 971 para 1175 px. O teste em Chrome verifica as duas bordas via rolagem, zoom de 200%, undo para retrato e centralização após ampliar a janela.
+
+### Experiência no navegador e evidências
+
+- Demo: trocar retrato por paisagem mudou 34 para 36 páginas; Cmd+Z restaurou 34 e Cmd+Shift+Z restaurou 36.
+- Margem esquerda alterada de 2 para 3 cm pelo diálogo; após desfazer, reabrir o diálogo mostrou 2 cm novamente.
+- Primeira Página Diferente ativada, texto `PRIMEIRA` digitado; dois desfazeres retiraram primeiro o texto e depois a opção; dois refazeres restauraram ambos, com a região da primeira página em edição.
+- Console sem erros durante a verificação final.
+
+Capturas:
+
+- [Margem original restaurada no diálogo](screenshots/ux-2026-12-02/margem-historico-restaurada.jpg).
+- [Paisagem com borda esquerda acessível](screenshots/ux-2026-12-02/paisagem-borda-esquerda-corrigida.jpg).
+- [Opção e texto da primeira página refeitos](screenshots/ux-2026-12-02/primeira-pagina-historico-refeito.jpg).
+- `orientacao-historico-refeito.jpg` documenta a etapa intermediária que revelou o recorte; não é a imagem final da correção visual.
+
+A tentativa de acessar o Microsoft Word pelo desktop nesta rodada retornou timeout em cerca de cinco segundos, sem permitir nova observação da interface. Não se declara comparação ao vivo com o Word nesta rodada; permanecem como referências suas capturas e as verificações anteriores.
+
+### Validação e limites
+
+**925 testes distintos aprovados: 843 em VM e 82 em Chrome.** A execução ampla de VM aprovou 842; a execução final dos dez testes de configuração incluiu um teste adicional (843 distintos). Chrome: 59 regressões de UX e 23 testes de view/editor. Análise de `lib`, `test` e exemplo sem problemas, 127 classes de ícones e assets verificados, `diff --check` sem erros.
+
+Logs: `/tmp/dart_quill_round25_units.log`, `/tmp/dart_quill_round25_settings.log`, `/tmp/dart_quill_round25_chrome_final.log`, `/tmp/dart_quill_round25_browser_remaining.log`, `/tmp/dart_quill_round25_analyze.log`, `/tmp/dart_quill_round25_icons.log`.
+
+A pendência de integrar geometria e flags ao histórico, descrita nas rodadas 23/24, foi tratada para os controles existentes. Isso não implementa recursos de seção ainda ausentes nem elimina os limites já registrados de exportação de seções intermediárias. A navegação para páginas ainda não compostas, todas as combinações de cabeçalhos por seção, caixas aninhadas e os demais recursos de paridade continuam pendentes. O modo de edição ativo após cada operação de configuração também precisa de comparação mais ampla com o Word, além dos fluxos cobertos aqui.
+
+## Rodada 26 — seção ativa e recomposição do cabeçalho/rodapé
+
+### UX-76 — configuração usava a seleção antiga do corpo — corrigido nos fluxos testados
+
+Ao entrar no cabeçalho/rodapé de outra página, a seleção do corpo fica estacionada. A resolução da seção continuava lendo essa seleção; Layout podia mostrar a geometria da capa e alterar suas margens enquanto o usuário editava o cabeçalho do anexo em paisagem.
+
+Com uma região ativa, o editor agora conta as quebras de seção anteriores ao primeiro bloco da página editada, usando a mesma informação de entrada que o compositor. Os testes mantêm o cursor do corpo na primeira seção e abrem cabeçalho e rodapé da segunda: a largura mostrada é a paisagem, alterar a margem afeta somente a segunda seção, e undo/redo preserva a capa.
+
+### UX-77 — região aberta continuava compondo na largura antiga — corrigido
+
+O reposicionamento atualizava a largura da superfície e da moldura, mas o compositor da view regional ainda tinha as margens e largura anteriores. O texto em edição podia quebrar em posições diferentes da projeção final.
+
+A view ganhou uma operação de recomposição que conserva o mesmo estado, seleção, plugins e histórico. O cabeçalho/rodapé solicita essa operação quando mudam a largura do papel ou as margens laterais. A região dona de uma caixa aberta continua com a escrita da seleção nativa suspensa: recompor o cabeçalho não rouba o caret da caixa nem troca sua view dona. A atualização respeita a proteção já existente para composição IME; combinações com todos os métodos IME ainda não foram auditadas.
+
+Cobertura adicionada:
+
+- geometria da segunda seção com cabeçalho e rodapé ativos, mantendo a seleção do corpo na primeira;
+- aumento da quantidade de linhas após estreitar a área útil, com identidade de estado/view e seleção preservadas;
+- undo/redo do texto e das margens após recompor e reabrir a região;
+- caixa aberta dentro do cabeçalho preserva texto, seleção e dono após mudar margens;
+- Chrome verifica as quebras de linha reais, a seleção nativa dentro de cabeçalho/rodapé e caixa, e a digitação seguinte.
+
+### Verificação manual no navegador
+
+No demo, entrei no cabeçalho e confirmei uma linha com “PREFEITURA MUNICIPAL — Secretaria de Administração”. Pelo diálogo Configurar Página, alterei as margens laterais de 2 cm para 6 cm. O cabeçalho aberto passou imediatamente para duas linhas; o campo editável continuou focado. Digitei `NOVO `, desfiz texto e margens, e refiz ambos sem clicar novamente no conteúdo. A paginação retornou às 34 páginas originais ao desfazer a geometria. O console permaneceu sem erros.
+
+- [Cabeçalho recomposto com margens novas](screenshots/ux-2026-12-02/cabecalho-recomposto-margens.jpg).
+- [Texto e recomposição restaurados por refazer](screenshots/ux-2026-12-02/cabecalho-recomposicao-refeita.jpg).
+
+### Validação e limites
+
+**932 testes aprovados: 847 em VM e 85 em Chrome** (62 regressões de UX + 23 testes de view/editor). Análise estática sem problemas; 127 classes de ícones/assets validados; `diff --check` sem erros.
+
+Logs: `/tmp/dart_quill_round26_units.log`, `/tmp/dart_quill_round26_chrome.log`, `/tmp/dart_quill_round26_browser_remaining.log`, `/tmp/dart_quill_round26_analyze.log`.
+
+Continuam exigindo cobertura o remapeamento da página ativa quando uma repaginação elimina páginas anteriores ao cabeçalho editado, a navegação para páginas ainda não compostas e todas as combinações de variantes/cabeçalhos por seção. Esta rodada não altera os limites de exportação de seções intermediárias nem acrescenta os recursos do Word ainda ausentes no backlog.
+
+## Rodada 27 — página ativa durante repaginação
+
+### UX-78 — cabeçalho/rodapé ficava associado ao número antigo da página — corrigido nos fluxos testados
+
+Ao mudar o tamanho do papel, a mesma posição do conteúdo pode passar a outra página. A sessão de cabeçalho/rodapé guardava apenas o índice anterior. Agora guarda uma âncora no corpo e resolve a página correspondente no novo mapa de posições. A configuração de seção também usa essa âncora, sem depender da seleção antiga do corpo. A virtualização mantém disponível a página da região ativa.
+
+Dois testes de modelo cobrem cabeçalho e rodapé numa seção que perde páginas: a região acompanha o conteúdo, conserva texto/seleção e a próxima alteração de margem continua afetando a seção correta.
+
+### UX-79 — paginação progressiva ocultava ou deslocava a edição distante — corrigido nos fluxos testados
+
+Durante a recomposição parcial, a região aguarda sua página ser composta; a caixa de texto aberta acompanha essa suspensão. Quando a página fica disponível, superfície, caixa e réguas são reposicionadas. O foco volta à edição, respeitando um controle ou diálogo que o usuário tenha focado nesse intervalo.
+
+O teste manual também revelou que reposicionar o overlay não rolava o canvas: o cabeçalho correto ficava milhares de pixels abaixo da área visível. A recomposição agora revela a linha editada. Os testes Chrome verificam a linha dentro dos limites do canvas, seleção nativa, foco e digitação posterior, com e sem caixa de texto no cabeçalho.
+
+### Verificação manual no navegador
+
+No demo, editei o cabeçalho distante com `DISTANTE ` e alterei a altura do papel de 29,70 cm para 38,80 cm pelo diálogo Configurar Página. Na repetição com a correção, a sessão passou da página 16 para a página 12; o documento passou de 34 para 26 páginas. O texto permaneceu visível e recebeu `DEPOIS ` sem novo clique no conteúdo. Console sem erros.
+
+- [Cabeçalho remapeado, visível e recebendo texto](screenshots/ux-2026-12-02/cabecalho-pagina-remapeada.jpg).
+
+### UX-80 — desfazer configuração de página sai do cabeçalho — corrigido na rodada 28
+
+No teste manual, desfazer o texto funcionou, mas desfazer em seguida a alteração do papel ativou o histórico do corpo e fechou a região. A ativação do histórico global do corpo ainda chama a saída do cabeçalho. Precisa distinguir alterações de configuração de página de edições de texto do corpo e preservar a região quando apropriado, inclusive na paginação progressiva.
+
+### Validação e limites
+
+A execução ampla desta rodada aprovou **936 testes: 849 em VM e 87 em Chrome**. Após acrescentar a correção de rolagem, foram repetidos os 499 testes de UI/view e os 87 testes Chrome. Análise estática sem problemas; 127 classes de ícones/assets validados; `diff --check` sem erros.
+
+Logs: `/tmp/dart_quill_round27_units.log`, `/tmp/dart_quill_round27_browser.log`, `/tmp/dart_quill_round27_final_units.log`, `/tmp/dart_quill_round27_final_browser.log`, `/tmp/dart_quill_round27_analyze.log`.
+
+A mudança não resolve todas as combinações de primeira página/paridade, âncoras de páginas vazias ou reativação de raízes distantes pelo histórico. A comparação visual continua apoiada nas capturas do Word fornecidas e nas verificações anteriores; não houve nova sessão funcional de automação do Word nesta rodada. Permanecem as limitações de exportação de seções intermediárias e os recursos ausentes registrados no backlog.
+
+## Rodada 28 — desfazer/refazer sem sair da região
+
+### UX-80 — histórico de configuração fechava cabeçalho e caixa — corrigido nos fluxos testados
+
+O coordenador global ativava a raiz do corpo antes de qualquer undo/redo registrado nela. As configurações de página usam esse histórico, embora possam ser alteradas enquanto o usuário edita cabeçalho, rodapé ou caixa. A ativação encerrava essas sessões.
+
+Agora a integração inspeciona a transação que será desfeita/refeita, sem aplicá-la: se todos os steps são de configuração de página, executa o histórico do corpo preservando o editor ativo. Eventos que também alteram o documento, como inserir uma quebra de seção, continuam ativando o corpo. O foco volta à view atual após a operação, inclusive quando a configuração remonta o corpo.
+
+Quatro regressões de modelo reproduziram a falha antes da correção: cabeçalho/rodapé, com/sem caixa. Após a correção, verificam região, instância de edição, seleção, texto e sequência global. Uma quinta regressão assegura que desfazer quebra de seção ainda retorna ao corpo.
+
+### UX-81 — histórico regional reabria o número antigo da página — corrigido com página já composta
+
+Ao ampliar o teste Chrome para desfazer/refazer a geometria em páginas distantes, dois casos falharam: a ativação do histórico de cabeçalho/rodapé usava o índice capturado na abertura da sessão. Depois da repaginação, isso podia desmontar a região correta e alterar a âncora de página.
+
+Se a raiz regional já está ativa, sua sessão é mantida. Para reabrir uma região fechada, o histórico busca a página da âncora no mapa de posições atual. A reativação de uma raiz fechada cuja página ainda não foi composta continua exigindo cobertura própria; não está comprovada por estes testes.
+
+### Teste manual e evidências
+
+No demo, digitei `ANTES ` no cabeçalho, alterei o papel de 29,70 cm para 38,80 cm e digitei `DEPOIS `. Dois Cmd+Z restauraram o texto anterior e as 34 páginas, mantendo o cabeçalho aberto. Dois Cmd+Shift+Z refizeram a geometria e o texto; a digitação de `CONTINUA ` permaneceu no cabeçalho, com 26 páginas.
+
+Repeti com uma caixa de texto no cabeçalho, invertendo a mudança de altura. Desfazer manteve `CAIXA ` em edição; refazer e continuar a digitação produziu `CAIXA DEPOIS CONTINUA`. Console sem erros.
+
+- [Cabeçalho após desfazer configuração](screenshots/ux-2026-12-02/cabecalho-configuracao-undo-preservado.jpg).
+- [Cabeçalho após refazer e continuar digitando](screenshots/ux-2026-12-02/cabecalho-configuracao-redo-preservado.jpg).
+- [Caixa ainda editável após refazer configuração](screenshots/ux-2026-12-02/caixa-configuracao-redo-preservado.jpg).
+
+Os quatro testes Chrome de paginação progressiva agora incluem undo/redo de texto e geometria, página remapeada, seleção/foco nativos, visibilidade da linha e digitação seguinte, tanto no cabeçalho quanto no rodapé, com e sem caixa.
+
+### Validação e limites
+
+**943 testes aprovados: 854 em VM e 89 em Chrome** (66 regressões de UX + 23 testes de view/editor). Análise estática sem problemas; 127 classes de ícones/assets validados; `diff --check` sem erros.
+
+Logs: `/tmp/dart_quill_round28_before.log` (reprodução das quatro falhas), `/tmp/dart_quill_round28_units.log`, `/tmp/dart_quill_round28_browser.log`, `/tmp/dart_quill_round28_progressive.log`, `/tmp/dart_quill_round28_analyze.log`.
+
+O objetivo de equivalência completa ao Word continua aberto: esta rodada não implementa os recursos ausentes do backlog, não resolve exportação de geometria de seções intermediárias e não comprova todas as combinações de variantes, páginas vazias e navegação durante composição parcial.
+
+## Rodada 29 — configurações de seções no DOCX
+
+### UX-82 — quebra criada e geometria intermediária desapareciam ao salvar — corrigido nos fluxos testados
+
+O editor mantinha a lista de configurações das seções, mas a exportação transmitia somente a configuração final. Uma quebra criada na UI existia como `style.sectionBreak` no modelo e não ganhava o `w:sectPr` necessário no DOCX. A reprodução inicial criou duas seções; ao salvar e importar, restava apenas uma.
+
+Os caminhos de exportação de documento novo, snapshot, bytes originais e bytes originais assíncronos agora recebem a lista de configurações. Cada parágrafo que encerra uma seção grava sua geometria em `w:pPr/w:sectPr`; a última configuração vai para o `sectPr` final do corpo. Orientação, tamanho, margens, distâncias de cabeçalho/rodapé e colunas foram cobertos. A alteração apenas do espaçamento entre colunas também passa a ser gravada.
+
+O patch preserva referências e propriedades desconhecidas do XML de seção e os demais elementos do parágrafo. Geometrias importadas sem alteração mantêm o XML do corpo intacto no caso testado, sem invalidar desnecessariamente os hints de paginação. A lista explícita é validada contra a quantidade de fronteiras no modelo, para não salvar uma associação silenciosamente incorreta.
+
+### UX-83 — cabeçalho/rodapé novo precisava começar na primeira seção — corrigido
+
+Ao gerar seções em um documento novo, manter as referências aos cabeçalhos apenas na seção final deixaria as anteriores sem essas regiões no Word: a herança avança no documento. A primeira seção nova agora recebe as referências globais, permitindo que as seguintes as herdem. Referências de seções importadas permanecem preservadas.
+
+### Integração do seletor de arquivos — corrigida e retestada
+
+O primeiro teste de reabertura via automação falhou porque o input de arquivo era criado fora do DOM; o seletor não conseguia resolver seu nó. O adaptador agora mantém um input oculto anexado ao documento enquanto o seletor está aberto e o remove em `change`/`cancel`. A reabertura pela mesma ferramenta funcionou após a alteração. Isso comprova a correção do fluxo automatizado usado nesta auditoria; não foi constatado que todo usuário manual sofria da mesma falha.
+
+### Verificação manual no navegador
+
+No demo, inseri uma quebra de seção pelo menu Layout → Quebras → Próxima Página e apliquei Paisagem à primeira seção, mantendo Retrato na seguinte. Exportei por Arquivo → DOCX e reabri por Arquivo → Abrir DOCX.
+
+O arquivo `/Users/isaque/Downloads/Estudo Técnico Preliminar (13).docx` contém dois `sectPr`: 16838 × 11906 twips e 11906 × 16838 twips. Após reabrir, as páginas mediram aproximadamente 1122,52 × 793,72 px e 793,72 × 1122,52 px a 100%, respectivamente. A contagem permaneceu em 35 páginas e 21989 palavras; cabeçalho e rodapé ficaram visíveis nas duas seções. Console sem erros.
+
+- [Documento antes de reabrir](screenshots/ux-2026-12-02/secoes-orientacao-antes-salvar.jpg).
+- [Paisagem e retrato preservados após reabrir, zoom 50%](screenshots/ux-2026-12-02/secoes-orientacao-docx-reaberto.jpg).
+
+### Validação e limites
+
+**950 testes aprovados: 861 em VM e 89 em Chrome**. Análise estática sem problemas; 127 classes de ícones/assets validados; `diff --check` sem erros.
+
+Novos casos: exportação de três seções com geometrias/colunas/distâncias distintas; edição de seções intermediárias pelos três caminhos de arquivos importados; preservação de bookmark, início da numeração e alinhamento vertical; XML sem alteração quando a geometria não mudou; referências de cabeçalho/rodapé na primeira seção nova; quebra e orientação criadas pela UI.
+
+Logs: `/tmp/dart_quill_round29_before.log`, `/tmp/dart_quill_round29_sections.log`, `/tmp/dart_quill_round29_units.log`, `/tmp/dart_quill_round29_browser.log`, `/tmp/dart_quill_round29_analyze.log`.
+
+Esta rodada resolve a limitação anterior de exportação das geometrias intermediárias nos fluxos testados. Continuam exigindo auditoria a sincronização da lista de seções ao apagar/copiar fronteiras por edição livre, a inserção de seções em arquivos com cabeçalhos diferentes por seção, variantes de primeira página/paridade e a implementação de “Vincular ao Anterior”. Quebras contínuas e por paridade permanecem ausentes; os demais recursos faltantes do Word continuam no backlog.
+
+## Rodada 30 — edição livre das fronteiras de seção
+
+### UX-84 — apagar e dividir parágrafos desassociava as configurações de seção — corrigido nos fluxos testados
+
+A lista de geometrias era atualizada pelos comandos explícitos de Layout, mas não acompanhava a edição comum do texto. Apagar uma fronteira deixava a configuração antiga na lista; Enter podia duplicar a marca de seção nos dois fragmentos do parágrafo.
+
+A reconciliação agora acompanha os tokens de fechamento dos parágrafos através das transações. Enter mantém a fronteira no segundo fragmento, sem criar outra seção. Apagar a fronteira elimina a configuração anterior e a seção unida recebe a configuração seguinte, conforme o [comportamento documentado do Word](https://support.microsoft.com/en-us/word/delete-a-section-break). A atualização faz parte do mesmo evento de histórico: desfazer/refazer restaura texto e geometria juntos. Substituir todo o conteúdo também remove as fronteiras, mantendo a configuração final.
+
+### UX-85 — Backspace/Delete não uniam parágrafos entre superfícies de páginas — corrigido
+
+Na fronteira de dois parágrafos, o fallback removia apenas um dos dois tokens estruturais. Além disso, ao chegar ao limite de uma página, o navegador pode não emitir `beforeinput`, pois a próxima página é outro `contenteditable`. O editor agora trata Backspace/Delete nesses limites e remove o intervalo correto, preservando o restante do documento e o histórico. Os testes em Chrome cobrem os dois caminhos: teclado e `beforeinput`, nas duas direções.
+
+### UX-86 — copiar/colar seção perdia sua geometria ou criava quebra ao copiar palavras — corrigido para a área de transferência do editor
+
+Copiar uma seleção que inclui o fechamento da seção transporta sua configuração. Colar no mesmo documento ou em outro aplica essa configuração somente à fronteira copiada. Selecionar apenas palavras de um parágrafo que encerra uma seção não copia a quebra. O mecanismo é compartilhado pelos comandos da ribbon e pelo clipboard HTML nativo; os metadados transitórios são removidos após a colagem.
+
+Foram cobertos cópia interna, colagem em outro documento, cópia/colagem com `ClipboardEvent` e `DataTransfer` reais em Chrome, seleção parcial, exportação e undo/redo. A interoperabilidade de quebras pelo HTML copiado diretamente do Word ainda precisa de auditoria.
+
+### UX-87 — última quebra apagada reaparecia no DOCX importado — corrigido
+
+Dois testes novos falharam antes da correção: depois de unir três seções até restar uma, exportar o documento importado recriava uma fronteira guardada no XML original do parágrafo. O editor agora transmite a configuração explícita da seção única quando houve alteração estrutural. Isso permite remover o `sectPr` antigo, em vez de preservá-lo como conteúdo não editado. Os caminhos snapshot, bytes síncrono e bytes assíncrono passaram após a correção.
+
+### Teste manual e evidência do arquivo
+
+Reabri a amostra da rodada 29, com a primeira seção em paisagem e a seguinte em retrato. Posicionei o cursor no fim de “Estudo” e pressionei Delete. O título voltou a “Estudo Técnico Preliminar”, o documento passou de 35 para 34 páginas e a primeira página adotou retrato. Cmd+Z restaurou as 35 páginas; Cmd+Shift+Z retornou às 34.
+
+Exportei e reabri `/Users/isaque/Downloads/Estudo Técnico Preliminar (13) (1).docx`: permaneceram **34 páginas e 21989 palavras**, com página medindo aproximadamente **793,72 × 1122,52 px** a 100%. A inspeção de `word/document.xml` confirmou **um único `sectPr`, 11906 × 16838 twips, portrait**.
+
+- [Após apagar a fronteira](screenshots/ux-2026-12-02/secao-excluida-adota-retrato.jpg).
+- [DOCX salvo e reaberto sem a fronteira antiga](screenshots/ux-2026-12-02/secao-excluida-docx-reaberto.jpg).
+
+### Validação e limites
+
+**965 testes aprovados: 870 em VM e 95 em Chrome**. `dart analyze lib test example/office_editor` sem problemas; 127 classes de ícones/assets verificados; `diff --check` sem erros.
+
+A validação desta rodada inclui os testes anteriores e 15 novos casos: nove em VM e seis em Chrome. Logs: `/tmp/dart_quill_round30_import_before.log`, `/tmp/dart_quill_round30_import_after.log`, `/tmp/dart_quill_round30_final_units.log`, `/tmp/dart_quill_round30_final_browser2.log` e `/tmp/dart_quill_round30_final_analyze.log`.
+
+Esta rodada cobre fronteiras em parágrafos de primeiro nível, Enter, união, remoção de blocos, substituição total e clipboard do editor. Permanecem pendentes cabeçalhos diferentes por seção, “Vincular ao Anterior”, quebras contínuas/paridade e os recursos das abas ainda ausentes. Não foi certificada paridade integral com o Word.
+
+## Rodada 31 — Várias Páginas e foco na página selecionada
+
+### UX-88 — comando Várias Páginas ausente — implementado e testado
+
+A aba Exibir e o diálogo Zoom agora oferecem Várias Páginas. O comando calcula um zoom inicial que acomoda duas folhas inteiras; a grade mostra a quantidade de colunas que cabe na largura disponível conforme o zoom e a janela. Uma Página e Largura da Página retornam à coluna única. O ícone `multiple-pages` já existente na biblioteca Quill Icons foi incluído no pacote do editor.
+
+O modo mantém o mesmo documento, grafo de páginas, seleção, histórico e geometria de exportação. A disposição é apenas visual. A virtualização passa a montar as linhas visíveis, mais a margem de segurança e as páginas fixadas pela seleção. Páginas de tamanhos diferentes compartilham a altura da maior folha de cada linha; réguas, navegação, cabeçalhos e caixas acompanham a página correta.
+
+A referência é a [documentação oficial de zoom do Word](https://support.microsoft.com/en-us/excel/zoom-in-or-out-of-a-document-presentation-or-worksheet), que inclui Uma Página, Várias Páginas e Largura da Página, além das capturas do Word fornecidas pelo usuário. A tentativa de inspeção pelo aplicativo Microsoft Word nesta rodada terminou em timeout da automação; não foi obtida uma nova comparação ao vivo.
+
+### UX-89 — devolver o foco rolava para outra página — corrigido
+
+O teste manual navegou até a página 24 e fechou o painel de navegação; o editor saltou para páginas anteriores. `focus()` focava a primeira superfície montada, mesmo quando o cursor estava em outra página. Agora procura a superfície que contém a seleção e só usa a primeira como fallback quando a posição não está projetada. O painel reorganiza a grade antes de restaurar o foco.
+
+A suíte completa expôs ainda outra causa: remontar a janela virtualizada e restaurar a seleção nativa podia alterar a rolagem que a navegação acabara de definir. As atualizações da janela e da quantidade de colunas agora preservam `scrollTop`/`scrollLeft` durante a projeção. A alteração só de CSS para desativar scroll anchoring não resolveu o caso e foi retirada.
+
+Uma regressão em Chrome reproduziu o salto antes da correção. O reteste manual manteve **Página 24 de 34**, com as folhas 23 e 24 lado a lado e a régua sobre a folha da seleção. Foram cobertas também a coluna única e a volta ao modo múltiplo pelo diálogo Zoom.
+
+### UX-90 — slider divergente e status no intervalo entre páginas — corrigidos
+
+O comando ajustou o zoom para 46%, mas o input range aceitava passos de 10 e expunha 50%, divergindo do rótulo e da escala real. O slider agora aceita passos de 1%; os botões +/− mantêm os incrementos existentes de 10 pontos percentuais.
+
+Quando o topo do viewport estava no espaço entre linhas de folhas, o status podia anunciar a linha anterior, já fora da tela. A resolução da primeira linha visível agora reconhece esse intervalo. Em Várias Páginas, se a seleção está nessa linha, a barra indica a folha selecionada, inclusive a da direita. Com cabeçalho/rodapé ativo, indica a página da região editada.
+
+### Verificação manual
+
+Na demonstração de **34 páginas e 21989 palavras**, Exibir → Várias Páginas apresentou duas folhas lado a lado a **46%**. Digitei na folha direita: a barra passou a Página 2, o texto foi inserido no lugar correto e Cmd+Z o removeu. Naveguei até Página 24, fechei o painel e conferi a permanência nas folhas 23/24. Testei Uma Página e a opção Várias páginas do diálogo Zoom. O slider e o rótulo passaram a concordar em 46%.
+
+- [Duas folhas lado a lado](screenshots/ux-2026-12-02/varias-paginas-duas-folhas.jpg).
+- [Página 24 após fechar a navegação](screenshots/ux-2026-12-02/varias-paginas-navegacao-24.jpg).
+- [Cabeçalho ativo na folha direita](screenshots/ux-2026-12-02/varias-paginas-cabecalho-direito.jpg): página e moldura em x=423 px, larguras 365,109375 e 365,09375 px; status Página 2 de 34.
+
+### Validação e limites
+
+**973 testes aprovados: 872 em VM e 101 em Chrome**. Análise estática sem problemas, 128 classes de ícones/assets verificadas e `diff --check` sem erros.
+
+Testes novos cobrem: geometria de linhas com seções mistas; identidade do documento/grafo/histórico; edição real na folha direita e undo/redo; virtualização de várias colunas; navegação profunda; redução da largura da janela; régua vertical; cabeçalho e caixa de texto na folha direita; diálogo de zoom, cancelamento e estado marcado; fechamento da navegação nos dois modos e retorno pelo diálogo.
+
+Logs: `/tmp/dart_quill_round31_nav_debug.log` (falha reproduzida), `/tmp/dart_quill_round31_nav_fix.log`, `/tmp/dart_quill_round31_dialogdeep_fix.log`, `/tmp/dart_quill_round31_units_complete.log`, `/tmp/dart_quill_round31_browser_complete.log` e `/tmp/dart_quill_round31_analyze_complete.log`.
+
+A disposição implementada é a grade de páginas com rolagem vertical. Não implementa o modo de movimento horizontal “Lado a Lado”, Layout da Web, Contorno, Rascunho, janelas divididas ou o seletor visual de uma grade arbitrária no diálogo Zoom. Essas funções e os recursos ausentes das demais abas permanecem no backlog de compatibilidade com o Word.
+
+## Rodada 32 — Referências, sumário automático e tabulações no DOCX
+
+### UX-91 — sumário inexistente — implementado no escopo descrito
+
+A aba **Referências** passa a oferecer Sumário Automático, Sumário Personalizado, Atualizar Tabela e Remover Sumário. A inserção usa os títulos do corpo, cria indicadores persistentes e campos reais `TOC`/`PAGEREF`, calcula as páginas depois da própria inserção e permite desfazer/refazer a operação inteira em uma etapa. A prévia de composição não troca o documento nem o grafo atualmente mostrado.
+
+O diálogo de atualização distingue **apenas números de página** de **sumário inteiro**. A primeira opção conserva o texto das entradas; a segunda relê os títulos, incluindo adições e exclusões. F9 com o cursor no campo e botão direito → Atualizar Campo abrem o mesmo diálogo. F9 fora do campo não atualiza um sumário distante e não atravessa um diálogo já aberto. Ctrl/Cmd+clique nos links internos leva ao indicador do título. Inserção/atualização ficam indisponíveis durante a edição de cabeçalho ou caixa, para não alterar inadvertidamente a seleção do corpo.
+
+Inserir um sumário com o cursor no campo existente substitui o atual em uma etapa de histórico, sem aninhar campos. Atualizar um entre vários sumários não reescreve o cache dos demais. Ambos os casos têm regressões específicas.
+
+O diálogo personalizado permite escolher quantidade de níveis, presença dos números, alinhamento à direita e preenchimento nenhum/pontos/traços. Um teste encontrou perda das opções quando o sumário inicialmente não tinha títulos: o parágrafo vazio agora guarda as mesmas tabulações das entradas. Ao excluir um título, a atualização só dos números apresenta erro de indicador ausente; a atualização inteira remove a entrada correspondente.
+
+Os links do sumário deixaram de herdar o sublinhado genérico de hyperlinks. Essa apresentação acompanha a remontagem das páginas virtualizadas sem alterar links comuns ou a formatação explícita do texto. Os comandos da aba receberam ícones da fonte e largura suficiente para os rótulos.
+
+Referências funcionais: [Atualizar um sumário — Microsoft](https://support.microsoft.com/en-us/word/update-a-table-of-contents) e [Atualizar campos — Microsoft](https://support.microsoft.com/en-us/word/update-fields). A aparência também considera as capturas fornecidas pelo usuário. Nesta rodada não foi feita nova inspeção do aplicativo Word; a abertura do DOCX produzido no Word nativo permanece sem verificação.
+
+### UX-92 — tabulações editadas não eram exportadas — corrigido
+
+A exportação aplicava recuos e espaçamento do estilo de apresentação, mas ignorava `style.tabs`. Um sumário com preenchimento e alinhamento podia reabrir sem essas propriedades. O codec agora grava as tabulações explícitas, incluindo posição, alinhamento e líder, sobrepondo as propriedades importadas quando há edição. A correção beneficia também tabulações alteradas pela régua. As propriedades existentes continuam preservadas quando não há override.
+
+O teste de ida e volta falhou antes da correção (`hyphen` virou `none`) e passou depois. Cobertura inclui sumário padrão com tabulação à direita/pontos e personalizado sem números, limitado a dois níveis, com tabulação à esquerda/traços.
+
+### Verificação manual e evidências
+
+Na demonstração original de **34 páginas e 21989 palavras**, Referências → Sumário Automático inseriu **25 entradas** e repaginou para **35 páginas e 22090 palavras**. As entradas exibiram números de 1 a 34. Ctrl/Cmd+clique em “17. Seção 17” levou ao título na página 24. O primeiro teste de F9, após focar uma superfície virtualizada diferente da seleção, perdeu foco; o reteste com clique dentro do sumário abriu corretamente o diálogo. Esse resultado também foi coberto em Chrome.
+
+Foram testados Cancelar, F9, Atualizar Campo pelo botão direito, atualização inteira e exportação/reabertura pelo seletor DOCX. No arquivo reaberto, Sumário Personalizado com números desmarcados substituiu as 25 entradas existentes sem duplicá-las (22065 palavras); Cmd+Z restaurou as entradas com números. A reabertura final manteve **35 páginas, 22090 palavras, alinhamento à direita e pontos**, com Atualizar Tabela disponível.
+
+O arquivo de teste final ficou em `/Users/isaque/Downloads/Estudo Técnico Preliminar (15).docx`. Inspeção do `word/document.xml`: **1 campo TOC, 25 campos PAGEREF, 26 indicadores, 50 hyperlinks internos e 25 tabulações à direita com preenchimento pontilhado**. Essa inspeção não substitui uma abertura no Word.
+
+- [Sumário inserido e comandos de Referências](screenshots/ux-2026-12-02/sumario-automatico-referencias.jpg).
+- [Diálogo aberto por F9](screenshots/ux-2026-12-02/sumario-atualizar-dialogo.jpg).
+- [DOCX reaberto com pontos e números alinhados](screenshots/ux-2026-12-02/sumario-docx-reaberto.jpg).
+
+### Validação e pendências
+
+**984 testes aprovados: 879 em VM e 105 em Chrome**. Análise estática sem problemas; 129 classes de ícones/assets verificadas; `diff --check` sem erros.
+
+Onze testes novos cobrem inserção/histórico/exportação, atualização parcial versus inteira, sumário sem títulos, indicador excluído, sumário de 80 títulos ocupando várias páginas, preservação de opções no DOCX, diálogo/F9/Escape, links após reabertura, cancelamento e menu contextual. O caso longo compara cada número do sumário com a página real do título após a paginação.
+
+Logs: `/tmp/dart_quill_round32_toc_units.log`, `/tmp/dart_quill_round32_toc_browser.log`, `/tmp/dart_quill_round32_units_complete.log`, `/tmp/dart_quill_round32_browser_complete.log` e `/tmp/dart_quill_round32_analyze_complete.log`.
+
+A aba Referências permanece **parcial**. Ainda faltam notas de rodapé/fim, citações/bibliografia, índice remissivo, sumário de ilustrações e demais fluxos do Word. Este sumário usa nós de título do corpo e números físicos de página; não implementa numeração romana/reinício por seção, mapeamento livre de estilos/níveis de estrutura, títulos dentro de tabelas/caixas, todas as opções de campo do Word, nem galeria de modelos/estilos TOC editáveis. Sumários importados dentro de controles de conteúdo `w:sdt` ainda podem permanecer opacos e não recebem este fluxo de atualização. A preservação do campo e dos links foi testada no editor, sem certificar equivalência visual integral no Word.
+
+## Rodada 33 — sumários importados dentro de controles de conteúdo do Word
+
+### UX-93 — sumário `w:sdt` ficava opaco e fora da edição — corrigido para controles de parágrafos sem proteção
+
+O leitor tratava todo `w:sdt` como bloco opaco, inclusive quando seu conteúdo era um sumário com parágrafos, hyperlinks e campos TOC/PAGEREF já suportados. A importação do editor agora expõe esses parágrafos e conserva um envelope do controle nos metadados Word. O compositor pode paginar e editar o conteúdo; a exportação reagrupa os parágrafos e restaura `w:sdtPr`, `w:sdtEndPr`, atributos, identificador e demais metadados do envelope.
+
+Quando o grupo está intocado, o writer reaproveita o XML original do controle. Quando há alteração, substitui somente seu conteúdo, sem reutilizar texto antigo. A mesma lógica atende exportação a partir de snapshot, bytes síncronos/assíncronos e documento novo. A estrutura é a descrita pela [Microsoft para SdtContentBlock](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.sdtcontentblock?view=openxml-3.0.1): conteúdo de bloco dentro de um controle estruturado.
+
+A atualização inteira conserva o vínculo ao controle; remover/substituir alcança também seu título e os parágrafos finais. A identificação não depende do nome inglês `TOCHeading`, pois documentos podem usar IDs de estilos localizados. Um teste usa `TituloDoSumario` e um parágrafo vazio após o campo. Desfazer restaura tanto o conteúdo quanto os metadados.
+
+### Compatibilidade dos dados de origem
+
+Expandir um bloco em vários parágrafos muda seus ordinais. O mapa de origem passa a declarar `expandedTocControls`; ao exportar snapshots antigos sem esse sinalizador, o leitor conserva a estrutura opaca anterior. Isso impede que uma edição num snapshot antigo duplique o controle ou associe parágrafos aos blocos errados. A compatibilidade foi coberta nos caminhos de bytes síncrono e assíncrono.
+
+Controles com bloqueio, vínculo a dados ou semântica temporária continuam opacos, assim como controles com estrutura aninhada ainda não suportada. A alteração não libera edição de conteúdo protegido nem remove seus metadados.
+
+### Teste manual e evidências
+
+Foi usado o [DOCX de teste com controle de sumário](../test/assets/docx/toc_content_control.docx), gerado por `tocContentControlFixture` em `test/support/test_helpers.dart`. É uma **fixture OOXML sintética**, não um arquivo produzido e certificado pelo aplicativo Word. Ela contém duas entradas, títulos em páginas distintas, hyperlinks, campos aninhados, metadados no controle e um bloco XML opaco externo.
+
+O navegador abriu **3 páginas e 9 palavras**. Ctrl/Cmd+clique em “Título original” levou ao título; acrescentei “ revisado” pelo teclado/colar. Atualizar apenas números manteve a entrada antiga. Atualizar o sumário inteiro passou a mostrar “Título original revisado”, com páginas 2 e 3. Exportar e reabrir manteve **3 páginas, 11 palavras** e F9 continuou abrindo Atualizar Sumário.
+
+O arquivo salvo ficou em `/Users/isaque/Downloads/toc_content_control.docx`. A inspeção de `word/document.xml` confirmou **um único `w:sdt`**, ID **4242**, tag **preservar-metadados**, o cache atualizado e o bloco `w:customXml` externo preservado.
+
+- [Sumário importado e editável](screenshots/ux-2026-12-02/sumario-sdt-importado.jpg).
+- [Sumário atualizado e reaberto](screenshots/ux-2026-12-02/sumario-sdt-atualizado-reaberto.jpg).
+
+A tentativa de inspeção no aplicativo Microsoft Word terminou em timeout da automação. Não foi validada a abertura do arquivo salvo no Word nativo nesta rodada.
+
+O watcher do exemplo reteve um erro de asset após a criação/remoção de um helper de teste. O helper foi integrado ao arquivo de suporte existente; confirmei o processo do servidor, encerrei esse processo, limpei somente o build do exemplo e reiniciei o servidor. A recompilação terminou com sucesso e os testes visuais usaram a versão nova. Log atual: `/tmp/dart_quill_office_server_round33.log`.
+
+### Validação e limites
+
+**1009 testes aprovados: 903 em VM e 106 em Chrome.** A suíte principal teve 885 testes em VM; outros 18 testes de assinatura, quebra de texto e conversor DOCX também passaram. Análise estática sem problemas, 129 classes de ícones/assets verificadas e `diff --check` sem erros.
+
+Sete testes novos cobrem: importação síncrona/assíncrona equivalente; preservação byte a byte sem edição; edição sem restaurar cache antigo; os quatro caminhos de exportação; controles protegidos/vinculados; snapshots antigos; atualização, remoção, substituição e histórico com título localizado/parágrafo final; projeção e atualização pelo diálogo em Chrome.
+
+Logs: `/tmp/dart_quill_round33_sdt_units.log`, `/tmp/dart_quill_round33_sdt_browser.log`, `/tmp/dart_quill_round33_toc_final.log`, `/tmp/dart_quill_round33_units_complete.log`, `/tmp/dart_quill_round33_browser_complete.log`, `/tmp/dart_quill_round33_additional_docx.log` e `/tmp/dart_quill_round33_analyze_complete.log`.
+
+O suporte não é um editor genérico de controles de conteúdo. Continuam pendentes controles aninhados/com tabelas, comportamento de bloqueios e vínculo a dados, cópia/movimentação parcial entre controles e a galeria visual do Word. A atualização inteira ainda usa a apresentação gerada pelo editor; a preservação integral dos estilos TOC personalizados ao regenerar entradas precisa de trabalho adicional. Permanecem também numeração por seção/romana, demais opções dos campos e os recursos ausentes das outras abas. Esta rodada não certifica paridade integral com o Word.
+
+## Rodada 34 — estilos e tabulação do sumário após atualização
+
+### UX-94 — atualizar o sumário inteiro apagava os estilos dos níveis — corrigido nos atributos suportados
+
+A reprodução usou `test/assets/docx/toc_custom_styles.docx`, fixture sintética com um controle TOC e estilos personalizados: `Sumrio1` (nome `toc 1`, Times New Roman 14, negrito e roxo), `IndiceDetalhes` (nome `Sumário 2`, tamanho 11, itálico e verde) e `TOC3` (tamanho 10, sublinhado e azul). Não é um arquivo gerado pelo Word nativo. O teste falhou antes da correção: o primeiro parágrafo atualizado perdia o identificador `Sumrio1`.
+
+Ao regenerar as entradas, o editor agora resolve o estilo TOC por nível pelo identificador ou nome, incluindo nomes localizados, aplica fonte, tamanho, negrito, cor, itálico, sublinhado, recuos e espaçamentos suportados pelo catálogo e preserva o vínculo ao estilo no DOCX. Um novo título de terceiro nível recebe seu estilo correspondente. A atualização apenas dos números mantém as alterações diretas existentes; a atualização inteira reaplica os estilos dos níveis. Desfazer restaura o documento anterior em uma etapa.
+
+Referência funcional: a documentação oficial permite modificar os estilos dos níveis do sumário em [Format or customize a table of contents in Word](https://support.microsoft.com/en-us/word/format-or-customize-a-table-of-contents-in-word). Esta rodada não repetiu a comparação no aplicativo Word; as tentativas recentes de acessar o aplicativo pelo desktop expiraram.
+
+### UX-95 — atualização deslocava a tabulação dos números — corrigido no cenário reproduzido
+
+A posição importada de 9000 twips era substituída pela largura útil da página, 9026 twips. No navegador isso movia os números 1,734375 px para a direita. A leitura do campo agora conserva a posição da tabulação existente e a atualização a reutiliza. Inserções novas continuam calculando a posição pela largura útil.
+
+Teste manual no editor compilado: abrir a fixture, Referências → Atualizar Tabela → Atualizar o sumário inteiro → OK, exportar DOCX e reabrir o arquivo baixado. O documento manteve 3 páginas e 9 palavras; as coordenadas dos títulos e números ficaram idênticas antes, depois e após reabrir. A exportação usada foi `/Users/isaque/Downloads/toc_custom_styles.docx`.
+
+![Sumário com estilos importados](screenshots/ux-2026-12-02/sumario-estilos-importados.jpg)
+
+![Sumário atualizado e reaberto](screenshots/ux-2026-12-02/sumario-estilos-atualizados-reaberto.jpg)
+
+### UX-96 — números de níveis com fontes distintas não terminam no mesmo ponto — aberto nesta rodada; tratado na rodada 35
+
+Na mesma fixture, ambos os níveis usam tabulação direita em 9000 twips, mas a borda direita do número de primeiro nível fica em 729,34375 px e a do segundo em 722,828125 px, diferença de 6,515625 px. A divergência existe na importação original e permanece igual após atualizar e reabrir. A atualização não é sua origem.
+
+A investigação identificou que o exemplo não possui arquivos de fonte em `web/fonts`, e o caminho de fallback do compositor mede por família com as métricas embarcadas, enquanto o DOM utiliza a fonte disponível no navegador, inclusive peso e itálico. Essa é uma hipótese sustentada pelo código para a diferença observada, ainda sem teste isolado que determine toda a contribuição de cada variante. Corrigir medição/projeção e comparar com fonte real/Word permanece pendente; não foi aplicado um deslocamento fixo para mascarar o erro.
+
+### Validação e limites desta rodada
+
+**1011 testes aprovados: 904 em VM e 107 em Chrome.** A suíte principal teve 886 testes em VM; os outros 18 cobrem assinatura, quebra de texto e conversor DOCX. Análise estática sem problemas, 129 classes de ícones/assets verificadas e `diff --check` sem erros. Os dois testes novos cobrem estilos de três níveis, propriedades visuais, preservação da tabulação, atualização parcial/inteira, novo nível, undo e exportação/reabertura. O teste Chrome compara fonte, tamanho, cor, peso, itálico e coordenadas horizontais de títulos e números.
+
+Logs: `/tmp/dart_quill_round34_styles_before.log`, `/tmp/dart_quill_round34_styles_after.log`, `/tmp/dart_quill_round34_styles_browser.log`, `/tmp/dart_quill_round34_units_complete.log`, `/tmp/dart_quill_round34_browser_complete.log`, `/tmp/dart_quill_round34_additional_docx.log` e `/tmp/dart_quill_round34_analyze_complete.log`.
+
+A preservação dos atributos suportados resolve parte da pendência da rodada 33. Ainda faltam propriedades de estilo que o catálogo não representa, tabulações diferentes por nível/múltiplas tabulações, opções avançadas do campo, numeração por seção/romana e confirmação visual no Word nativo. UX-96 e as demais lacunas de recursos continuam abertas. Não há certificação de paridade integral com o Word.
+
+## Rodada 35 — métricas por variante e alinhamento dos números
+
+### UX-96 — medição ignorava negrito/itálico no fallback — corrigido no cenário reproduzido
+
+A hipótese da rodada 34 foi confirmada: sem uma face TTF carregada, `LayoutComposer` consultava as métricas apenas pela família. Texto desenhado em Times New Roman Bold/Italic era medido como Regular. O teste Chrome falhou antes da correção com diferença de 6,515625 px entre números que compartilham a mesma tabulação direita.
+
+`FontRegistry` agora registra, resolve e armazena em cache a combinação família/peso/itálico, inclusive através de aliases. A interface anterior continua válida; variantes ausentes usam a regular. O compositor utiliza a variante na medição horizontal e vertical. Fontes reais fornecidas pela aplicação continuam sendo a autoridade preferencial. Foram geradas 12 tabelas de variantes: Bold, Italic e BoldItalic para Arial, Times New Roman, Courier New e Carlito. As primeiras três famílias usam métricas compatíveis de Liberation 2.1.5; Carlito usa a revisão já fixada no projeto. Origem, hashes e licença estão em `THIRD_PARTY.md`; nenhum binário de fonte foi acrescentado ao pacote.
+
+A conferência dos dados gerados comparou **6474 avanços das 12 variantes** com seus arquivos-fonte. Uma verificação adicional com as fontes Arial, Times New Roman e Courier New instaladas no macOS encontrou os mesmos avanços nas quatro frases amostradas, em cada uma das quatro variantes. Isso verifica as amostras, não toda a tipografia ou paginação do Word.
+
+Teste manual: importar a fixture da rodada 34, atualizar o sumário inteiro, exportar DOCX e reabrir. As bordas direitas passaram a 722,078125 px e 722,015625 px: diferença de **0,0625 px**, antes e depois de reabrir. O documento manteve 3 páginas e 9 palavras. O novo teste Chrome também verifica as quatro variantes de Arial, Times New Roman e Courier New, com tolerância de 0,25 px entre as bordas.
+
+![Sumário com variantes alinhadas](screenshots/ux-2026-12-02/sumario-variantes-alinhadas.jpg)
+
+O PDF exportado foi renderizado com Poppler e as três páginas foram inspecionadas. A extração geométrica confirmou que ambos os números terminam em **522 pt**. Os recursos do PDF usam Times-Bold e Times-Italic. O arquivo testado foi `/Users/isaque/Downloads/toc_custom_styles.pdf`; a reabertura DOCX usou `/Users/isaque/Downloads/toc_custom_styles (1).docx`.
+
+![Página do PDF com números alinhados](screenshots/ux-2026-12-02/sumario-variantes-pdf.png)
+
+### UX-97 — paginação do corpus TR mudou para 141 páginas — aberto; teste mantido falhando
+
+A suíte ampla detectou um impacto ainda não resolvido: o corpus TR, cuja referência existente exige **140 páginas**, passou a **141 páginas**, tanto com quanto sem os hints de paginação do DOCX. A página 53 contém um parágrafo vazio real (`b750`, posição 146728), que transbordou da página anterior e é seguido por uma quebra manual. O Anexo III e a tabela longa começam agora na página 54. A medição com as fontes TTF reais instaladas também produz 141 páginas nesse corpus. A fronteira textual da página 19 também mudou com o fallback; não foi certificada como equivalente ao Word.
+
+Não foi apagado o parágrafo do documento, nem alterada a expectativa de 140 páginas para esconder a divergência. O teste `TR mantém 140 páginas, anexos e tabela em cache e paginação natural` continua falhando e deve orientar a próxima investigação. A igualdade das larguras amostradas com as fontes reais justifica a correção da medição, mas **não prova** que a nova paginação está correta. O acesso ao Word pelo desktop voltou a expirar nesta rodada, e não havia sessão Word conectada no controle de documentos. A comparação nativa dessa fronteira permanece pendente.
+
+### Validação e limites desta rodada
+
+**1035 testes passaram; 1 teste continua falhando.** Detalhamento: suíte principal VM, 886 aprovados e 1 falha (UX-97); Chrome, 108 aprovados; suítes adicionais de registro/carregamento de fontes, assinatura, quebra de texto e conversor DOCX, 41 aprovados. Análise estática sem problemas, 129 classes de ícones/assets verificadas e `diff --check` sem erros. Não se trata de uma suíte totalmente verde.
+
+Logs: `/tmp/dart_quill_round35_alignment_before.log`, `/tmp/dart_quill_round35_alignment_after.log`, `/tmp/dart_quill_round35_metrics_units.log`, `/tmp/dart_quill_round35_variants_browser.log`, `/tmp/dart_quill_round35_units_complete.log`, `/tmp/dart_quill_round35_browser_final.log`, `/tmp/dart_quill_round35_additional_units.log`, `/tmp/dart_quill_round35_analyze_final.log`, `/tmp/dart_quill_round35_metrics_probe.log` e `/tmp/dart_quill_round35_blank_probe.log`.
+
+O fallback continua sendo aproximado para versões distintas de fontes, kerning, shaping e caracteres fora das tabelas. A documentação do exemplo foi corrigida para deixar esse limite explícito. A correção é da medição usada pelo editor avançado; o exportador Delta linear possui seu próprio caminho e não foi refeito nesta rodada. UX-97 e as demais pendências de paridade permanecem abertas.
+
+## Rodada 36 — recuo herdado nas células e referência PDF do Word
+
+### UX-98 — primeira linha saía da borda da célula — corrigido no cenário reproduzido
+
+O estilo `Textonormal` do corpus TR contém recuo esquerdo de 788 twips e deslocamento pendente (`hanging`) de 431 twips. Diversos parágrafos das tabelas substituem esses valores com `left="0"` e `firstLine="0"`. A mesclagem tratava `firstLine` e `hanging` como propriedades independentes e conservava o `hanging` herdado. O resultado era um recuo de primeira linha de **−431 twips**, fazendo o texto invadir a célula anterior.
+
+A mesclagem agora trata as duas representações como alternativas da mesma propriedade: `firstLine` explícito, inclusive zero, cancela `hanging` herdado; `hanging` explícito cancela `firstLine` herdado. Quando ambos aparecem no mesmo nível, `hanging` prevalece. Recuos esquerdo/direito continuam herdados separadamente. Referências: [Indentation — Open XML](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.indentation?view=openxml-3.0.1) e [análise de formatação de parágrafos do python-docx](https://github.com/python-openxml/python-docx/blob/master/docs/dev/analysis/features/text/paragraph-format.rst).
+
+O teste falhou antes da correção (esperado zero, obtido −431) e passou depois. A fixture cobre estilos derivados, corpo, tabela, substituição nos dois sentidos, importação síncrona/assíncrona e exportação de documento editado. O teste Chrome compara a posição real do texto com a margem da célula e repete a conferência após exportar/reabrir. No teste manual do TR no navegador, o texto passou a começar dentro das células.
+
+![Texto antes, invadindo a célula anterior](screenshots/ux-2026-12-02/tabela-recuo-herdado-antes.png)
+
+![Texto após corrigir a herança do recuo](screenshots/ux-2026-12-02/tabela-recuo-herdado-depois.png)
+
+### UX-97 — diferença de paginação — permanece aberta
+
+Foi encontrado no próprio repositório o arquivo `resources/PGCTIC1_-_TR_-_SISTEMA_GESTAO_PUBLICA__Recuperação_Automática_.pdf`. Os metadados identificam Microsoft Word LTSC como produtor e **140 páginas**. Esta referência permite comparar o resultado nativo sem depender da sessão desktop, cujo acesso havia expirado. As páginas 51 a 53 foram renderizadas com Poppler e inspecionadas.
+
+No PDF do Word, a página 52 inclui as linhas R4–R15 da tabela de riscos e a seção APROVAÇÃO; o Anexo III começa na página 53. Após corrigir o recuo, o editor continua com **141 páginas**: a página 52 contém a tabela de riscos, a página 53 agora contém APROVAÇÃO e a data, e o Anexo III começa na página 54. Portanto, a descrição de página 53 vazia da rodada 35 já não representa o resultado atual. Nenhum parágrafo foi removido para forçar a contagem, e a expectativa de 140 páginas permanece no teste.
+
+![Página 52 do PDF de referência do Word](screenshots/ux-2026-12-02/tabela-pagina52-word-referencia.png)
+
+![Página 53 do editor, ainda divergente](screenshots/ux-2026-12-02/tr-pagina53-aprovacao-pendente.png)
+
+### Validação e limites desta rodada
+
+**1037 testes passaram; 1 continua falhando (UX-97).** Suíte principal: 887 aprovados em VM e uma falha de paginação; Chrome: 109 aprovados; suítes adicionais: 41 aprovados. Análise estática sem problemas, 129 classes de ícones/assets verificadas e `diff --check` sem erros. Não há suíte totalmente verde nem certificação de paridade com o Word.
+
+Logs: `/tmp/dart_quill_round36_indent_before.log`, `/tmp/dart_quill_round36_indent_after.log`, `/tmp/dart_quill_round36_indent_browser.log`, `/tmp/dart_quill_round36_units_complete.log`, `/tmp/dart_quill_round36_browser_complete.log`, `/tmp/dart_quill_round36_additional_units.log` e `/tmp/dart_quill_round36_analyze_complete.log`. O PDF diagnóstico após a correção está em `/tmp/dart_quill_round36_editor.pdf`; as imagens preservadas acima registram antes/depois e referência. A investigação da divergência anterior ao anexo continua necessária.
+
+## Rodada 37 — imagem inline, espaço de linha e página extra
+
+### UX-99 — espaçamento múltiplo inflava a altura reservada à imagem — corrigido no cenário reproduzido
+
+A comparação das páginas 46 e 47 com o PDF Word LTSC isolou outra causa da paginação: o gráfico da matriz de riscos, com altura física de **2717 twips / 135,85 pt**, recebia também o multiplicador de entrelinha 1,15 do parágrafo. A linha passava a reservar **3125 twips / 156,25 pt**. Por isso a imagem era enviada à página 47 e deslocava as tabelas seguintes.
+
+O compositor agora aplica a entrelinha à medida tipográfica e depois garante espaço para a extensão física da imagem. A regra de altura exata continua respeitada; a regra mínima e a grade continuam consideradas. Não houve redução da imagem nem alteração do conteúdo DOCX. Os dois testes novos falharam antes da correção e passaram depois: altura inline com espaçamento simples/múltiplo/mínimo/exato e permanência da matriz na página 46 do corpus.
+
+![Página 46 antes: imagem deslocada para a página seguinte](screenshots/ux-2026-12-02/imagem-matriz-pagina46-antes.png)
+
+![Página 46 após: imagem no espaço disponível](screenshots/ux-2026-12-02/imagem-matriz-pagina46-depois.png)
+
+![Página 46 no PDF Word LTSC](screenshots/ux-2026-12-02/imagem-matriz-pagina46-word.png)
+
+O PDF diagnóstico foi renderizado com Poppler; páginas 46 e 47 inspecionadas. A imagem exportada mede 232,30 × 135,85 pt e começa em y=595,85 pt, contra y=595,59 pt no PDF Word, diferença vertical de **0,26 pt**. O navegador recompilado foi recarregado e o DOCX original importado pela interface: **140 páginas, 77485 palavras**, imagem presente na página 46. A captura usa a opção Página inteira (57%).
+
+![Conferência manual no navegador](screenshots/ux-2026-12-02/imagem-matriz-pagina46-navegador.jpg)
+
+### UX-97 — contagem recuperada; fronteiras de texto ainda divergentes
+
+O TR voltou a **140 páginas**, com e sem os hints de paginação do DOCX. A tabela longa voltou às páginas **53 a 140**, em 88 páginas, como exige o teste existente. A expectativa original foi preservada.
+
+O mesmo teste agora avança até outra divergência: a página 19 começa com “devidamente configurados” no editor e com “pela empresa proponente” na referência. Também foram observadas diferenças nas fronteiras anteriores aos anexos. Portanto, recuperar a contagem não encerra UX-97 nem comprova paginação integral equivalente ao Word. O teste permanece falhando; não foi ajustado ao resultado do editor.
+
+### Validação e limites desta rodada
+
+**1039 testes passaram; 1 continua falhando.** Suíte principal: 889 aprovados em VM e uma falha (UX-97); Chrome: 109 aprovados; suítes adicionais: 41 aprovados. Análise estática sem problemas e `diff --check` sem erros. As novas verificações cobrem o cálculo e o corpus; a interface foi conferida manualmente, além da suíte Chrome existente.
+
+Logs: `/tmp/dq37_inline_before.log`, `/tmp/dq37_inline_after.log`, `/tmp/dq37_units.log`, `/tmp/dq37_browser.log`, `/tmp/dq37_extra.log` e `/tmp/dq37_analyze.log`. PDF diagnóstico: `/tmp/dart_quill_round37_editor.pdf`. A comparação geométrica desta rodada cobre a imagem isolada e as páginas 46–47, não todas as combinações de imagens com texto, efeitos, regras de linha e fontes. As demais pendências de paridade continuam abertas.
+
+## Rodada 38 — numeração, precisão de largura e texto cortado no zoom
+
+### UX-100 — recuo zerado fazia texto sobrepor o número — corrigido
+
+Ao corrigir a herança de `firstLine`/`hanging` na rodada 36, o recuo efetivo dos parágrafos numerados com override `left="0" firstLine="0"` passou corretamente a zero. Isso expôs uma condição incompleta no compositor: ele só calculava o sufixo da numeração quando havia recuo pendente negativo. O número e o texto acabavam desenhados na mesma posição. A comparação da primeira página com o PDF Word LTSC confirmou a sobreposição.
+
+A numeração explicitamente resolvida agora calcula o sufixo também com recuo de primeira linha zero ou positivo. Tabulação, espaço e ausência de separador têm seus comportamentos próprios; as linhas de continuação mantêm o recuo do parágrafo. Listas criadas pelo editor sem numeração OOXML explícita conservam seu tratamento existente. O teste cobre sufixos, marcador na margem, primeira linha positiva e continuações. Referência: [LevelSuffix — conteúdo entre número e texto](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.levelsuffix?view=openxml-3.0.1).
+
+Na interface, o item 1.1 agora desenha o número em x=0 e começa o texto em **47,2 px / 708 twips** relativos ao bloco. A separação se mantém após exportar e reabrir DOCX.
+
+### UX-101 — arredondamento por palavra acrescentava linhas às tabelas — corrigido no caso reproduzido
+
+A primeira célula descritiva do TR tem largura útil de 2015 twips. O Word coloca “Migração / Implantação” na primeira linha. O editor quebrava depois da barra e usava quatro linhas em vez de três. Arredondar cada palavra e espaço separadamente somava erro suficiente para reprovar a frase no limite da contração de espaços do texto justificado.
+
+A tokenização agora arredonda o avanço acumulado de cada run, preservando as frações entre palavras/espaços, e reinicia esse acumulador em tabulações. Não houve alteração de fonte, tamanho, texto, largura da célula nem relaxamento artificial do limite de justificação. O teste reproduziu quatro linhas antes e três depois. O Chrome também verifica o texto da primeira linha e sua extensão visual, desconsiderando apenas o espaço separador final preservado para mapear a seleção.
+
+![Antes: números sobrepostos e célula com quebra adicional](screenshots/ux-2026-12-02/tr-numeracao-sobreposta-antes.png)
+
+![Após: numeração separada e tabela com três linhas](screenshots/ux-2026-12-02/tr-numeracao-quebras-corrigidas.png)
+
+![Primeira página de referência do Word](screenshots/ux-2026-12-02/tr-pagina1-word-referencia.png)
+
+### UX-102 — texto da tabela atravessava a borda em zoom reduzido — corrigido no cenário reproduzido
+
+A conferência manual em Página inteira (57%) revelou texto cortado nas linhas da tabela. O contêiner da linha herdava a fonte de **13 px** da interface, enquanto sua altura já era **8,74 px** e seus caracteres usavam fonte escalada. Essa caixa tipográfica invisível do CSS deslocava os caracteres para baixo.
+
+O contêiner da linha agora recebe a família e o tamanho escalado do texto. Peso e itálico do contêiner permanecem neutros para não transferir a formatação do primeiro run aos seguintes. O teste Chrome falhou antes, pois o texto ultrapassava a linha a 57%, e passou depois para 30%, 57%, 75%, 100%, 150% e 200%, sem alteração do documento. A tolerância geométrica considera o arredondamento dos limites de fonte em pixels do Chromium.
+
+Na conferência do TR, a fonte do contêiner passou a **7,6 px**. A borda inferior da linha ficou em y=514,359375 px e a do texto em y=513,625 px, dentro da linha.
+
+![Antes da correção de zoom](screenshots/ux-2026-12-02/numeracao-tabela-reaberto.jpg)
+
+![Após: texto contido nas linhas a 57%](screenshots/ux-2026-12-02/tabela-zoom57-corrigido.jpg)
+
+### UX-97 — regressão automatizada resolvida; comparação integral ainda pendente
+
+O teste existente `TR mantém 140 páginas, anexos e tabela em cache e paginação natural` passou **sem mudar suas expectativas**. Isso confirma 140 páginas com/sem hints, 88 páginas da tabela longa (53–140), os inícios de página verificados, a quebra do item 14 do anexo e a ausência de invasão do rodapé nesses cenários. A imagem da matriz continua na página 46. As expectativas desse teste não equivalem a comparar todas as 140 páginas com o Word; diferenças de aparência e outras fronteiras ainda precisam de auditoria. A regressão das rodadas 35–37 está resolvida dentro dessa cobertura, sem certificação de paridade integral.
+
+Teste manual: recarregar o editor compilado, importar TR pela interface, conferir número/célula, exportar DOCX, reabrir e selecionar Página inteira. Resultado: **140 páginas e 77485 palavras** antes/depois. Arquivo de reabertura: `/Users/isaque/Downloads/PGCTIC1_-_TR_-_SISTEMA_GESTAO_PUBLICA__Recuperação_Automática_ (2).docx`. O PDF diagnóstico `/tmp/dart_quill_round38_editor.pdf` teve sua primeira página renderizada e comparada com a referência.
+
+### Validação desta rodada
+
+**1044 testes distintos passaram: 892 na suíte principal VM, 111 no Chrome e 41 nas suítes adicionais.** Após a última mudança no renderer, os 232 testes de layout/editor-view foram repetidos e passaram; são subconjunto dos 892 e não foram contados duas vezes. Análise estática sem problemas. Ícones/assets e `diff --check` verificados. A suíte exercitada voltou a ficar verde; o objetivo amplo de equivalência ao Word permanece incompleto.
+
+Logs: `/tmp/dq38_numbering_before.log`, `/tmp/dq38_numbering_after.log`, `/tmp/dq38_rounding_before.log`, `/tmp/dq38_rounding_after.log`, `/tmp/dq38_units.log`, `/tmp/dq38_browser_final.log`, `/tmp/dq38_extra.log`, `/tmp/dq38_zoom_before.log`, `/tmp/dq38_renderer_units.log` e `/tmp/dq38_analyze_final.log`. A primeira tentativa de teste visual mediu também o espaço final invisível; a versão final mede os caracteres pintados. Uma primeira comparação de offsets normalizados foi substituída por tolerância de pixel físico devido à quantização dos limites de fonte em tamanhos pequenos; o teste continua detectando o corte original.
+
+## Rodada 39 — imagem alinhada com o texto e espaçamento exato
+
+### Comparação direta no Word para macOS
+
+O acesso ao aplicativo nativo voltou a funcionar. Foi aberto um DOCX sintético separado, sem alterar os documentos existentes: cinco parágrafos Arial 10 com texto antes/depois de uma imagem de 30 × 45 pt, usando espaçamento simples, 1,15, duplo, mínimo de 20 pt e exato de 12 pt. A referência foi exportada pelo próprio Word, com a opção local **Melhor impressão**, para `/tmp/dq39_inline_word.pdf`.
+
+### UX-103 — imagem e texto usavam baselines diferentes — corrigido no cenário reproduzido
+
+Antes, o compositor reservava a altura da imagem, mas mantinha a baseline do texto próxima do topo. O PDF centralizava a imagem na linha, enquanto o navegador usava `vertical-align:middle`. Na primeira linha da amostra, o topo do texto no PDF era **75,12 pt**, contra **109,18 pt** no Word: diferença de aproximadamente 34 pt.
+
+Agora a base da imagem coincide com a baseline. Linhas que também têm texto reservam espaço para descendentes e para a entrelinha adicional. O espaçamento múltiplo não multiplica a dimensão física da imagem; parágrafos compostos apenas por imagem mantêm a reserva física validada na matriz de riscos do TR. A projeção DOM alinha os segmentos à baseline do grafo sem introduzir posições lógicas adicionais.
+
+Na primeira linha, o topo do texto passou a **109,07 pt**, e a imagem ocupa exatamente **72–117 pt**, como no Word. Nas outras linhas da amostra ainda há diferenças acumuladas inferiores a 1 pt, registradas como pendência de precisão tipográfica; esta correção não certifica equivalência total de métricas.
+
+### UX-104 — imagem alta invadia outras linhas com espaçamento exato — corrigido no cenário reproduzido
+
+O Word recorta a parte da imagem que excede a altura exata da linha. O editor antes desenhava a imagem completa, centralizada, invadindo o espaço anterior. O navegador e o PDF passam a recortar a imagem nos limites verticais da linha, mantendo sua dimensão original e sem deformá-la. No cenário de 12 pt, só a faixa inferior da imagem fica visível, como na referência.
+
+![Referência exportada pelo Word](screenshots/ux-2026-12-02/imagens-inline-word.png)
+
+![PDF do editor após correção](screenshots/ux-2026-12-02/imagens-inline-pdf-corrigido.png)
+
+![Editor no navegador](screenshots/ux-2026-12-02/imagens-inline-corrigidas.jpg)
+
+### Verificação de edição e round-trip
+
+A amostra foi aberta no navegador, exportada para DOCX e reaberta: **1 página e 38 palavras**. Digitar `teste` após a imagem aumentou a contagem para 39; Cmd+Z restaurou 38, preservando as imagens. A primeira tentativa de digitação contínua da ferramenta perdeu sua referência ao elemento após a reprojeção; a sequência por teclas individuais confirmou o fluxo real de edição e desfazer.
+
+Os testes Chrome verificam baseline, descendentes e recorte em 57%, 100% e 150%, sem mutação do documento ao mudar o zoom. A expectativa inicial do teste usava 80% do corpo para a caixa visual da fonte; foi corrigida para usar a ascensão registrada da Arial, compatível com a geometria medida pelo Chromium. O teste PDF verifica a matriz de imagem ancorada na baseline e o operador de recorte.
+
+### Validação e limites desta rodada
+
+**1073 testes distintos passaram: 893 na suíte principal VM, 112 no Chrome, 41 nas suítes adicionais e 27 de infraestrutura/exportação PDF.** O teste de imagem em Chrome foi repetido após o último ajuste de projeção e passou. A suíte mantém a regressão de 140 páginas do TR e a imagem da matriz na página 46. Análise estática sem problemas; 129 classes de ícones/assets e `diff --check` verificados.
+
+Logs: `/tmp/dq39_units.log`, `/tmp/dq39_browser.log`, `/tmp/dq39_extra.log`, `/tmp/dq39_focused.log`, `/tmp/dq39_pdf.log`, `/tmp/dq39_browser_focused_final.log` e `/tmp/dq39_analyze_final.log`. O script diagnóstico `/tmp/dq39_fixture.dart` regrava seu PDF em `/tmp/dq39_inline_editor_before.pdf`; apesar do nome histórico, a última versão desse arquivo contém a correção. As capturas versionáveis acima representam o resultado final.
+
+Pendências: diferenças tipográficas inferiores a 1 pt na amostra; interpolação de imagens pequenas no PDF (a imagem ampliada de dois pixels aparece suavizada no Word); cobertura de imagens pequenas combinadas com sobrescrito/subscrito, fontes mistas, alinhamento vertical de parágrafo e outras modalidades de compatibilidade. O objetivo amplo de paridade com o Word continua em andamento.
+
+## Rodada 40 — suavização de imagens, sobrescrito/subscrito e atalhos
+
+### UX-105 — PDF ampliava imagens sem suavização — corrigido
+
+A inspeção do PDF exportado pelo Word confirmou `/Interpolate true` no XObject da imagem; o editor omitia essa propriedade. O writer agora solicita interpolação tanto para a imagem quanto para sua máscara alfa. A mudança não reamostra nem altera os bytes originais.
+
+Verificação com Poppler, na mesma resolução e faixa horizontal da imagem sintética ampliada: a referência do Word apresentou **19 tons distintos**, o PDF anterior **2**, e o PDF corrigido **19**. O teste automatizado verifica a propriedade nos XObjects de cor e transparência. O cenário de imagem JPEG repetida continua compartilhando o mesmo recurso.
+
+![Imagem ampliada com suavização no PDF](screenshots/ux-2026-12-02/imagens-inline-pdf-suavizado.png)
+
+### UX-106 — sobrescrito/subscrito gravados no modelo não apareciam — renderização corrigida; precisão ainda parcial
+
+O esquema, a ribbon e o codec já preservavam a marca `script`, mas `LayoutComposer`, DOM e PDF não a aplicavam. Foi criado um documento sintético com `x² H₂O` em Arial de 10, 20 e 30 pt, aberto no Word e exportado por **Imprimir → PDF → Salvar**. Referência local: `/Users/isaque/Downloads/dq40_script_word.pdf`.
+
+O grafo agora distingue o tamanho original da fonte, o tamanho reduzido do glifo e seu deslocamento de baseline. Larguras são medidas com a fonte reduzida; o espaçamento das linhas mantém as métricas do tamanho original. Os dois renderizadores aplicam o deslocamento, incluindo sublinhado/tachado no PDF. A marca e o tamanho original permanecem no documento e sobrevivem à exportação/reimportação DOCX.
+
+Na referência, glifos de script em fonte original 10/20/30 pt aparecem com **6,48/12,96/19,44 pt**; o editor usa **6,5/13/19,5 pt**. O perfil implementado usa redução a 65%, elevação de 35% para sobrescrito e descida de 10% para subscrito. **Esses deslocamentos ainda são aproximações**, não uma implementação completa dos parâmetros e regras tipográficas do Word para todas as fontes. Na amostra, os topos dos glifos de script no PDF ficaram a menos de 1 pt da referência, mas outras fontes, compatibilidades e tamanhos precisam de comparação. O item permanece parcialmente aberto nesse aspecto.
+
+![Sobrescrito e subscrito no Word](screenshots/ux-2026-12-02/sobrescrito-word.png)
+
+![Sobrescrito e subscrito no PDF do editor](screenshots/ux-2026-12-02/sobrescrito-pdf.png)
+
+![Sobrescrito e subscrito no navegador](screenshots/ux-2026-12-02/sobrescrito-editor.jpg)
+
+### UX-107 — faltavam atalhos para sobrescrito/subscrito — corrigido nos atalhos exercitados
+
+Adicionados Ctrl/Cmd+Shift+Mais para sobrescrito, Ctrl/Cmd+Shift+Menos para subscrito e o alias Ctrl/Cmd+=. São aceitas as representações `+`/`=` e `-`/`_` que o navegador entrega conforme o teclado. A referência dos atalhos principais é a [documentação oficial do Word](https://support.microsoft.com/en-us/word/format-text-as-superscript-or-subscript-in-word).
+
+Repetir o mesmo comando remove sua formatação; passar de subscrito a sobrescrito substitui o atributo. A extensão age na seleção e também nas marcas da digitação seguinte. Testes VM exercitam Ctrl e Cmd e a troca de atributo. Chrome verifica os botões, o deslocamento real dos caracteres, desfazer e os eventos de teclado consumidos, evitando o zoom do navegador quando o editor está focado.
+
+### Nova pendência detectada — tamanho definido apenas no estilo direto do parágrafo
+
+Um documento sintético com `style.sizePt=20` no parágrafo, mas sem marcas de tamanho nos runs, voltou do DOCX com 12 pt. O teste de round-trip de script usa tamanho explícito de run, como o documento comparado com Word e a alteração usual pela ribbon; isso **não resolve** a perda do tamanho definido apenas no parágrafo. Deve ser investigada separadamente na cascata/exportação de propriedades. Também permanece pendente a comparação de imagens pequenas com scripts e fontes mistas.
+
+### Validação desta rodada
+
+A suíte principal passou com **894 testes**, incluindo a regressão do TR em 140 páginas. Após adicionar os atalhos, os **19 testes de extensões** passaram novamente (18 já pertenciam à suíte e um é novo). Mais **113 testes Chrome**, **41 adicionais de fontes/DOCX** e **27 de infraestrutura/serviços PDF** passaram: **1076 testes distintos**. Os quatro testes de imagem do renderer já pertencem à suíte principal e não foram contados duas vezes.
+
+Análise estática sem problemas; assets de ícones e `diff --check` verificados. Logs: `/tmp/dq40_units.log`, `/tmp/dq40_keys.log`, `/tmp/dq40_browser_final.log`, `/tmp/dq40_extra.log`, `/tmp/dq40_pdf.log`, `/tmp/dq40_analyze_final.log`. O teste visual inicial detectou que usar `inline-block` para deslocar o script criava uma caixa com altura indevida; o renderer final usa deslocamento relativo de spans inline e o teste passou.
+
+A amostra foi aberta e inspecionada no navegador com 1 página e 15 palavras. Os PDFs de referência e do editor foram renderizados e inspecionados. O objetivo de paridade completa com o Word permanece ativo.
+
+## Rodada 41 — 03/12/2026 — tipografia do parágrafo ao salvar DOCX
+
+### UX-108 — tamanho, família e negrito definidos no parágrafo eram perdidos — corrigido no cenário reproduzido
+
+A pendência da rodada 40 foi reproduzida em um teste antes da correção: um parágrafo com `style.family=Courier New`, `style.sizePt=20` e `style.bold=true`, contendo texto sem marcas explícitas, voltava como Arial. O compositor considera esses valores como padrão dos runs, mas o exportador usava somente as marcas de cada trecho. O mesmo caminho atendia células de tabela e parágrafos vazios.
+
+O exportador agora calcula as diferenças entre a apresentação do parágrafo e a cascata dos estilos do próprio arquivo que está sendo salvo. Essas diferenças são usadas como padrão dos runs; marcas explícitas continuam tendo prioridade. A marca de fim de parágrafo recebe os valores correspondentes, preservando também a fonte e a altura dos parágrafos vazios. Valores já herdados não são gravados como overrides desnecessários. O helper consulta os estilos do pacote de exportação, sem depender de um cache de importação anterior.
+
+### Testes de regressão
+
+O teste que falhou antes passou após a correção. Ele cobre texto sem marcas, uma exceção em Arial 10 pt, parágrafo vazio e célula de tabela, pelos caminhos de documento novo, edição a partir de snapshot e exportação assíncrona a partir do DOCX. O documento de entrada permanece intacto. Um segundo teste verifica que Arial 12 normal, quando já herdado, não cria `w:rFonts`, `w:sz` ou `w:b` diretos no XML do corpo.
+
+### Verificação no Word e no navegador
+
+Criada amostra com Courier New, Times New Roman e Arial, cada uma em 20 pt e negrito, acompanhada de um trecho explicitamente em Arial 10 pt. O arquivo `/tmp/dq41_paragraph_fonts.docx` foi aberto no Word; a ribbon confirmou **Courier New / 20 / Negrito ligado** no primeiro parágrafo, e a captura mostra as três famílias e as exceções.
+
+No editor, a amostra foi aberta, exportada e reaberta pelo seletor de arquivos. O resultado continuou com **1 página e 27 palavras**. A leitura da geometria/CSS após reabrir confirmou Courier New, Times New Roman e Arial em **26,67 px (20 pt)**, exceções em **13,33 px (10 pt)** e peso **700**. Arquivo baixado: `/Users/isaque/Downloads/dq41_paragraph_fonts.docx`.
+
+![Word mostrando as fontes exportadas](screenshots/ux-2026-12-02/fontes-paragrafo-word.png)
+
+![Editor após exportar e reabrir](screenshots/ux-2026-12-02/fontes-paragrafo-reaberto.jpg)
+
+### Validação e limites
+
+**1051 testes distintos passaram nesta rodada: 897 na suíte principal VM, 113 no Chrome e 41 adicionais de fontes/DOCX.** A regressão de 140 páginas do TR continua verde. Análise estática sem problemas; ícones/assets e `diff --check` verificados. A quantidade corresponde às suítes executadas nesta rodada; a infraestrutura PDF não foi alterada nem repetida integralmente.
+
+Logs: `/tmp/dq41_before.log`, `/tmp/dq41_focused.log`, `/tmp/dq41_units.log`, `/tmp/dq41_browser.log`, `/tmp/dq41_extra.log` e `/tmp/dq41_analyze_final.log`. O arquivo do codec manteve CRLF e seus dados preservados; não foi formatado integralmente.
+
+Esta correção cobre os padrões tipográficos que o compositor já consome do parágrafo: família, tamanho e negrito. Permanecem em investigação os conflitos de formatação direta desligada versus estilo herdado, a precisão dos scripts descrita na rodada 40 e as demais lacunas de compatibilidade. Não representa certificação de paridade completa com o Word.
+
+## Rodada 42 — realce de texto (03/12/2026)
+
+### UX-109 — cor escolhida não aparecia na tela nem no PDF: corrigido
+
+Reproduzido pela interface: selecionar `pt`, abrir Cor do Realce do Texto e escolher amarelo alterava o modelo, mas o trecho continuava transparente. O compositor não propagava a marca `background` e os renderizadores não a desenhavam. Agora a cor acompanha cada trecho, incluindo tabulações, com a geometria da fonte; não altera o texto nem a quebra de linha.
+
+Reabri o DOCX preservado antes da atualização. O amarelo de `pt` e o ciano do terceiro parágrafo apareceram no editor e no PDF exportado. Abri o mesmo DOCX no Microsoft Word instalado e confirmei os dois realces. Pela interface, **Sem cor** removeu o amarelo e **Desfazer** o restaurou. As 27 palavras foram preservadas.
+
+### UX-110 — realce importado removido podia reaparecer: corrigido
+
+O `w:highlight` preservado nos metadados podia sobrescrever a marca editável removida/trocada. A exportação agora cancela explicitamente o realce antigo quando a cor editável muda. Regressão cobre amarelo importado, remoção e troca por verde, tanto na exportação editada síncrona quanto na assíncrona, seguidas de reabertura.
+
+### Evidências e validação
+
+![Realce no editor](screenshots/ux-2026-12-02/realce-editor.png)
+
+![Mesmo DOCX no Word](screenshots/ux-2026-12-02/realce-word.png)
+
+![Realce no PDF exportado](screenshots/ux-2026-12-02/realce-pdf.png)
+
+**1013 testes passaram: 899 VM e 114 Chrome.** Análise estática sem problemas. Logs: `/tmp/dq42_units.log`, `/tmp/dq42_browser.log`, `/tmp/dq42_analyze.log`. A regressão de renderização falhou antes da correção (`/tmp/dq42_before.log`) e passou depois. A suíte de 140 páginas do TR permanece verde.
+
+Limites: esta rodada confirma cor visível, remoção/desfazer e persistência. Ainda faltam a reprodução completa do botão dividido com a última cor escolhida do Word e testes exaustivos de realce combinado com sombreamento herdado. Não representa paridade completa.
+
+## Validação automatizada
+
+Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
+
+- 439 testes de unidade de `test/unit/document_engine/ui` e `test/unit/document_engine/view/editor_view_test.dart`: passaram.
+- 70 testes do codec DOCX: passaram novamente. Total desta validação: **562 testes** (509 de unidade + 53 em Chrome).
+- 53 testes em Chrome, incluindo 30 regressões de UX: passaram com `--concurrency=1`. Foco de janela é global; execução concorrente de suítes que mudam foco produziu uma falha de interferência na rodada anterior, ausente na execução serial.
+- `dart analyze lib test example/office_editor`: sem problemas.
+- `dart run tool/build_icon_css.dart --check`: 124 classes do editor e assets da fonte verificados.
+- `dart analyze` na raiz: 16 diagnósticos no exemplo AngularDart por dependência `ngdart` e template gerado ausentes. Esse exemplo não foi executado nem corrigido nesta auditoria do editor avançado.
+
+Comandos reproduzíveis:
+
+```sh
+dart test test/unit/document_engine/ui test/unit/document_engine/view/editor_view_test.dart test/unit/document_engine/office/docx_codec_test.dart test/unit/document_engine/office/docx_watermark_test.dart
+dart test test/browser/office_word_ux_regressions_test.dart test/browser/office_editor_view_test.dart test/browser/office_word_editor_test.dart -p chrome --concurrency=1
+dart analyze lib test example/office_editor
+dart run tool/build_icon_css.dart --check
+```
+
+## Evidências visuais
+
+### Inserir antes — captura fornecida pelo usuário
+
+![Inserir antes](screenshots/ux-2026-12-02/inserir-antes.png)
+
+### Inserir após a primeira correção
+
+![Inserir corrigido](screenshots/ux-2026-12-02/inserir-corrigido.jpg)
+
+### Tab cria linha e contagem inclui células
+
+![Tabela com terceira linha](screenshots/ux-2026-12-02/tabela-tab-e-contagem.jpg)
+
+### Medidas restauradas em Configurar Página
+
+![Medidas visíveis](screenshots/ux-2026-12-02/margens-campos-corrigidos.jpg)
+
+### PDF exportado e renderizado
+
+![PDF exportado](screenshots/ux-2026-12-02/pdf-exportado.png)
+
+## Limites da cobertura
+
+Não foram auditadas todas as combinações de tabelas mescladas, documentos reais complexos, imagens e caixas flutuantes, todos os atalhos específicos de plataforma, todos os métodos IME ou a totalidade das funções do Word. Os testes de regressão não substituem essa cobertura. Ausências e divergências restantes devem continuar no backlog de compatibilidade.
+
+Fontes auxiliares: [atalhos oficiais do Word](https://support.microsoft.com/en-us/accessibility/word/keyboard-shortcuts-in-word), [margens no Word](https://support.microsoft.com/en-us/word/training/change-margins), além da instalação local e capturas do usuário, que são a referência visual e de locale desta auditoria.

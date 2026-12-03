@@ -137,6 +137,27 @@ void main() {
   }
 
   group('equivalência com a composição completa', () {
+    test('alterações distantes não convergem antes da última alteração', () {
+      final composer = LayoutComposer();
+      final before = longDoc(120);
+      final graph = composer.compose(before);
+      final after = docOf([
+        for (var i = 0; i < before.childCount; i++)
+          if (i == 0)
+            paragraph('Primeiro parágrafo alterado.')
+          else if (i == 119)
+            paragraph('Último parágrafo expandido. ' * 120)
+          else
+            before.child(i),
+      ]);
+      expectSameGraph(
+          composer.composeIncremental(after,
+              previous: graph,
+              changedFromDocPos: 0,
+              changedToDocPos: after.content.size),
+          LayoutComposer().compose(after));
+    });
+
     test('edição no FIM: incremental == completa', () {
       final composer = LayoutComposer();
       final before = longDoc(120);

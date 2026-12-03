@@ -19,6 +19,8 @@ import 'package:test/test.dart';
 import 'package:dart_quill/dart_quill_office.dart';
 import 'package:dart_quill/src/office/document/zip/zip_archive.dart';
 import 'package:dart_quill/src/platform/dom.dart';
+import 'package:dart_quill/src/document_engine/ui/view_preferences.dart';
+import 'package:dart_quill/src/document_engine/ui/table_of_contents.dart';
 
 import '../../../support/fake_dom.dart';
 import '../../../support/test_helpers.dart';
@@ -84,6 +86,332 @@ void main() {
 
   int count(String selector) => host.querySelectorAll(selector).length;
 
+  test('sumário inteiro reaplica estilos TOC por nível, inclusive nível novo', () {
+    final current = mount(blocks: 1);
+    final codec = OfficeDocxCodec(schema: schema);
+    final bytes = tocContentControlFixture(customTocStyles: true);
+    final snapshot = codec.import(bytes).snapshot;
+    current.openDocument(PMNode.fromJSON(schema, snapshot.body), sourceSnapshot: snapshot);
+    var range = officeTableOfContents(current.state.doc).single;
+    final entry = current.state.doc.nodeAt(range.from)!;
+    expect((entry.attrs['word'] as Map)['styleId'], 'Sumrio1');
+    expect((entry.attrs['style'] as Map)['sizePt'], 14);
+    expect(range.options.tabPositionTwips, 9000);
+    current.view.dispatch(current.state.tr
+      ..setNodeMarkup(range.from, null, {...entry.attrs, 'style': {
+        ...entry.attrs['style'] as Map, 'sizePt': 20, 'indentTwips': 999}})
+      ..addMark(range.from + 4, range.from + 8, schema.marks['color']!.create({'value': '#FF0000'})));
+    final newHeading = schema.node('heading', {'level': 3}, Fragment.from([schema.text('Novo subtítulo')]));
+    current.view.dispatch(current.state.tr..insert(current.state.doc.content.size, newHeading));
+    updateOfficeToc(current, pageNumbersOnly: true);
+    range = officeTableOfContents(current.state.doc).single;
+    expect((current.state.doc.nodeAt(range.from)!.attrs['style'] as Map)['sizePt'], 20);
+    final before = current.state.doc;
+    updateOfficeToc(current);
+    range = officeTableOfContents(current.state.doc).single;
+    expect(range.options.tabPositionTwips, 9000);
+    final entries = <PMNode>[];
+    current.state.doc.nodesBetween(range.from, range.to, (node, pos, parent, index) {
+      if (node.isTextblock) entries.add(node);
+      return !node.isTextblock;
+    });
+    expect(entries, hasLength(3));
+    for (var i = 0; i < 3; i++) {
+      expect((entries[i].attrs['word'] as Map)['styleId'], ['Sumrio1', 'IndiceDetalhes', 'TOC3'][i]);
+      expect((entries[i].attrs['style'] as Map)['sizePt'], [14, 11, 10][i]);
+      expect((entries[i].attrs['style'] as Map)['indentTwips'], [180, 540, 900][i]);
+      expect((entries[i].attrs['style'] as Map)['spaceAfterTwips'], [60, 90, 30][i]);
+      final text = entries[i].children.firstWhere((n) => n.isText);
+      expect(text.marks.firstWhere((m) => m.type.name == 'color').attrs['value'],
+          ['#7030A0', '#008040', '#0070C0'][i]);
+    }
+    expect(entries[1].children.firstWhere((n) => n.isText).marks.any((m) => m.type.name == 'italic'), isTrue);
+    expect(entries[2].children.firstWhere((n) => n.isText).marks.any((m) => m.type.name == 'underline'), isTrue);
+    final exported = current.exportDocx();
+    expect(ZipArchive.decodeBytes(exported).readString('word/styles.xml'),
+        ZipArchive.decodeBytes(bytes).readString('word/styles.xml'));
+    final reopened = PMNode.fromJSON(schema, codec.import(exported).snapshot.body);
+    final reopenedRange = officeTableOfContents(reopened).single;
+    expect((reopened.nodeAt(reopenedRange.from)!.attrs['style'] as Map)['sizePt'], 14);
+    expect((reopened.nodeAt(reopenedRange.from)!.attrs['word'] as Map)['styleId'], 'Sumrio1');
+    current.runCommand('undo');
+    expect(current.state.doc.eq(before), isTrue);
+  });
+
+  test('sumário SDT atualiza, remove e desfaz preservando controle e corpo', () {
+    final current = mount(blocks: 1);
+    final codec = OfficeDocxCodec(schema: schema);
+    final snapshot = codec.import(tocContentControlFixture(
+        titleStyle: 'TituloDoSumario', trailingParagraph: true)).snapshot;
+    current.openDocument(PMNode.fromJSON(schema, snapshot.body), sourceSnapshot: snapshot);
+    final range = officeTableOfContents(current.state.doc).single;
+    expect(range.titleFrom, 0);
+    var headingPos = -1;
+    current.state.doc.descendants((node, pos, parent, index) {
+      if (node.type.name == 'heading' && node.textContent == 'Título original') headingPos = pos;
+      return true;
+    });
+    final heading = current.state.doc.nodeAt(headingPos)!;
+    current.view.dispatch(current.state.tr..insertText('Título corrigido', headingPos + 2,
+        headingPos + heading.nodeSize - 2));
+    final beforeUpdate = current.state.doc;
+    updateOfficeToc(current);
+    final saved = current.exportDocx();
+    var xml = ZipArchive.decodeBytes(saved).readString('word/document.xml')!;
+    expect(RegExp(r'<w:sdt>').allMatches(xml).length, 1);
+    expect(xml, contains('preservar-metadados'));
+    expect(xml, isNot(contains('Título original')));
+    expect(xml, contains('Título corrigido'));
+    expect(xml, contains('XML opaco preservado'));
+    current.runCommand('undo');
+    expect(current.state.doc.eq(beforeUpdate), isTrue);
+    current.runCommand('redo');
+    final beforeRemoval = current.state.doc;
+    expect(removeOfficeToc(current), isTrue);
+    xml = ZipArchive.decodeBytes(current.exportDocx()).readString('word/document.xml')!;
+    expect(xml, isNot(contains('<w:sdt>')));
+    expect(current.state.doc.textContent, contains('Título corrigido'));
+    current.runCommand('undo');
+    expect(current.state.doc.eq(beforeRemoval), isTrue);
+    final restored = officeTableOfContents(current.state.doc).single;
+    current.view.dispatch(current.state.tr..setSelection(TextSelection.create(current.state.doc, restored.from + 4)));
+    insertOfficeToc(current, options: const OfficeTocOptions(levels: 1, pageNumbers: false));
+    final replaced = officeTableOfContents(current.state.doc).single;
+    expect(current.state.doc.textBetween(replaced.from, replaced.to), 'Título corrigido');
+    xml = ZipArchive.decodeBytes(current.exportDocx()).readString('word/document.xml')!;
+    expect(RegExp(r'<w:sdt>').allMatches(xml).length, 1);
+    expect(xml, contains('preservar-metadados'));
+  });
+
+  test('sumário automático guarda campo TOC, indicadores e histórico no DOCX', () {
+    final current = mount();
+    final original = schema.node('doc', null, Fragment.from([
+      schema.node('heading', {'level': 1}, Fragment.from([schema.text('Introdução')])),
+      paragraph('Texto inicial'),
+      schema.node('heading', {'level': 2, 'style': {'pageBreakBefore': true}},
+          Fragment.from([schema.text('Detalhes')])),
+      paragraph('Conteúdo final'),
+    ]));
+    current.openDocument(original);
+    expect(insertOfficeToc(current), isTrue);
+    final ranges = officeTableOfContents(current.state.doc);
+    expect(ranges, hasLength(1));
+    expect(ranges.single.titleFrom, isNotNull);
+    final text = current.state.doc.textBetween(ranges.single.from, ranges.single.to);
+    expect(text, contains('Introdução\t1'));
+    expect(text, contains('Detalhes\t2'));
+    final inserted = current.state.doc;
+    expect(current.runCommand('undo'), isTrue);
+    expect(current.state.doc.eq(original), isTrue);
+    expect(current.runCommand('redo'), isTrue);
+    expect(current.state.doc.eq(inserted), isTrue);
+    final codec = OfficeDocxCodec(schema: schema);
+    final snapshot = codec.import(current.exportDocx()).snapshot;
+    final imported = PMNode.fromJSON(schema, snapshot.body);
+    final importedRanges = officeTableOfContents(imported);
+    expect(importedRanges, hasLength(1));
+    expect(importedRanges.single.options.levels, 3);
+    expect(importedRanges.single.options.rightAligned, isTrue);
+    expect(importedRanges.single.options.leader, 'dot');
+    expect(imported.textBetween(importedRanges.single.from, importedRanges.single.to), text);
+    expect(importedRanges.single.titleFrom, isNotNull);
+  });
+
+  test('atualizar sumário diferencia números de página e texto dos títulos', () {
+    final current = mount();
+    current.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('paragraph'),
+      schema.node('heading', {'level': 1}, Fragment.from([schema.text('Título original')])),
+      paragraph('corpo'),
+    ])));
+    insertOfficeToc(current);
+    var headingPos = -1;
+    current.state.doc.descendants((node, pos, parent, index) {
+      if (node.type.name == 'heading') headingPos = pos;
+      return true;
+    });
+    final heading = current.state.doc.nodeAt(headingPos)!;
+    current.view.dispatch(current.state.tr
+      ..replaceWith(headingPos + 2, headingPos + heading.nodeSize - 2,
+          schema.text('Título alterado')));
+    expect(updateOfficeToc(current, pageNumbersOnly: true), isTrue);
+    var range = officeTableOfContents(current.state.doc).single;
+    expect(current.state.doc.textBetween(range.from, range.to), contains('Título original'));
+    expect(updateOfficeToc(current), isTrue);
+    range = officeTableOfContents(current.state.doc).single;
+    expect(current.state.doc.textBetween(range.from, range.to), contains('Título alterado'));
+    expect(current.runCommand('undo'), isTrue);
+    range = officeTableOfContents(current.state.doc).single;
+    expect(current.state.doc.textBetween(range.from, range.to), contains('Título original'));
+    expect(removeOfficeToc(current), isTrue);
+    expect(officeTableOfContents(current.state.doc), isEmpty);
+    expect(current.state.doc.textContent, isNot(contains('Sumário')));
+    expect(current.state.doc.textContent, contains('Título alterado'));
+  });
+
+  test('sumário vazio passa a incluir novo título e remove indicador órfão', () {
+    final current = mount(blocks: 1);
+    insertOfficeToc(current);
+    var range = officeTableOfContents(current.state.doc).single;
+    expect(current.state.doc.textBetween(range.from, range.to),
+        'Nenhuma entrada de sumário foi encontrada.');
+    current.view.dispatch(current.state.tr..insert(current.state.doc.content.size,
+        schema.node('heading', {'level': 1}, Fragment.from([schema.text('Novo capítulo')]))));
+    updateOfficeToc(current);
+    range = officeTableOfContents(current.state.doc).single;
+    expect(current.state.doc.textBetween(range.from, range.to), contains('Novo capítulo\t1'));
+    final pos = current.state.doc.content.size - current.state.doc.lastChild!.nodeSize;
+    current.view.dispatch(current.state.tr..delete(pos, current.state.doc.content.size));
+    updateOfficeToc(current, pageNumbersOnly: true);
+    range = officeTableOfContents(current.state.doc).single;
+    expect(current.state.doc.textBetween(range.from, range.to),
+        contains('Erro! Indicador não definido.'));
+    updateOfficeToc(current);
+    range = officeTableOfContents(current.state.doc).single;
+    expect(current.state.doc.textBetween(range.from, range.to),
+        'Nenhuma entrada de sumário foi encontrada.');
+  });
+
+  test('inserir sumário dentro do existente substitui sem aninhar campos', () {
+    final current = mount(blocks: 1);
+    current.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('paragraph'),
+      schema.node('heading', {'level': 1}, Fragment.from([schema.text('Capítulo')])),
+      paragraph('Corpo preservado'),
+    ])));
+    insertOfficeToc(current);
+    final original = current.state.doc;
+    var range = officeTableOfContents(original).single;
+    current.view.dispatch(current.state.tr..setSelection(TextSelection.create(original, range.from + 4)));
+    insertOfficeToc(current, options: const OfficeTocOptions(pageNumbers: false));
+    range = officeTableOfContents(current.state.doc).single;
+    expect(current.state.doc.textBetween(range.from, range.to), 'Capítulo');
+    expect(current.state.doc.textContent.split('Sumário'), hasLength(2));
+    expect(current.state.doc.textContent, contains('Corpo preservado'));
+    current.runCommand('undo');
+    expect(current.state.doc.eq(original), isTrue);
+  });
+
+  test('atualizar um sumário não reescreve o cache de outro', () {
+    final current = mount(blocks: 1);
+    current.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('paragraph'),
+      schema.node('heading', {'level': 1}, Fragment.from([schema.text('Capítulo')])),
+      schema.node('paragraph'),
+    ])));
+    insertOfficeToc(current);
+    current.view.dispatch(current.state.tr..setSelection(Selection.atEnd(current.state.doc)));
+    insertOfficeToc(current);
+    var ranges = officeTableOfContents(current.state.doc);
+    expect(ranges, hasLength(2));
+    final first = ranges.first;
+    var numberPos = -1;
+    current.state.doc.nodesBetween(first.from, first.to, (node, pos, parent, index) {
+      if (node.isText && node.text == '1') numberPos = pos;
+      return true;
+    });
+    expect(numberPos, greaterThan(0));
+    current.view.dispatch(current.state.tr..insertText('99', numberPos, numberPos + 1));
+    ranges = officeTableOfContents(current.state.doc);
+    current.view.dispatch(current.state.tr..setSelection(TextSelection.create(current.state.doc, ranges.last.from + 4)));
+    updateOfficeToc(current, pageNumbersOnly: true);
+    ranges = officeTableOfContents(current.state.doc);
+    expect(current.state.doc.textBetween(ranges.first.from, ranges.first.to), 'Capítulo\t99');
+    expect(current.state.doc.textBetween(ranges.last.from, ranges.last.to), 'Capítulo\t1');
+  });
+
+  test('sumário longo recalcula páginas após ocupar várias folhas', () {
+    final current = mount(blocks: 1);
+    current.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('paragraph'),
+      for (var i = 1; i <= 80; i++) ...[
+        schema.node('heading', {'level': 1, 'style': {'pageBreakBefore': true}},
+            Fragment.from([schema.text('Capítulo $i')])),
+        paragraph('Conteúdo do capítulo $i'),
+      ]
+    ])));
+    final before = current.state.doc;
+    final beforeGraph = current.pageGraph;
+    final candidate = current.state.tr..insertText('prévia', 1);
+    current.view.previewDocument(candidate.doc);
+    expect(current.state.doc, same(before));
+    expect(current.pageGraph, same(beforeGraph));
+    insertOfficeToc(current);
+    final range = officeTableOfContents(current.state.doc).single;
+    final entries = current.state.doc.textBetween(range.from, range.to, blockSeparator: '\n');
+    var headingCount = 0;
+    current.state.doc.descendants((node, pos, parent, index) {
+      if (node.type.name == 'heading') {
+        headingCount++;
+        final page = current.pageGraph.positionMap.pageOf(pos + 1) + 1;
+        expect(entries.split('\n'), contains('${node.textContent}\t$page'));
+      }
+      return true;
+    });
+    expect(headingCount, 80);
+    expect(current.pageGraph.positionMap.pageOf(range.to), greaterThanOrEqualTo(1),
+        reason: 'o sumário de 80 linhas atravessa folhas');
+    current.runCommand('undo');
+    expect(current.state.doc.eq(before), isTrue);
+  });
+
+  test('opções de sumário sobrevivem ao DOCX e à atualização inteira', () {
+    final current = mount(blocks: 1);
+    current.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('paragraph'),
+      for (var level = 1; level <= 4; level++)
+        schema.node('heading', {'level': level}, Fragment.from([schema.text('Nível $level')])),
+    ])));
+    insertOfficeToc(current, options: const OfficeTocOptions(
+        levels: 2, pageNumbers: false, rightAligned: false, leader: 'hyphen'));
+    final snapshot = OfficeDocxCodec(schema: schema).import(current.exportDocx()).snapshot;
+    current.openDocument(PMNode.fromJSON(schema, snapshot.body));
+    updateOfficeToc(current);
+    final range = officeTableOfContents(current.state.doc).single;
+    expect(range.options.levels, 2);
+    expect(range.options.pageNumbers, isFalse);
+    expect(range.options.rightAligned, isFalse);
+    expect(range.options.leader, 'hyphen', reason: '${current.state.doc.nodeAt(range.from)!.attrs}');
+    expect(current.state.doc.textBetween(range.from, range.to, blockSeparator: '\n'), 'Nível 1\nNível 2');
+    final style = current.state.doc.nodeAt(range.from)!.attrs['style'] as Map;
+    expect(style['spaceAfterTwips'], 0);
+  });
+
+  test('topo de grade usa maior altura por linha nas seções mistas', () {
+    final current = mount();
+    const portrait = PageSetupTwips();
+    final landscape = portrait.copyWith(widthTwips: portrait.heightTwips,
+        heightTwips: portrait.widthTwips);
+    current.openDocument(schema.node('doc', null, Fragment.from([
+      for (var i = 0; i < 4; i++) schema.node('paragraph',
+          i == 3 ? null : {'style': {'sectionBreak': true}},
+          Fragment.from([schema.text('Seção $i')]))
+    ])), setup: portrait, sections: [landscape, portrait, landscape, portrait]);
+    final graph = current.pageGraph;
+    current.view.setPageColumns(2);
+    expect(current.view.projectedPageTop(0), 26);
+    expect(current.view.projectedPageTop(1), 26);
+    expect(current.view.projectedPageTop(2), closeTo(52 + portrait.heightTwips / 15, 0.01));
+    expect(current.view.projectedPageTop(3), current.view.projectedPageTop(2));
+    expect(current.pageGraph, same(graph));
+    current.view.setPageColumns(1);
+    expect(current.view.projectedPageTop(1), closeTo(52 + landscape.heightTwips / 15, 0.01));
+  });
+
+  test('alternar várias/uma página mantém documento, seleção e histórico', () {
+    final current = mount();
+    current.view.dispatch(current.state.tr..insertText('novo '));
+    final state = current.state;
+    final graph = current.pageGraph;
+    final prefs = officeViewPreferences(current);
+    prefs.fitMultiplePages();
+    prefs.fitPage();
+    expect(current.state, same(state));
+    expect(current.pageGraph, same(graph));
+    expect(current.runCommand('undo'), isTrue);
+    expect(current.state.doc.textContent, isNot(startsWith('novo ')));
+  });
+
   Future<void> settleAsyncFileOpen(bool Function() completed) async {
     // Documentos grandes criam uma quantidade variável de fatias
     // cooperativas. Esperar a mudança observável evita acoplar o teste ao
@@ -129,8 +457,14 @@ void main() {
 
       final icons = File('lib/assets/office_word_icons.css').readAsStringSync();
       expect(icons, contains('.dq-icon-bold'));
-      expect(icons, contains('CC BY-SA 4.0'),
-          reason: 'os ícones ONLYOFFICE exigem a atribuição na própria folha');
+      expect(icons, contains('icons/quill/quill-icons.css'));
+      expect(icons, contains('font-family: "Quill Icons"'));
+      expect(icons, contains('.dq-icon-bold::before'));
+      expect(icons, isNot(contains('data:image/')));
+      expect(css, isNot(contains('data:image/')));
+      expect(host.querySelector('.dq-office-ribbon svg'), isNull);
+      expect(
+          host.querySelector('.dq-icon')!.getAttribute('aria-hidden'), 'true');
     });
 
     test('a barra de status mostra a página corrente e o total', () {
@@ -150,11 +484,16 @@ void main() {
       final renderedPageHeightPx = (projectedPageHeightPx * 100).round() / 100;
       const targetPageIndex = 3;
       final targetOffset = 26 + targetPageIndex * (renderedPageHeightPx + 26);
-      canvas.scrollTop = (targetOffset - 2).floor();
+      canvas.scrollTop = (targetOffset - 28).floor();
       canvas.dispatchEvent('scroll', FakeDomEvent('scroll', canvas));
       var status = host.querySelector('.dq-office-statusbar')!;
       expect(status.textContent, contains('Página 3 de'),
-          reason: 'antes da borda ainda vale a página anterior');
+          reason: 'enquanto parte da folha anterior ainda está visível');
+
+      canvas.scrollTop = (targetOffset - 2).floor();
+      canvas.dispatchEvent('scroll', FakeDomEvent('scroll', canvas));
+      expect(status.textContent, contains('Página 4 de'),
+          reason: 'no intervalo a folha anterior já saiu inteira da tela');
 
       canvas.scrollTop = targetOffset.floor();
       canvas.dispatchEvent('scroll', FakeDomEvent('scroll', canvas));
@@ -753,6 +1092,173 @@ void main() {
       expect(reopened.marginLeftTwips, setup.marginLeftTwips);
     });
 
+    for (final sourceKind in ['novo', 'bytes', 'snapshot']) {
+      test('cabeçalho e rodapé novos sobrevivem ao DOCX ($sourceKind)',
+          () async {
+        final editor = mount(blocks: 2);
+        final codec = OfficeDocxCodec(schema: schema);
+        if (sourceKind != 'novo') {
+          final bytes = codec.exportDocument(docOf(2));
+          final imported = codec.import(bytes).snapshot;
+          editor.openDocument(PMNode.fromJSON(schema, imported.body),
+              sourceDocxBytes: sourceKind == 'bytes' ? bytes : null,
+              sourceMap: sourceKind == 'bytes' ? imported.sourceMap : null,
+              sourceSnapshot: sourceKind == 'snapshot' ? imported : null);
+        }
+        for (final header in [true, false]) {
+          final ref = editor.regionForPage(0, isHeader: header);
+          editor.setRegionDocument(
+              ref,
+              schema.node(
+                  'doc',
+                  null,
+                  Fragment.from(
+                      [paragraph(header ? 'Cabeçalho novo' : 'Rodapé novo')])));
+        }
+        for (final bytes in [
+          editor.exportDocx(),
+          await editor.exportDocxAsync()
+        ]) {
+          final reopened = codec.import(bytes).snapshot;
+          expect(
+              OfficeDocxCodec.regionOf(reopened.headers, schema)!.textContent,
+              'Cabeçalho novo');
+          expect(
+              OfficeDocxCodec.regionOf(reopened.footers, schema)!.textContent,
+              'Rodapé novo');
+          expect(PMNode.fromJSON(schema, reopened.body).textContent,
+              isNot(contains('Cabeçalho novo')));
+        }
+      });
+    }
+
+    test('variantes novas são independentes e flags sobrevivem à reabertura',
+        () async {
+      final editor = mount(blocks: 60);
+      final codec = OfficeDocxCodec(schema: schema);
+      final bytes = codec.exportDocument(docOf(60));
+      final imported = codec.import(bytes).snapshot;
+      editor.openDocument(PMNode.fromJSON(schema, imported.body),
+          sourceDocxBytes: bytes, sourceMap: imported.sourceMap);
+      editor.setRegionDocument(editor.regionForPage(0, isHeader: true),
+          schema.node('doc', null, Fragment.from([paragraph('Padrão')])));
+      editor.headerFooter.enter(header: true, pageIndex: 0);
+      editor.setHeaderFooterFlags(titlePage: true, evenAndOddHeaders: true);
+      expect(editor.headerFooter.regionRef!.variant, 'first');
+      expect(editor.activeView.state.doc.textContent, isEmpty);
+      for (final pair in [(0, 'Primeira'), (1, 'Par'), (2, 'Padrão')]) {
+        final ref = editor.regionForPage(pair.$1, isHeader: true);
+        if (pair.$1 < 2) {
+          editor.setRegionDocument(ref,
+              schema.node('doc', null, Fragment.from([paragraph(pair.$2)])));
+        } else {
+          expect(ref.doc!.textContent, pair.$2);
+        }
+      }
+      editor.headerFooter.exit();
+      for (final saved in [
+        editor.exportDocx(),
+        await editor.exportDocxAsync()
+      ]) {
+        final reopened = codec.import(saved).snapshot;
+        expect(OfficeDocxCodec.titlePageOf(reopened), isTrue);
+        expect(OfficeDocxCodec.evenAndOddHeadersOf(reopened), isTrue);
+        final headers =
+            OfficeDocxCodec.regionVariantsOf(reopened.headers, schema);
+        expect(headers.map((key, value) => MapEntry(key, value.textContent)),
+            {'default': 'Padrão', 'first': 'Primeira', 'even': 'Par'});
+      }
+      editor.setHeaderFooterFlags(titlePage: false, evenAndOddHeaders: false);
+      final disabled = codec.import(editor.exportDocx()).snapshot;
+      expect(OfficeDocxCodec.titlePageOf(disabled), isFalse);
+      expect(OfficeDocxCodec.evenAndOddHeadersOf(disabled), isFalse);
+      editor.setHeaderFooterFlags(titlePage: true, evenAndOddHeaders: true);
+      expect(
+          editor.regionForPage(0, isHeader: true).doc!.textContent, 'Primeira');
+      expect(editor.regionForPage(1, isHeader: true).doc!.textContent, 'Par');
+    });
+
+    test('exportar preserva XML de cabeçalhos não editados', () async {
+      final editor = mount(blocks: 1);
+      final bytes = File('test/assets/docx/etp_corpus.docx').readAsBytesSync();
+      final codec = OfficeDocxCodec(schema: schema);
+      final imported = codec.import(bytes).snapshot;
+      final headers =
+          OfficeDocxCodec.regionVariantsOf(imported.headers, schema);
+      final footers =
+          OfficeDocxCodec.regionVariantsOf(imported.footers, schema);
+      editor.openDocument(
+        PMNode.fromJSON(schema, imported.body),
+        setup: OfficeDocxCodec.pageSetupOf(imported),
+        sections: OfficeDocxCodec.pageSetupsOf(imported),
+        sourceDocxBytes: bytes,
+        sourceMap: imported.sourceMap,
+        header: headers['default'],
+        footer: footers['default'],
+        headerVariants: headers,
+        footerVariants: footers,
+      );
+      final source = ZipArchive.decodeBytes(bytes);
+      for (final saved in [
+        editor.exportDocx(),
+        await editor.exportDocxAsync()
+      ]) {
+        final archive = ZipArchive.decodeBytes(saved);
+        for (final path in [
+          'word/header1.xml',
+          'word/header2.xml',
+          'word/footer1.xml',
+          'word/footer2.xml'
+        ]) {
+          expect(archive.readBytes(path), source.readBytes(path),
+              reason: 'região intocada deve ser preservada byte a byte: $path');
+        }
+      }
+    });
+
+    test('editar cabeçalho preserva imagens na parte correta do DOCX', () {
+      final editor = mount(blocks: 1);
+      final bytes = File('test/assets/docx/etp_corpus.docx').readAsBytesSync();
+      final codec = OfficeDocxCodec(schema: schema);
+      final imported = codec.import(bytes).snapshot;
+      final headers =
+          OfficeDocxCodec.regionVariantsOf(imported.headers, schema);
+      List<String> images(PMNode doc) {
+        final result = <String>[];
+        doc.descendants((node, pos, parent, index) {
+          if (node.type.name == 'image')
+            result.add(node.attrs['src'] as String);
+          return true;
+        });
+        return result;
+      }
+
+      final entry =
+          headers.entries.firstWhere((e) => images(e.value).isNotEmpty);
+      final before = images(entry.value);
+      editor.openDocument(PMNode.fromJSON(schema, imported.body),
+          setup: OfficeDocxCodec.pageSetupOf(imported),
+          sourceDocxBytes: bytes,
+          sourceMap: imported.sourceMap,
+          headerVariants: headers,
+          header: headers['default']);
+      final modified = schema.node(
+          'doc',
+          null,
+          entry.value.content
+              .append(Fragment.from([paragraph('Cabeçalho editado')])));
+      editor.setRegionDocument(
+          OfficeRegionRef(isHeader: true, variant: entry.key, doc: entry.value),
+          modified);
+      final reopened = codec.import(editor.exportDocx()).snapshot;
+      final savedHeaders =
+          OfficeDocxCodec.regionVariantsOf(reopened.headers, schema);
+      expect(images(savedHeaders[entry.key]!), before,
+          reason: 'relacionamento e bytes das imagens sobrevivem à edição');
+      expect(
+          savedHeaders[entry.key]!.textContent, contains('Cabeçalho editado'));
+    });
+
     test('DOCX aberto só regenera sectPr depois de alterar Layout', () {
       final editor = mount(blocks: 5);
       final codec = OfficeDocxCodec(schema: schema);
@@ -1070,6 +1576,16 @@ void main() {
 
       expect(editor.pageGraph.pages.first.setup, portrait);
       expect(editor.pageGraph.pages.last.setup, landscape);
+      editor.headerFooter
+          .enter(header: true, pageIndex: editor.pageGraph.pages.length - 1);
+      expect(
+          host.querySelector('.dq-office-vruler-track')!.getAttribute('style'),
+          'height:${landscape.heightTwips * editor.pxPerTwip}px;');
+      expect(
+          host
+              .querySelector('.dq-office-vruler-slot')!
+              .getAttribute('data-page'),
+          '${editor.pageGraph.pages.length - 1}');
     });
   });
 

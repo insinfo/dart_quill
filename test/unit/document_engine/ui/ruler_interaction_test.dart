@@ -180,8 +180,8 @@ void main() {
       expect(tabs.length, 1);
       expect(tabs.first['val'], 'left');
       // 200 px / 0,0666… = 3000 twips da borda; menos a margem de 1134 dá
-      // 1866, encaixado na malha de 0,25 cm (142 twips) = 1846.
-      expect(tabs.first['posTwips'], 1846);
+      // 1866, encaixado na malha exata de 0,25 cm = 3,25 cm = 1843 twips.
+      expect(tabs.first['posTwips'], 1843);
       expect(host.querySelectorAll('.dq-office-tabstop').length, 1);
     });
 
@@ -224,7 +224,7 @@ void main() {
 
       down(one('.dq-office-ruler-band'), x: 200);
 
-      expect(tabEndTwips(), 1846,
+      expect(tabEndTwips(), 1843,
           reason: 'o avanço do TAB tem de terminar na parada criada');
     });
 
@@ -237,13 +237,13 @@ void main() {
       List tabsOf() =>
           (editor.state.doc.child(0).attrs['style'] as Map)['tabs'] as List;
 
-      // Arrastar 1140 twips à direita: 1846 + 1140 = 2986 → malha → 2982.
+      // Arrastar 1140 twips à direita: 1843 + 1140 → 5,25 cm = 2976 twips.
       down(one('.dq-office-tabstop'), x: 200, y: 10);
       move(x: 200 + _pxFor(1140), y: 11);
-      expect(tabsOf().first['posTwips'], 1846,
+      expect(tabsOf().first['posTwips'], 1843,
           reason: 'durante o arrasto só o marcador se move');
       up(x: 200 + _pxFor(1140), y: 11);
-      expect(tabsOf().first['posTwips'], 2982);
+      expect(tabsOf().first['posTwips'], 2976);
 
       // Arrastar para FORA da faixa remove, como no Word.
       down(one('.dq-office-tabstop'), x: 200, y: 10);

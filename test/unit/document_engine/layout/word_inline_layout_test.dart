@@ -38,6 +38,24 @@ void main() {
     return (document: document, host: host);
   }
 
+  test('realce mantém layout e é pintado no DOM e no PDF', () {
+    final text = schema.text('Trecho amarelo', [
+      schema.marks['background']!.create({'value': '#ffff00'}),
+    ]);
+    final doc = schema.node('doc', null, Fragment.from([
+      schema.node('paragraph', null, Fragment.from([text])),
+    ]));
+    final graph = LayoutComposer().compose(doc);
+    final dom = render(graph);
+    final run = dom.host.querySelector('.dq-office-run')!;
+    expect(run.getAttribute('style'), contains('background-color:#ffff00'));
+    final pdf = PdfReader(PageGraphPdfRenderer().render(graph));
+    final stream = pdf.decodedStreams.join('\n');
+    expect(stream, contains('1 1 0 rg'));
+    expect(stream, contains(' re f'));
+    expect(pdf.extractText(), contains('Trecho amarelo'));
+  });
+
   group('letterSpacing Word', () {
     PMNode withSpacing(int twips) => paragraph([
           schema.text('AB', [

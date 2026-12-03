@@ -17,6 +17,8 @@
 ///   fonte que não pode divergir do que o usuário vê.
 library;
 
+import '../history/history.dart' show closeHistory;
+
 import '../../platform/dom.dart';
 import '../layout/dom_position_map.dart';
 import '../layout/dom_renderer.dart';
@@ -98,6 +100,11 @@ class OfficeObjectAdorner {
       return;
     }
     _ensureFrame();
+    if (controller.textBoxSession.isActive) {
+      _frame!.classes.add('dq-office-objframe-editing');
+    } else {
+      _frame!.classes.remove('dq-office-objframe-editing');
+    }
     _place(
       _numOf(bounds['left']),
       _numOf(bounds['top']),
@@ -148,11 +155,20 @@ class OfficeObjectAdorner {
   /// precisa nascer sobre a seleção que existe lá. Com `controller.view` fixa
   /// no corpo, selecionar a imagem do cabeçalho não produzia alça nenhuma —
   /// o adorno perguntava a uma view onde nada estava selecionado.
-  OfficeEditorView get _target => controller.activeView;
+  OfficeEditorView get _target => controller.textBoxSession.isActive
+      ? controller.textBoxSession.ownerView
+      : controller.activeView;
 
   /// O nó de objeto selecionado agora, ou null.
   ({int pos, PMNode node})? selectedObject() {
     if (!controller.viewReady) return null;
+    final box = controller.textBoxSession.boxRef;
+    if (controller.textBoxSession.isActive && box != null) {
+      return (
+        pos: box.pos,
+        node: _target.state.doc.nodeAt(box.pos) ?? box.node
+      );
+    }
     final selection = _target.state.selection;
     if (selection is! NodeSelection) return null;
     if (!officeResizableNodeTypes.contains(selection.node.type.name)) {
@@ -207,7 +223,8 @@ class OfficeObjectAdorner {
     anchor.setAttribute('type', 'button');
     anchor.setAttribute('title', 'Opções de Layout');
     anchor.setAttribute('aria-label', 'Opções de Layout');
-    anchor.append(_kit.el('span', 'dq-icon dq-icon-img-wrap'));
+    anchor.append(_kit.el('span', 'dq-icon dq-icon-img-wrap')
+      ..setAttribute('aria-hidden', 'true'));
     anchor.addEventListener('mousedown', (event) => event.preventDefault());
     anchor.addEventListener('click', (event) {
       event.preventDefault();
@@ -238,6 +255,18 @@ class OfficeObjectAdorner {
   }
 
   void _startDrag(String kind, DomEvent event) {
+    // As alças continuam disponíveis ao editar texto. Clicar na borda
+    // termina essa edição, grava o texto e passa a selecionar a forma.
+    final session = controller.textBoxSession;
+    if (session.isActive && event is DomMouseEvent) {
+      final owner = session.ownerView;
+      final pos = session.boxRef!.pos;
+      session.exit();
+      owner.dispatch(owner.state.tr
+        ..setSelection(NodeSelection.create(owner.state.doc, pos)));
+      owner.focus();
+      refresh();
+    }
     final target = selectedObject();
     final frame = _frame;
     if (target == null || frame == null || event is! DomMouseEvent) return;
@@ -322,6 +351,8 @@ class OfficeObjectAdorner {
       drag.node,
       widthPx: size.width,
       heightPx: size.height,
+      leftDeltaPx: drag.kind.contains('w') ? drag.width - size.width : 0,
+      topDeltaPx: drag.kind.contains('n') ? drag.height - size.height : 0,
     );
   }
 
@@ -334,6 +365,8 @@ class OfficeObjectAdorner {
     PMNode node, {
     required double widthPx,
     required double heightPx,
+    double? leftDeltaPx,
+    double? topDeltaPx,
   }) {
     final pxPerTwip = controller.pxPerTwip;
     if (pxPerTwip <= 0) return;
@@ -349,6 +382,22 @@ class OfficeObjectAdorner {
       node: node,
       widthTwips: widthTwips,
       heightTwips: heightTwips,
+      // O alinhamento também desloca a origem quando a largura muda.
+      // Compensá-lo mantém a borda oposta exatamente onde o arrasto mostrou.
+      offsetXTwips: node.type.name == _draggableNodeType && leftDeltaPx != null
+          ? _twipsOf(node.attrs['offsetX']) +
+              (leftDeltaPx / pxPerTwip).round() -
+              ((_twipsOf(node.attrs['width']) - widthTwips) *
+                      switch (node.attrs['positionHAlign']) {
+                        'right' => 1.0,
+                        'center' => 0.5,
+                        _ => 0.0,
+                      })
+                  .round()
+          : null,
+      offsetYTwips: node.type.name == _draggableNodeType && topDeltaPx != null
+          ? _twipsOf(node.attrs['offsetY']) + (topDeltaPx / pxPerTwip).round()
+          : null,
     );
   }
 
@@ -382,7 +431,7 @@ class OfficeObjectAdorner {
     // partir do corpo para aplicá-la na região é a "mismatched transaction"
     // que o estado recusa.
     final target = _target;
-    final tr = target.state.tr;
+    final tr = closeHistory(target.state.tr);
     tr.setNodeMarkup(pos, null, {
       ...node.attrs,
       'offsetX': _twipsOf(node.attrs['offsetX']) + deltaXTwips,

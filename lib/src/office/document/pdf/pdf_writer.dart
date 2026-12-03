@@ -111,13 +111,15 @@ class PdfWriter {
   }
 
   /// Registra uma imagem decodificada como XObject; retorna o id do objeto.
+  /// Word and the browser smooth scaled pictures. Request the same filtering
+  /// for both the color samples and their alpha mask to avoid pixelated edges.
   int addImage(PdfImageData image) {
     int? smaskId;
     final PdfImageData? smask = image.smask;
     if (smask != null) {
       smaskId = addStream(
         smask.data,
-        extraEntries: '/Type /XObject /Subtype /Image '
+        extraEntries: '/Type /XObject /Subtype /Image /Interpolate true '
             '/Width ${smask.width} /Height ${smask.height} '
             '/ColorSpace /DeviceGray /BitsPerComponent ${smask.bitsPerComponent}',
         compress: false,
@@ -127,7 +129,7 @@ class PdfWriter {
     }
     return addStream(
       image.data,
-      extraEntries: '/Type /XObject /Subtype /Image '
+      extraEntries: '/Type /XObject /Subtype /Image /Interpolate true '
           '/Width ${image.width} /Height ${image.height} '
           '/ColorSpace ${image.colorSpace} '
           '/BitsPerComponent ${image.bitsPerComponent}'

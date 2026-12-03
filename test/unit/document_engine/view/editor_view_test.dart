@@ -443,7 +443,7 @@ void main() {
       expect(view.state.selection.from, starts[0]);
     });
 
-    test('Tab na última célula preserva tabela e caret', () {
+    test('Tab na última célula cria linha e move o caret', () {
       final view = mount(tableDoc());
       final starts = cellTextStarts(view.state.doc);
       final before = view.state.doc;
@@ -451,8 +451,11 @@ void main() {
       final event = pressTab(view, starts.last);
 
       expect(event.defaultPrevented, isTrue);
-      expect(view.state.doc.eq(before), isTrue);
-      expect(view.state.selection.from, starts.last);
+      final oldTable = before.child(0);
+      final newTable = view.state.doc.child(0);
+      expect(newTable.childCount, oldTable.childCount + 1);
+      expect(newTable.child(0).eq(oldTable.child(0)), isTrue);
+      expect(view.state.selection.from, oldTable.nodeSize + 2);
     });
 
     test('Backspace/Delete nos limites não mesclam células', () {

@@ -58,6 +58,65 @@ void main() {
       '<w:name w:val="Escondido"/><w:basedOn w:val="Normal"/></w:style>'
       '</w:styles>';
 
+  test('alterar base propaga herança e preserva propriedades explícitas iguais',
+      () {
+    final xml = minimal.replaceFirst(
+        '</w:styles>',
+        '<w:style w:type="paragraph" w:styleId="Neto">'
+            '<w:name w:val="Neto"/><w:basedOn w:val="Escondido"/>'
+            '<w:rPr><w:sz w:val="24"/></w:rPr></w:style></w:styles>');
+    final catalog = OfficeStyleCatalog.fromStylesXml(xml);
+    final normal = catalog['Normal']!;
+    catalog.upsert(normal.copyWith(
+        formatting: normal.formatting.copyWith(family: 'Verdana', sizePt: 15)));
+    expect(catalog['Escondido']!.formatting.family, 'Verdana');
+    expect(catalog['Escondido']!.formatting.sizePt, 15);
+    expect(catalog['Neto']!.formatting.family, 'Verdana');
+    expect(catalog['Neto']!.formatting.sizePt, 12,
+        reason: '12 é explícito no neto, embora fosse igual ao valor da base');
+    expect(catalog['Ttulo1']!.formatting.family, 'Arial');
+    expect(catalog['Ttulo1']!.formatting.sizePt, 16);
+    final patched = catalog.patchStylesXml(xml);
+    final reopened = OfficeStyleCatalog.fromStylesXml(patched);
+    expect(reopened['Escondido']!.formatting.family, 'Verdana');
+    expect(reopened['Neto']!.formatting.sizePt, 12);
+    expect(
+        patched,
+        contains(
+            '<w:name w:val="Escondido"/><w:basedOn w:val="Normal"/></w:style>'));
+    final restored = OfficeStyleCatalog.fromHistoryJson(
+        jsonDecode(jsonEncode(catalog.toHistoryJson())));
+    restored.rename('Escondido', 'Renomeado');
+    final changed = restored['Normal']!;
+    restored.upsert(changed.copyWith(
+        formatting: changed.formatting.copyWith(family: 'Cambria')));
+    expect(restored['Neto']!.formatting.family, 'Cambria');
+    expect(
+        OfficeStyleCatalog.fromStylesXml(
+                restored.patchStylesXml(xml))['Escondido']!
+            .formatting
+            .family,
+        'Cambria');
+  });
+
+  test('trocar base recalcula herança e recusa ciclos sem alterar catálogo',
+      () {
+    final catalog = OfficeStyleCatalog.fromStylesXml(minimal);
+    final child = catalog['Escondido']!;
+    catalog.upsert(child.copyWith(basedOn: 'Ttulo1'));
+    expect(catalog['Escondido']!.formatting.family, 'Arial');
+    expect(catalog['Escondido']!.formatting.sizePt, 16);
+    final before = jsonEncode(catalog.toHistoryJson());
+    expect(
+        () => catalog.upsert(catalog['Normal']!.copyWith(basedOn: 'Escondido')),
+        throwsArgumentError);
+    expect(jsonEncode(catalog.toHistoryJson()), before);
+    final reopened =
+        OfficeStyleCatalog.fromStylesXml(catalog.patchStylesXml(minimal));
+    expect(reopened['Escondido']!.basedOn, 'Ttulo1');
+    expect(reopened['Escondido']!.formatting.sizePt, 16);
+  });
+
   group('resolução da cascata', () {
     test('o estilo herda docDefaults e o basedOn, e o derivado ganha', () {
       final catalog = OfficeStyleCatalog.fromStylesXml(minimal);

@@ -1,0 +1,185 @@
+/// Estatísticas do documento ou da seleção, sem alterar o conteúdo.
+library;
+
+import '../../layout/page_graph.dart';
+import '../../model/index.dart';
+import '../../state/index.dart';
+import '../controller.dart';
+import 'dialog.dart';
+
+class OfficeWordStatistics {
+  const OfficeWordStatistics(
+      {required this.words,
+      required this.characters,
+      required this.charactersWithSpaces,
+      required this.paragraphs,
+      required this.lines,
+      required this.pages});
+  final int words, characters, charactersWithSpaces, paragraphs, lines, pages;
+  Map<String, int> get values => {
+        'pages': pages,
+        'words': words,
+        'characters': characters,
+        'charactersWithSpaces': charactersWithSpaces,
+        'paragraphs': paragraphs,
+        'lines': lines,
+      };
+}
+
+OfficeWordStatistics officeWordStatistics(OfficeWordController controller,
+    {bool includeTextBoxes = true}) {
+  final active = controller.activeView;
+  final selection = active.state.selection;
+  final selected = !selection.empty &&
+      !(selection is NodeSelection && selection.node.type.name == 'image');
+  final view = selected ? active : controller.view;
+  final selectedBox =
+      selection is NodeSelection && selection.node.type.name == 'textBox'
+          ? selection.node
+          : null;
+  final doc = selectedBox != null
+      ? (includeTextBoxes
+          ? _boxDocument(controller, selectedBox)
+          : view.state.doc.type.create())
+      : selected
+          ? view.state.doc.type.create(null, selection.content().content)
+          : view.state.doc;
+  final text = StringBuffer();
+  var paragraphs = 0;
+  void collect(PMNode current) {
+    text.writeln(current.textBetween(0, current.content.size,
+        blockSeparator: '\n',
+        leafText: (node) => switch (node.type.name) {
+              'hardBreak' => '\n',
+              'tab' => '\t',
+              _ => '\n',
+            }));
+    current.descendants((node, pos, parent, index) {
+      if (node.isTextblock) paragraphs++;
+      if (includeTextBoxes && node.type.name == 'textBox') {
+        collect(_boxDocument(controller, node));
+      }
+      return true;
+    });
+  }
+
+  collect(doc);
+  final source = text.toString();
+  final charactersWithSpaces =
+      source.replaceAll(RegExp(r'[\r\n]'), '').runes.length;
+  final characters = source.replaceAll(RegExp(r'\s'), '').runes.length;
+  final from = selected ? selection.from : 0;
+  final to = selected ? selection.to : view.state.doc.content.size;
+  var lines = 0;
+  final pages = <int>{};
+  void countBlock(BlockFragment block, int pageIndex) {
+    for (final line in block.lines) {
+      final start = block.docPos + line.charStart;
+      final end = block.docPos + line.charEnd;
+      if (selected &&
+          !(start < to && (end > from || (start == end && start >= from)))) {
+        continue;
+      }
+      if (selectedBox == null) lines++;
+      pages.add(pageIndex);
+      if (includeTextBoxes) {
+        for (final segment in line.segments) {
+          final box = segment.textBox;
+          if (box == null) continue;
+          final position = block.docPos + box.charStartInBlock;
+          if (selected && (position < from || position >= to)) continue;
+          lines += box.contentBlocks.isEmpty
+              ? box.text.split('\n').length
+              : box.contentBlocks
+                  .fold<int>(0, (sum, b) => sum + b.lines.length);
+        }
+      }
+    }
+  }
+
+  for (final page in view.pageGraph.pages) {
+    for (final fragment in page.fragments) {
+      if (fragment is BlockFragment) countBlock(fragment, page.index);
+      if (fragment is TableFragment) {
+        for (final row in fragment.rows.where((row) => !row.isRepeatedHeader)) {
+          for (final cell in row.cells) {
+            for (final block in cell.blocks) {
+              countBlock(block, page.index);
+            }
+          }
+        }
+      }
+    }
+  }
+  return OfficeWordStatistics(
+      words: RegExp(r'\S+').allMatches(source).length,
+      characters: characters,
+      charactersWithSpaces: charactersWithSpaces,
+      paragraphs: paragraphs,
+      lines: lines,
+      pages: selected ? pages.length : view.pageGraph.pages.length);
+}
+
+PMNode _boxDocument(OfficeWordController controller, PMNode node) {
+  final raw = node.attrs['textBoxDoc'];
+  if (raw is Map) {
+    try {
+      return PMNode.fromJSON(controller.schema, raw);
+    } catch (_) {}
+  }
+  final lines = '${node.attrs['text'] ?? ''}'.split('\n');
+  return controller.schema.node(
+      'doc',
+      null,
+      Fragment.from([
+        for (final line in lines)
+          controller.schema.node(
+              'paragraph',
+              null,
+              line.isEmpty
+                  ? Fragment.empty
+                  : Fragment.from([controller.schema.text(line)])),
+      ]));
+}
+
+void openWordCountDialog(OfficeWordController controller) {
+  const labels = {
+    'pages': 'Páginas',
+    'words': 'Palavras',
+    'characters': 'Caracteres (sem espaços)',
+    'charactersWithSpaces': 'Caracteres (com espaços)',
+    'paragraphs': 'Parágrafos',
+    'lines': 'Linhas',
+  };
+  var includeBoxes = true;
+  final statistics = officeWordStatistics(controller);
+  late OfficeDialog dialog;
+  dialog = OfficeDialog(
+      controller: controller,
+      title: 'Contar Palavras',
+      closeOnly: true,
+      fields: [
+        for (final entry in statistics.values.entries)
+          OfficeDialogField(
+              key: entry.key,
+              label: labels[entry.key]!,
+              kind: 'statistic',
+              value: '${entry.value}'),
+        const OfficeDialogField(
+            key: 'includeBoxes',
+            label: 'Incluir caixas de texto',
+            kind: 'check',
+            value: 'true'),
+      ],
+      onApply: (_) {},
+      onFieldChanged: (key) {
+        if (key != 'includeBoxes') return;
+        includeBoxes = !includeBoxes;
+        final updated =
+            officeWordStatistics(controller, includeTextBoxes: includeBoxes);
+        for (final entry in updated.values.entries) {
+          dialog.setFieldValue(entry.key, '${entry.value}');
+        }
+      });
+  dialog.open();
+}

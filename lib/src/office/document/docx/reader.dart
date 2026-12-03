@@ -102,12 +102,16 @@ String _buildWordDefaultStyles() {
 class DocxReader {
   final List<String> _notes = [];
   final bool _captureSourceXml;
+  final bool _expandTocControls;
+  var _tocControlOrdinal = 0;
   final Map<String, int>? _timings;
 
   DocxReader._({
     required bool captureSourceXml,
+    required bool expandTocControls,
     Map<String, int>? timings,
   })  : _captureSourceXml = captureSourceXml,
+        _expandTocControls = expandTocControls,
         _timings = timings;
 
   /// [timings] is an opt-in diagnostic sink, in microseconds. Production
@@ -115,11 +119,13 @@ class DocxReader {
   static DocxFile read(
     Uint8List bytes, {
     bool captureSourceXml = true,
+    bool expandTocControls = false,
     Map<String, int>? timings,
   }) {
     final watch = timings == null ? null : (Stopwatch()..start());
     final file = DocxReader._(
       captureSourceXml: captureSourceXml,
+      expandTocControls: expandTocControls,
       timings: timings,
     )._read(bytes);
     if (watch != null) {
@@ -138,11 +144,13 @@ class DocxReader {
   static Future<DocxFile> readAsync(
     Uint8List bytes, {
     bool captureSourceXml = true,
+    bool expandTocControls = false,
     Map<String, int>? timings,
   }) async {
     final watch = timings == null ? null : (Stopwatch()..start());
     final file = await DocxReader._(
       captureSourceXml: captureSourceXml,
+      expandTocControls: expandTocControls,
       timings: timings,
     )._readAsync(bytes);
     if (watch != null) {
@@ -175,7 +183,7 @@ class DocxReader {
 
   /// Cria um DOCX mínimo e válido para exportar documentos iniciados no
   /// editor, sem exigir que o usuário tenha aberto previamente um template.
-  static DocxFile createEmpty() {
+  static DocxFile createEmpty({String? stylesXml}) {
     final ZipArchive archive = ZipArchive()
       ..setFile('[Content_Types].xml',
           utf8.encode('''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -201,7 +209,8 @@ class DocxReader {
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 </Relationships>'''))
-      ..setFile('word/styles.xml', utf8.encode(_buildWordDefaultStyles()));
+      ..setFile('word/styles.xml',
+          utf8.encode(stylesXml ?? _buildWordDefaultStyles()));
     return read(archive.encode());
   }
 
@@ -262,7 +271,11 @@ class DocxReader {
       ),
     );
     final settings = _measure('settingsParseUs', () {
-      final settingsXml = package.partString('word/settings.xml');
+      final settingsRel =
+          package.relationshipsFor(mainPart).firstOfType(RelType.settings);
+      final settingsXml = package.partString(settingsRel == null
+          ? 'word/settings.xml'
+          : package.resolveTarget(mainPart, settingsRel.target));
       return WpSettings.fromXml(settingsXml == null
           ? null
           : XmlDocument.parse(settingsXml).rootElement);
@@ -375,7 +388,11 @@ class DocxReader {
     );
     await Future<void>.delayed(Duration.zero);
     final settings = _measure('settingsParseUs', () {
-      final settingsXml = package.partString('word/settings.xml');
+      final settingsRel =
+          package.relationshipsFor(mainPart).firstOfType(RelType.settings);
+      final settingsXml = package.partString(settingsRel == null
+          ? 'word/settings.xml'
+          : package.resolveTarget(mainPart, settingsRel.target));
       return WpSettings.fromXml(settingsXml == null
           ? null
           : XmlDocument.parse(settingsXml).rootElement);
@@ -443,6 +460,13 @@ class DocxReader {
     final blocks = <WpBlock>[];
     for (final child in parent.childElements) {
       if (skip.contains(child.qname)) continue;
+      if (_expandTocControls && child.qname == 'w:sdt') {
+        final expanded = _parseTocControl(child);
+        if (expanded != null) {
+          blocks.addAll(expanded);
+          continue;
+        }
+      }
       switch (child.qname) {
         case 'w:p':
           blocks.add(_parseParagraph(child));
@@ -456,7 +480,37 @@ class DocxReader {
     return blocks;
   }
 
-  WpParagraph _parseParagraph(XmlElement el) {
+  List<WpParagraph>? _parseTocControl(XmlElement element) {
+    final content = element.firstChild('w:sdtContent');
+    final properties = element.firstChild('w:sdtPr');
+    // Outros controles, campos vinculados e conteúdo protegido mantêm o
+    // passthrough opaco até haver suporte à sua semântica de edição.
+    if (content == null ||
+        properties?.firstChild('w:dataBinding') != null ||
+        properties?.firstChild('w:lock') != null ||
+        properties?.firstChild('w:temporary') != null ||
+        content.childElements.any((e) => e.qname != 'w:p')) return null;
+    final instructions =
+        content.descendantsNamed('w:instrText').map((e) => e.text).join();
+    if (!RegExp(r'^\s*TOC\b', caseSensitive: false).hasMatch(instructions))
+      return null;
+    final shell = element.copy();
+    shell.firstChild('w:sdtContent')!.children.clear();
+    final control = WpTocControl(
+      key: 'toc-${_tocControlOrdinal++}',
+      shellXml: shell.toXmlString(),
+      sourceXml: _captureSourceXml ? element.toXmlString() : null,
+      sourceContent: _captureSourceXml
+          ? content.childElements.map((e) => e.toXmlString()).join()
+          : null,
+    );
+    return [
+      for (final paragraph in content.childElements)
+        _parseParagraph(paragraph, tocControl: control)
+    ];
+  }
+
+  WpParagraph _parseParagraph(XmlElement el, {WpTocControl? tocControl}) {
     WpParagraphProperties? properties;
     final inlines = <WpInline>[];
     for (final child in el.childElements) {
@@ -491,6 +545,7 @@ class DocxReader {
       attributes: WpParagraphAttributes.fromXml(el),
       inlines: inlines,
       sourceXml: _captureSourceXml ? el.toXmlString() : null,
+      tocControl: tocControl,
     );
   }
 

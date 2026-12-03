@@ -38,6 +38,7 @@ void openModifyStyleDialog(OfficeWordController controller, String styleId) {
     controller,
     catalog,
     title: 'Modificar Estilo',
+    editingStyleId: styleId,
     name: definition.name,
     basedOn: definition.basedOn,
     formatting: definition.formatting,
@@ -84,8 +85,8 @@ void openCreateStyleDialog(OfficeWordController controller) {
       // Primeiro o estilo existe, depois o parágrafo o adota: o inverso
       // gravaria um `w:pStyle` apontando para um estilo que o `styles.xml`
       // ainda não tem.
-      actions.applyStyleDefinition(controller, definition);
-      actions.applyCatalogStyle(controller, id);
+      actions.applyStyleDefinition(controller, definition,
+          applyToSelection: true);
     },
   );
 }
@@ -94,6 +95,7 @@ void _open(
   OfficeWordController controller,
   OfficeStyleCatalog catalog, {
   required String title,
+  String? editingStyleId,
   required String name,
   required String? basedOn,
   required OfficeStyleFormatting formatting,
@@ -107,6 +109,9 @@ void _open(
   // Word.
   final baseNames = <String, String>{officeStyleNoBase: ''};
   for (final style in catalog.paragraphStyles) {
+    if (editingStyleId != null &&
+        (style.id == editingStyleId ||
+            catalog.isBasedOn(style.id, editingStyleId))) continue;
     baseNames[style.name] = style.id;
   }
   final baseByName = {

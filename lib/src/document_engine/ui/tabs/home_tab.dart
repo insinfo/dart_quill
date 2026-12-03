@@ -673,17 +673,15 @@ DomElement buildPaletteButton(RibbonContext ctx,
   return wrap;
 }
 
-/// A GALERIA de estilos: os do documento aberto, ou os quatro fixos.
+/// A galeria de estilos do documento aberto.
 ///
 /// Com um DOCX importado, os cartões são os estilos `w:qFormat` do próprio
 /// arquivo, com o nome e o preview reais — é a diferença entre oferecer
 /// "Título 1" a um documento cujo estilo se chama "Nível 01" e mostrar a
 /// galeria que o Word mostraria.
 ///
-/// Sem catálogo (documento novo, Delta do Quill) a galeria continua sendo a
-/// fixa de Normal/Título 1–3. Não é um placeholder: um documento sem
-/// `styles.xml` não TEM estilos nomeados, e esses quatro são exatamente os
-/// que [actions.applyNamedStyle] sabe aplicar pela heurística de heading.
+/// Documentos novos e Deltas recebem o catálogo inicial do editor. Os quatro
+/// cartões fixos são apenas o fallback de controladores externos sem catálogo.
 /// **A galeria é uma JANELA, não uma fileira.** Um DOCX real traz dezenas de
 /// estilos `w:qFormat` (o ETP traz 20, o TR mais de 30); despejá-los todos
 /// numa `dq-office-ribbon-row` fazia a faixa de opções crescer sem limite e

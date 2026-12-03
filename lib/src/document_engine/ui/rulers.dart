@@ -37,13 +37,17 @@
 library;
 
 import '../../platform/dom.dart';
+import '../model/index.dart';
+import '../view/editor_view.dart';
 import 'controller.dart';
 import 'ribbon_actions.dart' as actions;
 import 'table_geometry.dart';
 import 'table_map.dart';
 import 'table_ops.dart' as table_ops;
 
-const int _quarterCmTwips = 142; // 0,25 cm
+// Preserve a conversão até desenhar/gravar: arredondar cada quarto de cm
+// acumula um desvio visível ao longo da régua inteira.
+const double _quarterCmTwips = 1440 / 2.54 / 4;
 
 /// Largura útil mínima que qualquer arrasto de margem/recuo preserva.
 const int _minContentTwips = 567; // 1 cm
@@ -77,7 +81,148 @@ class OfficeHorizontalRuler {
   final OfficeWordController controller;
   final OfficeDomKit _kit;
 
+  DomElement? _track;
+  DomElement? _tickLayer;
   DomElement? _center;
+  ({int left, int right, int width, String kind})? _context;
+  (int, int)? _tickGeometry;
+  int? _viewOrigin;
+
+  int get _origin => _context?.left ?? controller.pageSetup.marginLeftTwips;
+  int get _end =>
+      _context?.right ??
+      controller.pageSetup.widthTwips - controller.pageSetup.marginRightTwips;
+  int get _usableWidth => _end - _origin;
+
+  /// Recua o texto da caixa, não o parágrafo que contém sua âncora.
+  void _enterSelectedBox() {
+    final object = actions.selectedObject(controller);
+    if (object?.node.type.name == 'textBox') {
+      controller.textBoxSession.enter(object!.pos);
+    }
+  }
+
+  Map? _currentStyle() {
+    final object = actions.selectedObject(controller);
+    final raw = object?.node.type.name == 'textBox'
+        ? object!.node.attrs['textBoxDoc']
+        : null;
+    if (raw is Map) {
+      final doc = PMNode.fromJSON(controller.schema, raw);
+      if (doc.childCount > 0) return doc.child(0).attrs['style'] as Map?;
+    }
+    return controller.currentBlockStyle();
+  }
+
+  void _updateContext() {
+    final setup = controller.pageSetup;
+    var left = setup.marginLeftTwips;
+    var right = setup.widthTwips - setup.marginRightTwips;
+    var kind = 'page';
+    final pageIndex = controller.headerFooter.isActive
+        ? controller.headerFooter.pageIndex
+        : controller.view.visiblePageIndex;
+    final pages = controller.view.host.querySelectorAll('.dq-office-page');
+    final page = pages
+        .where((e) => e.getAttribute('data-page') == '$pageIndex')
+        .firstOrNull;
+    final surface =
+        controller.activeView.host.querySelector('.dq-office-page-content');
+    final surfaceBounds = surface == null || page == null
+        ? null
+        : controller.adapter.getElementBounds(surface, relativeTo: page);
+    _viewOrigin = surfaceBounds == null
+        ? setup.marginLeftTwips
+        : ((surfaceBounds['left'] as num) / controller.pxPerTwip).round();
+    final state = controller.activeView.state;
+    final object = actions.selectedObject(controller);
+    final session = controller.textBoxSession;
+    final node = session.isActive ? session.boxRef?.node : object?.node;
+    final pos = session.isActive ? session.boxRef?.pos : object?.pos;
+    if (node?.type.name == 'textBox') {
+      final owner =
+          session.isActive ? session.ownerView : controller.activeView;
+      final element = owner.host
+          .querySelectorAll('.dq-office-text-box')
+          .where((e) => e.getAttribute('data-doc-pos') == '$pos')
+          .firstOrNull;
+      final bounds = element == null || page == null
+          ? null
+          : controller.adapter.getElementBounds(element, relativeTo: page);
+      if (bounds != null) {
+        final x = ((bounds['left'] as num) / controller.pxPerTwip).round();
+        final width = ((bounds['width'] as num) / controller.pxPerTwip).round();
+        left = x + (node!.attrs['insetLeft'] as num? ?? 0).round();
+        right = x + width - (node.attrs['insetRight'] as num? ?? 0).round();
+        kind = 'textBox';
+      }
+    }
+    final map = OfficeTableMap.at(state.doc, state.selection.from);
+    final cell = map?.cellAt(state.selection.from);
+    if (cell != null) {
+      final element = controller.activeView.host
+          .querySelectorAll('.dq-office-table-cell')
+          .where((e) => e.getAttribute('data-doc-pos') == '${cell.pos + 1}')
+          .firstOrNull;
+      final bounds = element == null || page == null
+          ? null
+          : controller.adapter.getElementBounds(element, relativeTo: page);
+      if (bounds != null) {
+        final x = ((bounds['left'] as num) / controller.pxPerTwip).round();
+        final width = ((bounds['width'] as num) / controller.pxPerTwip).round();
+        left = x +
+            (int.tryParse(
+                    element!.getAttribute('data-margin-left-twips') ?? '') ??
+                0);
+        right = x +
+            width -
+            (int.tryParse(
+                    element.getAttribute('data-margin-right-twips') ?? '') ??
+                0);
+        kind = 'tableCell';
+      }
+    }
+    final width = pageIndex < controller.view.pageGraph.pages.length
+        ? controller.view.pageGraph.pages[pageIndex].setup.widthTwips
+        : setup.widthTwips;
+    _context = (left: left, right: right, width: width, kind: kind);
+    _center?.setAttribute('data-ruler-context', kind);
+    _center?.setAttribute('data-ruler-origin-twips', '$left');
+    final bounds = page == null || _track == null
+        ? null
+        : controller.adapter.getElementBounds(page, relativeTo: _track);
+    if (bounds != null) {
+      _center?.setAttribute(
+          'style',
+          'width:${width * controller.pxPerTwip}px;'
+              'margin:0;left:${bounds['left']}px;');
+    }
+    _paintTicks(width, left);
+  }
+
+  void _paintTicks(int width, int origin) {
+    if (_tickLayer == null || _tickGeometry == (width, origin)) return;
+    _tickGeometry = (width, origin);
+    _kit.clear(_tickLayer!);
+    for (var q = (-origin / _quarterCmTwips).ceil();
+        origin + q * _quarterCmTwips < width;
+        q++) {
+      final twips = origin + q * _quarterCmTwips;
+      if (q == 0) continue;
+      final number = q % 4 == 0;
+      final mark = _kit.el(
+          'span',
+          number
+              ? 'dq-office-ruler-number'
+              : q.isEven
+                  ? 'dq-office-ruler-tick dq-office-ruler-tick-half'
+                  : 'dq-office-ruler-tick');
+      mark.setAttribute('style', 'left:${twips * controller.pxPerTwip}px;');
+      if (number) mark.appendText('${(q ~/ 4).abs()}');
+      _tickLayer!.append(mark);
+    }
+  }
+
   DomElement? _content;
   DomElement? _tabLayer;
   DomElement? _tableLayer;
@@ -118,10 +263,12 @@ class OfficeHorizontalRuler {
   String get activeTabStopKind => officeTabStopKinds[_tabKindIndex].val;
 
   DomElement build() {
-    double px(int twips) => twips * controller.pxPerTwip;
+    double px(num twips) => twips * controller.pxPerTwip;
     final setup = controller.pageSetup;
 
     final track = _kit.el('div', 'dq-office-ruler');
+    _track = track;
+    _tickGeometry = null;
     final center = _kit.el('div', 'dq-office-ruler-center');
     center.setAttribute('style', 'width:${px(setup.widthTwips)}px;');
     _center = center;
@@ -144,31 +291,9 @@ class OfficeHorizontalRuler {
     band.addEventListener('pointerdown', _handleBandPointerDown);
     center.append(band);
 
-    final totalQuarters = setup.widthTwips ~/ _quarterCmTwips;
-    for (var q = 1; q < totalQuarters; q++) {
-      final twips = q * _quarterCmTwips;
-      final sinceMargin = twips - setup.marginLeftTwips;
-      if (q % 4 == 0) {
-        final cm = sinceMargin ~/ (_quarterCmTwips * 4);
-        final insideContent = sinceMargin > 0 &&
-            twips < setup.widthTwips - setup.marginRightTwips &&
-            cm >= 1;
-        if (insideContent) {
-          final number = _kit.el('span', 'dq-office-ruler-number');
-          number.setAttribute('style', 'left:${px(twips)}px;');
-          number.appendText('$cm');
-          center.append(number);
-          continue;
-        }
-      }
-      final tick = _kit.el(
-          'span',
-          q.isEven
-              ? 'dq-office-ruler-tick dq-office-ruler-tick-half'
-              : 'dq-office-ruler-tick');
-      tick.setAttribute('style', 'left:${px(twips)}px;');
-      center.append(tick);
-    }
+    _tickLayer = _kit.el('div', 'dq-office-ruler-ticks');
+    center.append(_tickLayer!);
+    _paintTicks(setup.widthTwips, setup.marginLeftTwips);
 
     _marginLeft = _marginHandle(left: true);
     _marginRight = _marginHandle(left: false);
@@ -241,8 +366,9 @@ class OfficeHorizontalRuler {
     marker.addEventListener('pointerdown', (event) {
       if (event is! DomMouseEvent) return;
       event.preventDefault();
+      _enterSelectedBox();
       controller.syncSelection();
-      final style = controller.currentBlockStyle();
+      final style = _currentStyle();
       _drag = (
         kind: kind,
         startX: event.clientX,
@@ -306,7 +432,7 @@ class OfficeHorizontalRuler {
   /// são preservadas: `_nextTabStop` as usa para pular posições da malha
   /// padrão, então descartá-las mudaria o layout de documentos importados.
   List<Map<String, dynamic>> currentTabStops() {
-    final raw = controller.currentBlockStyle()?['tabs'];
+    final raw = _currentStyle()?['tabs'];
     if (raw is! List) return const [];
     final stops = <Map<String, dynamic>>[
       for (final entry in raw)
@@ -336,20 +462,21 @@ class OfficeHorizontalRuler {
     final bounds = controller.adapter.getElementBounds(center);
     final originPx = bounds == null ? 0.0 : (bounds['left'] as num).toDouble();
     final fromPageLeft = (clientX - originPx) / controller.pxPerTwip;
-    return fromPageLeft.round() - controller.pageSetup.marginLeftTwips;
+    return fromPageLeft.round() - _origin;
   }
 
   /// Encaixa na malha visível (0,25 cm) e mantém a parada dentro da área
   /// útil: uma parada fora dela nunca seria alcançada por um TAB.
   int _snapTabPosition(int twips) {
-    final snapped = (twips / _quarterCmTwips).round() * _quarterCmTwips;
-    return snapped.clamp(
-        _quarterCmTwips, controller.pageSetup.contentWidthTwips);
+    final snapped =
+        ((twips / _quarterCmTwips).round() * _quarterCmTwips).round();
+    return snapped.clamp(0, _usableWidth < 0 ? 0 : _usableWidth);
   }
 
   void _handleBandPointerDown(DomEvent event) {
     if (event is! DomMouseEvent) return;
     event.preventDefault();
+    _enterSelectedBox();
     controller.syncSelection();
     if (!controller.viewReady) return;
     final position = _snapTabPosition(_tabPositionAt(event.clientX));
@@ -370,8 +497,8 @@ class OfficeHorizontalRuler {
     if (layer == null) return;
     _kit.clear(layer);
     if (!controller.viewReady) return;
-    double px(int twips) => twips * controller.pxPerTwip;
-    final marginLeft = controller.pageSetup.marginLeftTwips;
+    double px(num twips) => twips * controller.pxPerTwip;
+    final marginLeft = _origin;
     final stops = currentTabStops();
     for (var i = 0; i < stops.length; i++) {
       final stop = stops[i];
@@ -392,6 +519,7 @@ class OfficeHorizontalRuler {
         if (event is! DomMouseEvent) return;
         event.preventDefault();
         controller.syncSelection();
+        _enterSelectedBox();
         _tabDrag = (
           index: i,
           startX: event.clientX,
@@ -421,22 +549,15 @@ class OfficeHorizontalRuler {
     if (layer == null) return;
     _kit.clear(layer);
     if (!controller.viewReady) return;
-    // A régua mede a PÁGINA, e a página é o corpo. Com o cabeçalho ou uma
-    // caixa de texto abertos, o cursor não está no corpo: os marcadores
-    // descreveriam a última tabela em que o cursor esteve, e arrastá-los
-    // editaria um documento que não é o que está sendo digitado.
-    if (controller.headerFooter.isActive || controller.textBoxSession.isActive) {
-      return;
-    }
-    final state = controller.view.state;
+    final state = controller.activeView.state;
     final map = OfficeTableMap.at(state.doc, state.selection.from);
     if (map == null || map.columns == 0) return;
     final edges = officeTableColumnEdges(
-        controller.view.pageGraph, map.tablePos,
+        controller.activeView.pageGraph, map.tablePos,
         columns: map.columns);
     if (edges.isEmpty) return;
 
-    final marginLeft = controller.pageSetup.marginLeftTwips;
+    final marginLeft = _viewOrigin ?? controller.pageSetup.marginLeftTwips;
     for (var i = 0; i < edges.length; i++) {
       final edge =
           override != null && override.index == i ? override.twips : edges[i];
@@ -494,7 +615,8 @@ class OfficeHorizontalRuler {
           columnDrag.startEdgeTwips - columnDrag.startWidthTwips + width;
       _renderTableColumns(
           override: (index: columnDrag.columnIndex, twips: edge));
-      _previewGuide(controller.pageSetup.marginLeftTwips + edge);
+      _previewGuide(
+          (_viewOrigin ?? controller.pageSetup.marginLeftTwips) + edge);
       return;
     }
     final marginDrag = _marginDrag;
@@ -528,18 +650,18 @@ class OfficeHorizontalRuler {
       // transação repagina e reconstrói a régua inteira.
       _columnDrag = null;
       _hideGuide();
-      final state = controller.view.state;
+      final state = controller.activeView.state;
       table_ops.setTableColumnWidth(
         state,
         // A view do CORPO, que é de quem este estado veio. `controller.dispatch`
         // segue a view ATIVA, e as duas divergem com o cabeçalho aberto — a
         // transação seria aplicada num documento que não é o dela.
-        controller.view.dispatch,
+        controller.activeView.dispatch,
         tablePos: columnDrag.tablePos,
         columnIndex: columnDrag.columnIndex,
         widthTwips: _columnDragWidth(columnDrag, event.clientX),
         projectedWidths: officeTableColumnWidths(
-          controller.view.pageGraph,
+          controller.activeView.pageGraph,
           columnDrag.tablePos,
           columns: OfficeTableMap.of(state.doc, columnDrag.tablePos).columns,
         ),
@@ -599,17 +721,19 @@ class OfficeHorizontalRuler {
     final deltaTwips = ((x - drag.startX) / controller.pxPerTwip).round() *
         (drag.kind == 'right' ? -1 : 1);
     var value = drag.startTwips + deltaTwips;
-    final style = controller.currentBlockStyle();
-    final content = controller.pageSetup.contentWidthTwips;
+    final style = _currentStyle();
+    final content = _usableWidth;
     switch (drag.kind) {
       case 'left':
         final first = _styleInt(style, 'firstLineIndentTwips');
-        value = value.clamp(first < 0 ? -first : 0, content - _minContentTwips);
+        value = value.clamp(first < 0 ? -first : 0,
+            (content - _minContentTwips).clamp(0, content));
       case 'first':
         final left = _styleInt(style, 'indentTwips');
-        value = value.clamp(-left, content - left - _minContentTwips);
+        value = value.clamp(
+            -left, (content - left - _minContentTwips).clamp(-left, content));
       default: // right
-        value = value.clamp(0, content - _minContentTwips);
+        value = value.clamp(0, (content - _minContentTwips).clamp(0, content));
     }
     return value;
   }
@@ -619,11 +743,11 @@ class OfficeHorizontalRuler {
   /// Posiciona os marcadores conforme o parágrafo corrente (ou o valor de
   /// um arrasto em curso, para feedback imediato).
   void positionMarkers({({String kind, int twips})? override}) {
-    positionMargins();
     if (_left == null || !controller.viewReady) return;
+    _updateContext();
+    positionMargins();
     double px(int twips) => twips * controller.pxPerTwip;
-    final setup = controller.pageSetup;
-    final style = controller.currentBlockStyle();
+    final style = _currentStyle();
     int value(String kind) => override != null && override.kind == kind
         ? override.twips
         : _styleInt(style, _keyOf(kind));
@@ -631,11 +755,9 @@ class OfficeHorizontalRuler {
     final left = value('left');
     final first = value('first');
     final right = value('right');
-    _left!.setAttribute('style', 'left:${px(setup.marginLeftTwips + left)}px;');
-    _first!.setAttribute(
-        'style', 'left:${px(setup.marginLeftTwips + left + first)}px;');
-    _right!.setAttribute('style',
-        'left:${px(setup.widthTwips - setup.marginRightTwips - right)}px;');
+    _left!.setAttribute('style', 'left:${px(_origin + left)}px;');
+    _first!.setAttribute('style', 'left:${px(_origin + left + first)}px;');
+    _right!.setAttribute('style', 'left:${px(_end - right)}px;');
     _renderTabStops();
     _renderTableColumns();
   }
@@ -645,15 +767,23 @@ class OfficeHorizontalRuler {
   void positionMargins({int? leftOverride, int? rightOverride}) {
     double px(int twips) => twips * controller.pxPerTwip;
     final setup = controller.pageSetup;
-    final left = leftOverride ?? setup.marginLeftTwips;
-    final right = rightOverride ?? setup.marginRightTwips;
+    final width = _context?.width ?? setup.widthTwips;
+    final left = leftOverride ?? _origin;
+    final right = rightOverride ?? width - _end;
+    final contextual = _context?.kind != null && _context!.kind != 'page';
+    for (final handle in [_marginLeft, _marginRight]) {
+      if (contextual) {
+        handle?.setAttribute('hidden', 'hidden');
+      } else {
+        handle?.removeAttribute('hidden');
+      }
+    }
     _marginLeft?.setAttribute('style', 'left:${px(left)}px;');
-    _marginRight?.setAttribute(
-        'style', 'left:${px(setup.widthTwips - right)}px;');
+    _marginRight?.setAttribute('style', 'left:${px(width - right)}px;');
     _content?.setAttribute(
         'style',
         'left:${px(left)}px;'
-            'width:${px(setup.widthTwips - left - right)}px;');
+            'width:${px(width - left - right)}px;');
   }
 
   /// Feedback do arrasto de margem: a área branca e a guia tracejada se
@@ -681,49 +811,262 @@ class OfficeVerticalRuler {
 
   final OfficeWordController controller;
   final OfficeDomKit _kit;
+  DomElement? _track;
+  DomElement? _content;
+  DomElement? _ticks;
+  DomElement? _rows;
+  DomElement? _guide;
+  _VerticalRowDrag? _drag;
+  int _pageIndex = 0;
+  ({int height, int origin, int end, double scale})? _geometry;
 
   DomElement build() {
-    double px(int twips) => twips * controller.pxPerTwip;
-    final setup = controller.pageSetup;
-
     final ruler = _kit.el('div', 'dq-office-vruler');
-    final track = _kit.el('div', 'dq-office-vruler-track');
-    track.setAttribute('style', 'height:${px(setup.heightTwips)}px;');
-
-    final content = _kit.el('div', 'dq-office-vruler-content');
-    content.setAttribute(
-        'style',
-        'top:${px(setup.marginTopTwips)}px;'
-            'height:${px(setup.contentHeightTwips)}px;');
-    track.append(content);
-
-    final totalQuarters = setup.heightTwips ~/ _quarterCmTwips;
-    for (var q = 1; q < totalQuarters; q++) {
-      final twips = q * _quarterCmTwips;
-      final sinceMargin = twips - setup.marginTopTwips;
-      if (q % 4 == 0) {
-        final cm = sinceMargin ~/ (_quarterCmTwips * 4);
-        final insideContent = sinceMargin > 0 &&
-            twips < setup.heightTwips - setup.marginBottomTwips &&
-            cm >= 1;
-        if (insideContent) {
-          final number = _kit.el('span', 'dq-office-vruler-number');
-          number.setAttribute('style', 'top:${px(twips)}px;');
-          number.appendText('$cm');
-          track.append(number);
-          continue;
-        }
-      }
-      final tick = _kit.el(
-          'span',
-          q.isEven
-              ? 'dq-office-vruler-tick dq-office-vruler-tick-half'
-              : 'dq-office-vruler-tick');
-      tick.setAttribute('style', 'top:${px(twips)}px;');
-      track.append(tick);
-    }
-
-    ruler.append(track);
+    _track = _kit.el('div', 'dq-office-vruler-track');
+    _content = _kit.el('div', 'dq-office-vruler-content');
+    _ticks = _kit.el('div', 'dq-office-vruler-ticks');
+    _track!.append(_content!);
+    _track!.append(_ticks!);
+    _rows = _kit.el('div', 'dq-office-vruler-rows');
+    _guide = _kit.el('div', 'dq-office-vruler-guide')
+      ..setAttribute('style', 'display:none;');
+    _track!.append(_rows!);
+    _track!.append(_guide!);
+    ruler.append(_track!);
+    _geometry = null;
+    update(0);
     return ruler;
   }
+
+  /// Mantém a origem no início da área útil da página ou da caixa, usando
+  /// a geometria projetada (inclusive deslocamento flutuante e zoom).
+  void update(int pageIndex) {
+    _pageIndex = pageIndex;
+    final pages = controller.viewReady ? controller.view.pageGraph.pages : null;
+    final setup = pages != null && pageIndex >= 0 && pageIndex < pages.length
+        ? pages[pageIndex].setup
+        : controller.pageSetup;
+    var origin = setup.marginTopTwips;
+    var end = setup.heightTwips - setup.marginBottomTwips;
+    var kind = 'page';
+    if (controller.viewReady) {
+      final page = controller.view.host
+          .querySelectorAll('.dq-office-page')
+          .where((e) => e.getAttribute('data-page') == '$pageIndex')
+          .firstOrNull;
+      final session = controller.textBoxSession;
+      final selected = actions.selectedObject(controller);
+      final node = session.isActive ? session.boxRef?.node : selected?.node;
+      final pos = session.isActive ? session.boxRef?.pos : selected?.pos;
+      if (node?.type.name == 'textBox' && page != null) {
+        final owner =
+            session.isActive ? session.ownerView : controller.activeView;
+        final element = owner.host
+            .querySelectorAll('.dq-office-text-box')
+            .where((e) => e.getAttribute('data-doc-pos') == '$pos')
+            .firstOrNull;
+        final bounds = element == null
+            ? null
+            : controller.adapter.getElementBounds(element, relativeTo: page);
+        if (bounds != null) {
+          final top = ((bounds['top'] as num) / controller.pxPerTwip).round();
+          final height =
+              ((bounds['height'] as num) / controller.pxPerTwip).round();
+          origin = top + (node!.attrs['insetTop'] as num? ?? 0).round();
+          end = top + height - (node.attrs['insetBottom'] as num? ?? 0).round();
+          kind = 'textBox';
+        }
+      }
+    }
+    _track?.setAttribute('data-ruler-context', kind);
+    _track?.setAttribute('data-ruler-origin-twips', '$origin');
+    _track?.setAttribute('data-ruler-end-twips', '$end');
+    _renderRows(pageIndex);
+    final geometry = (
+      height: setup.heightTwips,
+      origin: origin,
+      end: end,
+      scale: controller.pxPerTwip
+    );
+    if (_track == null || _geometry == geometry) return;
+    _geometry = geometry;
+    double px(num twips) => twips * controller.pxPerTwip;
+    _track!.setAttribute('style', 'height:${px(setup.heightTwips)}px;');
+    final bandTop = origin.clamp(0, setup.heightTwips);
+    final bandEnd = end.clamp(bandTop, setup.heightTwips);
+    _content!.setAttribute(
+        'style', 'top:${px(bandTop)}px;height:${px(bandEnd - bandTop)}px;');
+    _kit.clear(_ticks!);
+    for (var q = (-origin / _quarterCmTwips).ceil();
+        origin + q * _quarterCmTwips < setup.heightTwips;
+        q++) {
+      if (q == 0) continue;
+      final twips = origin + q * _quarterCmTwips;
+      final number = q % 4 == 0;
+      final mark = _kit.el(
+          'span',
+          number
+              ? 'dq-office-vruler-number'
+              : q.isEven
+                  ? 'dq-office-vruler-tick dq-office-vruler-tick-half'
+                  : 'dq-office-vruler-tick');
+      mark.setAttribute('style', 'top:${px(twips)}px;');
+      if (number) mark.appendText('${(q ~/ 4).abs()}');
+      _ticks!.append(mark);
+    }
+  }
+
+  void _renderRows(int pageIndex) {
+    if (_rows == null || _drag != null) return;
+    _kit.clear(_rows!);
+    if (!controller.viewReady) return;
+    final view = controller.activeView;
+    final map = OfficeTableMap.at(view.state.doc, view.state.selection.from);
+    if (map == null) return;
+    final page = controller.view.host
+        .querySelectorAll('.dq-office-page')
+        .where((e) => e.getAttribute('data-page') == '$pageIndex')
+        .firstOrNull;
+    if (page == null) return;
+    final pageBounds = controller.adapter.getElementBounds(page);
+    if (pageBounds == null) return;
+    final rowPositions = table_ops.tableRowPositions(map);
+    final rowIndices = {
+      for (var i = 0; i < rowPositions.length; i++) rowPositions[i]: i
+    };
+    // Somar os fragmentos reais evita gravar apenas a altura da última
+    // página quando uma linha foi dividida. Cópias de cabeçalho não somam.
+    final heights = <int, int>{};
+    for (final fragment in officeTableFragments(view.pageGraph, map.tablePos)) {
+      for (final row in fragment.rows) {
+        if (!row.isRepeatedHeader) {
+          heights.update(row.docFrom, (h) => h + row.heightTwips,
+              ifAbsent: () => row.heightTwips);
+        }
+      }
+    }
+    final surface = view == controller.view ? page : view.host;
+    for (final element in surface.querySelectorAll('.dq-office-table-row')) {
+      final pos = int.tryParse(element.getAttribute('data-doc-from') ?? '');
+      final index = rowIndices[pos] ?? -1;
+      if (index < 0 || element.getAttribute('data-continues-on') == 'true') {
+        continue;
+      }
+      final bounds =
+          controller.adapter.getElementBounds(element, relativeTo: page);
+      if (bounds == null) continue;
+      final top = (bounds['top'] as num).toDouble();
+      final bottom = top + (bounds['height'] as num).toDouble();
+      if (top < -1 || bottom > (pageBounds['height'] as num) + 1) continue;
+      final height = heights[pos];
+      if (height == null || height <= 0) continue;
+      final marker = _kit.el('span', 'dq-office-rowmark');
+      marker.setAttribute('style', 'top:${bottom}px;');
+      marker.setAttribute('title', 'Ajustar altura da linha ${index + 1}');
+      marker.setAttribute('data-row', '$index');
+      marker.setAttribute('data-row-pos', '$pos');
+      marker.setAttribute('role', 'slider');
+      marker.setAttribute('tabindex', '0');
+      marker.setAttribute('aria-label', 'Altura da linha ${index + 1}');
+      marker.setAttribute('aria-orientation', 'vertical');
+      marker.setAttribute('aria-valuemin', '20');
+      marker.setAttribute('aria-valuemax', '31680');
+      marker.setAttribute('aria-valuenow', '$height');
+      marker.setAttribute('aria-valuetext', _heightLabel(height));
+      marker.addEventListener('keydown', (event) {
+        if (event is! DomKeyboardEvent ||
+            (event.key != 'ArrowUp' && event.key != 'ArrowDown')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        table_ops.setTableRowHeight(view.state, view.dispatch,
+            rowPos: pos!,
+            heightTwips:
+                (height + (event.key == 'ArrowUp' ? -20 : 20)).clamp(20, 31680),
+            heightRule: element.getAttribute('data-height-rule') == 'exact'
+                ? 'exact'
+                : 'atLeast');
+        // O refresh substitui o marcador: preserve a navegação pelo teclado.
+        final replacement = controller.hostElement
+            .querySelectorAll('.dq-office-rowmark')
+            .where((e) => e.getAttribute('data-row-pos') == '$pos')
+            .firstOrNull;
+        if (replacement != null) controller.adapter.focus(replacement);
+      });
+      marker.addEventListener('pointerdown', (event) {
+        if (event is! DomMouseEvent || event.button != 0) return;
+        event.preventDefault();
+        _drag = _VerticalRowDrag(
+            view,
+            view.state.doc,
+            pos!,
+            event.clientY,
+            height,
+            bottom,
+            controller.pxPerTwip,
+            marker,
+            element.getAttribute('data-height-rule') == 'exact'
+                ? 'exact'
+                : 'atLeast');
+      });
+      _rows!.append(marker);
+    }
+  }
+
+  int _height(_VerticalRowDrag drag, num y) =>
+      (drag.height + ((y - drag.startY) / drag.scale).round()).clamp(20, 31680);
+
+  String _heightLabel(int height) =>
+      '${(height * 2.54 / 1440).toStringAsFixed(2).replaceAll('.', ',')} cm';
+
+  bool cancelDrag() {
+    if (_drag == null) return false;
+    _drag = null;
+    _guide?.setAttribute('style', 'display:none;');
+    _renderRows(_pageIndex);
+    return true;
+  }
+
+  void handlePointerMove(DomEvent event) {
+    final drag = _drag;
+    if (drag == null || event is! DomMouseEvent) return;
+    event.preventDefault();
+    final height = _height(drag, event.clientY);
+    final edge = drag.edge + (height - drag.height) * drag.scale;
+    drag.marker.setAttribute('style', 'top:${edge}px;');
+    drag.marker.setAttribute('title', 'Altura: ${_heightLabel(height)}');
+    drag.marker.setAttribute('aria-valuenow', '$height');
+    drag.marker.setAttribute('aria-valuetext', _heightLabel(height));
+    final bounds = controller.adapter.getElementBounds(controller.hostElement);
+    final width = bounds?['width'] as num? ?? 0;
+    _guide?.setAttribute(
+        'style', 'top:${edge}px;width:${(width - 24).clamp(0, width)}px;');
+  }
+
+  void handlePointerUp(DomEvent event) {
+    final drag = _drag;
+    if (drag == null || event is! DomMouseEvent) return;
+    cancelDrag();
+    if (event.rawEvent.type == 'pointercancel' ||
+        (event.clientY - drag.startY).abs() < 2 ||
+        controller.activeView != drag.view ||
+        drag.view.state.doc != drag.doc) return;
+    table_ops.setTableRowHeight(drag.view.state, drag.view.dispatch,
+        rowPos: drag.pos,
+        heightTwips: _height(drag, event.clientY),
+        heightRule: drag.rule);
+  }
+}
+
+final class _VerticalRowDrag {
+  _VerticalRowDrag(this.view, this.doc, this.pos, this.startY, this.height,
+      this.edge, this.scale, this.marker, this.rule);
+  final OfficeEditorView view;
+  final PMNode doc;
+  final int pos;
+  final num startY;
+  final int height;
+  final double edge;
+  final double scale;
+  final DomElement marker;
+  final String rule;
 }

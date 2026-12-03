@@ -162,6 +162,8 @@ class OfficeTableAdorner {
     anchor.setAttribute('type', 'button');
     anchor.setAttribute('title', 'Selecionar tabela');
     anchor.setAttribute('aria-label', 'Selecionar tabela');
+    anchor.append(_kit.el('span', 'dq-icon qi qi-table-select')
+      ..setAttribute('aria-hidden', 'true'));
     anchor.setAttribute(
       'style',
       'left:${_px(bounds['left']) - 18}px;top:${_px(bounds['top']) - 18}px;',

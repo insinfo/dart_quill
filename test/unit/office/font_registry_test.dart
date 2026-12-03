@@ -4,11 +4,45 @@ library;
 import 'package:test/test.dart';
 
 import 'package:dart_quill/src/office/document/fonts/font_registry.dart';
+import 'package:dart_quill/src/office/document/fonts/font_metrics.dart';
 import 'package:dart_quill/src/office/document/pdf/pdf_content.dart'
     show standardFontFor;
 
 void main() {
   final registry = FontRegistry.instance;
+
+  test('métricas distinguem peso e itálico também através de aliases', () {
+    for (final family in ['Arial', 'Times New Roman', 'Courier New', 'Carlito']) {
+      final regular = registry.lookup(family)!;
+      for (final variant in [(true, false), (false, true), (true, true)]) {
+        final metrics = registry.lookup(family, bold: variant.$1, italic: variant.$2)!;
+        expect(metrics, isNot(same(regular)), reason: '$family $variant');
+        expect(metrics.measureWidth('Texto', 12), greaterThan(0));
+      }
+    }
+    final timesBold = registry.lookup('Times New Roman', bold: true)!;
+    expect(timesBold.advanceWidths[87], 2048); // W, Liberation Serif Bold 2.1.5
+    expect(timesBold.measureWidth('Título original', 14),
+        greaterThan(registry.lookup('Times New Roman')!.measureWidth('Título original', 14)));
+    expect(registry.lookup('Liberation Serif', bold: true), same(timesBold));
+    expect(registry.lookup('Calibri', italic: true), same(registry.lookup('Carlito', italic: true)));
+    expect(registry.lookup(null, bold: true), same(registry.lookup('Arial', bold: true)));
+  });
+
+  test('registrar variante invalida cache sem substituir a regular', () {
+    final regular = registry.lookup('Arial')!;
+    registry.register('__dq_variant_test__', regular);
+    registry.alias('__dq_variant_alias__', '__dq_variant_test__');
+    expect(registry.lookup('__dq_variant_alias__', bold: true), same(regular));
+    final bold = FontMetrics(unitsPerEm: 1000, ascent: 800, descent: 200,
+        lineGap: 0, advanceWidths: const {65: 900}, defaultAdvance: 700);
+    registry.register('__dq_variant_test__', bold, bold: true);
+    expect(registry.lookup('__dq_variant_alias__', bold: true), same(bold));
+    expect(registry.lookup('__dq_variant_alias__'), same(regular));
+    expect(registry.lookup('__dq_variant_alias__', italic: true), same(regular));
+    registry.register('__dq_bold_only__', bold, bold: true);
+    expect(registry.lookup('__dq_bold_only__', bold: true), same(bold));
+  });
 
   test('expõe a cadeia de compatibilidade OOXML sem perder a métrica final',
       () {

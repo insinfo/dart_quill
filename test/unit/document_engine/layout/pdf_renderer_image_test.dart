@@ -170,14 +170,21 @@ void main() {
     final reader = PdfReader(bytes);
     expect(reader.rawLatin1, contains('/Subtype /Image'));
     expect(reader.rawLatin1, contains('/SMask'));
+    final imageDictionaries = RegExp(r'/Subtype /Image[^>]*')
+        .allMatches(reader.rawLatin1).map((match) => match.group(0)!);
+    expect(imageDictionaries, hasLength(2));
+    for (final dictionary in imageDictionaries) {
+      expect(dictionary, contains('/Interpolate true'),
+          reason: 'cor e máscara alfa devem acompanhar a suavização do Word');
+    }
     expect(reader.rawLatin1, contains('/XObject <<'));
     final content = reader.decodedStreams.join('\n');
     expect(content, contains('/Im'));
     expect(content, contains(' Do'));
     // 800×300 twips = 40×15 pt; a LineBox tem 30 pt e começa em y=22,
-    // portanto vertical-align:middle põe a imagem em y=29,5 e a matriz PDF
-    // termina em 150-(29,5+15)=105,5.
-    expect(content, matches(RegExp(r'40 0 0 15 10 105\.5 cm\s*/Im\d+ Do')));
+    // baseline em y=34: a imagem termina nela e seu topo excedente é recortado.
+    expect(content, matches(RegExp(r'40 0 0 15 10 116 cm\s*/Im\d+ Do')));
+    expect(content, contains('10 98 40 30 re W n'));
     expect(reader.extractText(), isEmpty,
         reason: 'U+FFFC é offset lógico, não texto visível no PDF');
   });

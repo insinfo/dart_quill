@@ -82,7 +82,7 @@ class PageGraphDomRenderer {
   final DomDocument document;
 
   /// Escala explícita twips→px na borda da view (nunca implícita).
-  final double pxPerPt;
+  double pxPerPt;
 
   /// Marca o content box das páginas como `contenteditable`. A entrada em si
   /// (beforeinput/IME/seleção) é a Fase 2 completa; aqui a superfície já
@@ -139,7 +139,7 @@ class PageGraphDomRenderer {
     host.classes.add('$officeCssPrefix-root');
     for (final page in graph.pages) {
       host.append(window == null || window.contains(page.index)
-          ? _renderPage(page)
+          ? renderPage(page)
           : _renderPlaceholder(page));
     }
   }
@@ -156,7 +156,8 @@ class PageGraphDomRenderer {
     return element;
   }
 
-  DomElement _renderPage(PageLayout page) {
+  /// Projeta uma página isolada, também usada nas miniaturas de navegação.
+  DomElement renderPage(PageLayout page) {
     final setup = page.setup;
     final pageElement = document.createElement('div');
     pageElement.classes.add('$officeCssPrefix-page');
@@ -557,6 +558,37 @@ class PageGraphDomRenderer {
 
     var y = fragment.spaceBeforeTwips;
     for (final line in fragment.lines) {
+      // The anonymous CSS line strut must scale with the document's text.
+      // Inheriting the ribbon's 13px font shifts small-zoom text downwards,
+      // where table cells clip it against the next row's border.
+      var lineStyle = const ResolvedRunStyle(family: 'Arial', sizePt: 12);
+      for (final segment in line.segments) {
+        if (!segment.isOpaqueInline && segment.textBox == null) {
+          lineStyle = segment.style;
+          break;
+        }
+      }
+      final hasInlineImages = line.segments.any((s) => s.imageSrc != null);
+      // A zero-height CSS strut lets the picture define the native baseline.
+      // Shift the inline children together to the graph's baseline, including
+      // upward shifts for exact spacing. Keep the original DOM/model offsets.
+      var inlineBaseline = 0.0;
+      if (hasInlineImages) {
+        for (final segment in line.segments) {
+          if (segment.isOpaqueInline || segment.textBox != null) continue;
+          final imageHeight = segment.imageSrc == null ? null :
+              segment.imageHeightTwips ?? segment.widthTwips;
+          final metrics = FontRegistry.instance.lookup(segment.style.family,
+              bold: segment.style.bold, italic: segment.style.italic);
+          final baseline = segment.isTab ? lineStyle.sizePt * 20 :
+              imageHeight?.toDouble() ??
+              (metrics == null
+                  ? segment.style.sizePt * 6
+                  : (metrics.ascentPx(segment.style.sizePt) -
+                      metrics.descentPx(segment.style.sizePt)) * 10);
+          if (baseline > inlineBaseline) inlineBaseline = baseline;
+        }
+      }
       final lineElement = document.createElement('div');
       lineElement.classes.add('$officeCssPrefix-line');
       lineElement.setAttribute('data-char-start', '${line.charStart}');
@@ -571,7 +603,11 @@ class PageGraphDomRenderer {
               'right:${_n(_px(fragment.rightIndentTwips + line.wrapRightInsetTwips))}px;'
               'top:${_n(_px(y))}px;'
               'height:${_n(_px(line.heightTwips))}px;'
-              'line-height:${_n(_px(line.heightTwips))}px;'
+              'line-height:${hasInlineImages ? '0' : _n(_px(line.heightTwips))}px;'
+              '${hasInlineImages ? 'overflow:clip;' : ''}'
+              'font-family:${_cssFontFamily(lineStyle.family)};'
+              'font-size:${_n((lineStyle.scriptBaseSizePt ?? lineStyle.sizePt) * pxPerPt)}px;'
+              'font-weight:normal;font-style:normal;'
               'word-spacing:${_n(line.wordSpacingTwips / 20 * pxPerPt)}px;'
               'white-space:pre;'
               'text-align:${_alignCss(fragment.align)};');
@@ -599,7 +635,12 @@ class PageGraphDomRenderer {
           anchor.setAttribute('style', 'display:none;');
           lineElement.append(anchor);
         } else {
-          lineElement.append(_renderSegment(segment));
+          final rendered = _renderSegment(segment);
+          if (hasInlineImages) {
+            rendered.setAttribute('style', '${rendered.getAttribute('style') ?? ''}'
+                'position:relative;top:${_n(((line.ascentTwips - inlineBaseline) / 20 - segment.style.baselineShiftPt) * pxPerPt)}px;');
+          }
+          lineElement.append(rendered);
         }
       }
       element.append(lineElement);
@@ -689,7 +730,8 @@ class PageGraphDomRenderer {
           'style',
           'display:inline-block;overflow:hidden;vertical-align:baseline;'
               'width:${_n(_px(segment.widthTwips))}px;'
-              'height:1em;white-space:pre;$leaderCss');
+              'height:1em;white-space:pre;$leaderCss'
+              '${style.backgroundColor == null ? '' : 'background-color:${style.backgroundColor};'}');
       // Um caractere lógico mantém o offset DOM/modelo; a largura visual é
       // inteiramente governada pelo stop calculado acima.
       tab.appendText('\t');
@@ -702,7 +744,7 @@ class PageGraphDomRenderer {
       image.setAttribute('data-model-length', '1');
       image.setAttribute(
           'style',
-          'display:inline-block;vertical-align:middle;'
+          'display:inline-block;vertical-align:baseline;'
               'width:${_n(_px(segment.widthTwips))}px;'
               'height:${_n(_px(segment.imageHeightTwips ?? segment.widthTwips))}px;');
       return image;
@@ -720,6 +762,13 @@ class PageGraphDomRenderer {
       ..write('font-size:${_n(style.sizePt * pxPerPt)}px;')
       ..write('color:${style.color};')
       ..write('letter-spacing:${_n(_px(style.letterSpacingTwips))}px;');
+    if (style.backgroundColor != null) {
+      css.write('background-color:${style.backgroundColor};');
+    }
+    if (style.baselineShiftPt != 0) {
+      css.write('position:relative;'
+          'top:${_n(-style.baselineShiftPt * pxPerPt)}px;');
+    }
     if (style.bold) css.write('font-weight:bold;');
     if (style.italic) css.write('font-style:italic;');
     if (style.underline && style.strike) {

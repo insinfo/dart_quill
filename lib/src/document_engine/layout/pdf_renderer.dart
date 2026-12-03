@@ -9,6 +9,7 @@ library;
 
 import 'dart:typed_data';
 
+import '../../office/document/fonts/font_registry.dart';
 import '../../office/document/pdf/pdf_cid_font.dart';
 import '../../office/document/pdf/pdf_content.dart';
 import '../../office/document/pdf/pdf_image.dart';
@@ -665,6 +666,8 @@ class PageGraphPdfRenderer {
           continue;
         }
         if (segment.isTab) {
+          _paintRunBackground(builder, style, cursorX,
+              baseline - style.baselineShiftPt, _twipsToPt(segment.widthTwips));
           _renderTabLeader(builder, segment, cursorX, baseline);
           cursorX += _twipsToPt(segment.widthTwips);
           continue;
@@ -677,18 +680,15 @@ class PageGraphPdfRenderer {
           final image = images.resolve(imageSrc);
           if (image != null && width > 0 && height > 0) {
             xObjects[image.name] = image.objectId;
-            // O DOM projeta o mesmo segmento como `vertical-align:middle`.
-            // A caixa da LineBox já inclui a altura da imagem, enquanto o
-            // ascent continua sendo tipográfico; ancorar em baseline-height
-            // faria imagens altas invadirem o parágrafo anterior. Centralizar
-            // dentro da linha preserva a posição vertical decidida no grafo.
-            final imageTop = y + (_twipsToPt(line.heightTwips) - height) / 2;
+            final imageTop = baseline - height;
             builder.drawImage(
               image.name,
               cursorX,
               imageTop,
               width,
               height,
+              clipTop: y,
+              clipBottom: y + _twipsToPt(line.heightTwips),
             );
           }
           // O U+FFFC em `text` existe apenas para offsets estáveis no modelo.
@@ -698,11 +698,13 @@ class PageGraphPdfRenderer {
           continue;
         }
         if (segment.text.isNotEmpty) {
+          final runBaseline = baseline - style.baselineShiftPt;
           final adjustedWidth = _twipsToPt(segment.widthTwips) +
               _ordinarySpaceCount(segment.text) * line.wordSpacingTwips / 20.0;
+          _paintRunBackground(builder, style, cursorX, runBaseline, adjustedWidth);
           _drawRunText(writer, builder, segment.text, style,
               x: cursorX,
-              baseline: baseline,
+              baseline: runBaseline,
               wordSpacingTwips: line.wordSpacingTwips,
               // A caixa que o COMPOSITOR reservou para este run. Sem ela o
               // desenho com a standard-14 pode ser mais largo que a caixa e
@@ -711,9 +713,9 @@ class PageGraphPdfRenderer {
           if (style.underline) {
             builder.strokeLine(
               cursorX,
-              baseline + style.sizePt * 0.11,
+              runBaseline + style.sizePt * 0.11,
               cursorX + adjustedWidth,
-              baseline + style.sizePt * 0.11,
+              runBaseline + style.sizePt * 0.11,
               color: style.color,
               widthPx: style.sizePt * 0.055,
             );
@@ -721,9 +723,9 @@ class PageGraphPdfRenderer {
           if (style.strike) {
             builder.strokeLine(
               cursorX,
-              baseline - style.sizePt * 0.27,
+              runBaseline - style.sizePt * 0.27,
               cursorX + adjustedWidth,
-              baseline - style.sizePt * 0.27,
+              runBaseline - style.sizePt * 0.27,
               color: style.color,
               widthPx: style.sizePt * 0.055,
             );
@@ -767,6 +769,20 @@ class PageGraphPdfRenderer {
       x: markerX,
       baseline: baseline,
     );
+  }
+
+  void _paintRunBackground(PdfContentBuilder builder, ResolvedRunStyle style,
+      double x, double baseline, double width) {
+    final color = style.backgroundColor;
+    if (!_shouldPaintPdfBackground(color) || width <= 0) return;
+    final face = fonts.faceFor(style.family, bold: style.bold, italic: style.italic);
+    final metrics = FontRegistry.instance.lookup(style.family,
+        bold: style.bold, italic: style.italic);
+    final ascent = face?.ascentPt(style.sizePt) ??
+        metrics?.ascentPx(style.sizePt) ?? style.sizePt * .8;
+    final descent = face?.descentPt(style.sizePt) ??
+        metrics?.descentPx(style.sizePt) ?? style.sizePt * .2;
+    builder.fillRect(x, baseline - ascent, width, ascent + descent, color!);
   }
 
   double _emptyMarkerBaselineOffset(

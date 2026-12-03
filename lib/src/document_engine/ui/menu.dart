@@ -19,6 +19,7 @@ class OfficeMenuEntry {
     this.description,
     this.detail,
     this.icon,
+    this.preview,
     this.onSelect,
     this.checked = false,
     this.enabled = true,
@@ -29,6 +30,7 @@ class OfficeMenuEntry {
         description = null,
         detail = null,
         icon = null,
+        preview = null,
         onSelect = null,
         checked = false,
         enabled = false,
@@ -43,6 +45,9 @@ class OfficeMenuEntry {
   final String? detail;
 
   final String? icon;
+
+  /// Miniatura visual para galerias de página (margens, orientação, papel).
+  final DomElement Function(OfficeDomKit kit)? preview;
   final void Function()? onSelect;
 
   /// Marca de seleção à esquerda (o ✓ de Hifenização/Números de Linha).
@@ -63,6 +68,8 @@ DomElement buildMenu(
   final menu = kit.el(
       'div', 'dq-office-menu${extraClass == null ? '' : ' $extraClass'}');
   menu.setAttribute('role', 'menu');
+  final controls = <DomElement>[];
+  final actions = <void Function()>[];
   for (final entry in entries) {
     if (entry.isSeparator) {
       menu.append(kit.el('div', 'dq-office-menu-sep'));
@@ -75,14 +82,24 @@ DomElement buildMenu(
             '${entry.enabled ? '' : ' dq-office-menu-item-disabled'}');
     item.setAttribute('type', 'button');
     item.setAttribute('role', 'menuitem');
+    item.setAttribute('tabindex', '-1');
+    item.setAttribute('aria-label', entry.label);
     if (!entry.enabled) item.setAttribute('disabled', 'disabled');
 
     final mark = kit.el('span', 'dq-office-menu-mark');
     if (entry.checked) mark.appendText('✓');
-    item.append(mark);
+    if (entry.preview != null) {
+      item.classes.add('dq-office-menu-item-preview');
+      final preview = entry.preview!(kit);
+      preview.setAttribute('aria-hidden', 'true');
+      item.append(preview);
+    } else {
+      item.append(mark);
+    }
 
     if (entry.icon != null) {
-      item.append(kit.el('span', 'dq-icon dq-icon-${entry.icon}'));
+      item.append(kit.el('span', 'dq-icon dq-icon-${entry.icon}')
+        ..setAttribute('aria-hidden', 'true'));
     }
 
     final texts = kit.el('span', 'dq-office-menu-texts');
@@ -108,15 +125,54 @@ DomElement buildMenu(
     if (entry.enabled) {
       // Escolher um item fecha o menu ANTES de agir: a ação pode repaginar o
       // documento e mover o âncora debaixo do menu.
-      item.addEventListener('click', (event) {
-        event.preventDefault();
+      void activate() {
         controller.overlay.closeAll();
         controller.syncSelection();
         entry.onSelect?.call();
+      }
+
+      controls.add(item);
+      actions.add(activate);
+      item.addEventListener('click', (event) {
+        event.preventDefault();
+        activate();
       });
     }
     menu.append(item);
   }
+  menu.addEventListener('keydown', (event) {
+    if (event is! DomKeyboardEvent || event.isComposing || controls.isEmpty)
+      return;
+    final index = controls.indexWhere(controller.adapter.hasFocus);
+    int? next;
+    switch (event.key) {
+      case 'ArrowDown':
+        next = (index + 1) % controls.length;
+      case 'ArrowUp':
+        next = (index < 0 ? controls.length - 1 : index - 1) % controls.length;
+      case 'Home':
+        next = 0;
+      case 'End':
+        next = controls.length - 1;
+      case 'Enter':
+      case ' ':
+        if (index >= 0) {
+          event.preventDefault();
+          event.stopPropagation();
+          actions[index]();
+        }
+      case 'Escape':
+        event.preventDefault();
+        event.stopPropagation();
+        controller.overlay.closeAll();
+        controller.activeView.focus();
+    }
+    if (next != null) {
+      event.preventDefault();
+      event.stopPropagation();
+      controller.adapter.focus(controls[next]);
+    }
+  });
   return menu;
 }
 
@@ -130,11 +186,11 @@ OfficePopupHandle? openMenu(
   String? extraClass,
 }) {
   if (controller.overlay.closeGroup(group)) return null;
-  return controller.overlay.open(
-    group,
-    buildMenu(controller, entries, extraClass: extraClass),
-    anchor: anchor,
-  );
+  final menu = buildMenu(controller, entries, extraClass: extraClass);
+  final handle = controller.overlay.open(group, menu, anchor: anchor);
+  final first = menu.querySelector('button:not([disabled])');
+  if (first != null) controller.adapter.focus(first);
+  return handle;
 }
 
 /// Abre um menu em coordenadas de tela (menu de contexto).
@@ -147,13 +203,17 @@ OfficePopupHandle openMenuAt(
   String? extraClass,
 }) {
   controller.overlay.closeAll();
-  return controller.overlay.open(
+  final menu = buildMenu(controller, entries, extraClass: extraClass);
+  final handle = controller.overlay.open(
     group,
-    buildMenu(controller, entries, extraClass: extraClass),
+    menu,
     placement: OfficePopupPlacement.atPoint,
     x: x,
     y: y,
   );
+  final first = menu.querySelector('button:not([disabled])');
+  if (first != null) controller.adapter.focus(first);
+  return handle;
 }
 
 /// Botão da ribbon que ABRE um menu (com a setinha do Word).
@@ -165,6 +225,7 @@ DomElement menuButton(
   List<OfficeMenuEntry> Function() entries, {
   String? icon,
   String? extraClass,
+  bool showLabel = false,
 }) {
   final kit = OfficeDomKit(controller.adapter);
   final wrap = kit.el(
@@ -177,7 +238,8 @@ DomElement menuButton(
     // de agora, não o de quando a ribbon foi montada.
     () => openMenu(controller, group, wrap, entries(), extraClass: null),
     icon: icon,
-    extraClass: 'dq-office-btn-menu',
+    extraClass: 'dq-office-btn-menu'
+        '${showLabel || (extraClass?.contains('dq-office-menuwrap-big') ?? false) ? ' dq-office-btn-labeled' : ''}',
   );
   wrap.append(button);
   return wrap;

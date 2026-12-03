@@ -16,6 +16,7 @@ import '../office/snapshot.dart';
 import '../office/style_catalog.dart';
 import '../state/index.dart';
 import '../view/editor_view.dart';
+import 'document_history.dart';
 import 'header_footer.dart';
 import 'overlay.dart';
 import 'text_box_session.dart';
@@ -62,6 +63,9 @@ abstract interface class OfficeWordController {
   /// enquanto ele está sendo editado, sem que a régua vertical passe a
   /// acompanhar um documento de uma linha.
   OfficeEditorView get activeView;
+
+  /// Ordem de desfazer/refazer compartilhada pelo corpo e pelas regiões.
+  OfficeDocumentHistory get documentHistory;
 
   /// A sessão de edição de cabeçalho/rodapé (F6). Sempre existe; pergunte
   /// [OfficeHeaderFooterSession.isActive] antes de reagir a ela.
@@ -134,22 +138,13 @@ abstract interface class OfficeWordController {
   /// recomposição nenhuma.
   Future<int> loadDocumentFonts();
 
-  /// Os estilos DO DOCUMENTO aberto (F8), ou null quando não há um pacote de
-  /// origem — documento novo, ou Delta do Quill, que não tem `styles.xml`.
-  ///
-  /// A galeria da Página Inicial é construída daqui; sem catálogo ela cai nos
-  /// quatro cartões fixos (Normal/Título 1–3), que é o comportamento
-  /// histórico e continua correto para um documento sem estilos nomeados.
+  /// Catálogo do documento aberto, incluindo o catálogo inicial de novos
+  /// documentos. Controladores externos podem não fornecer um catálogo.
   OfficeStyleCatalog? get styleCatalog;
 
-  /// Avisa que o CATÁLOGO mudou sem que o documento mudasse — renomear um
-  /// estilo, tirá-lo da galeria.
-  ///
-  /// Existe separado de [dispatch] porque essas duas operações não produzem
-  /// transação: sem um aviso explícito a galeria continuaria mostrando o
-  /// nome antigo até a próxima troca de aba, e o botão Salvar não saberia
-  /// que há algo novo para gravar no `styles.xml`.
-  void styleCatalogChanged();
+  /// Registra a alteração do catálogo junto com os parágrafos afetados no
+  /// mesmo evento de histórico. Sem transação, registra uma ação de galeria.
+  void styleCatalogChanged({Transaction? transaction});
 
   /// Rola o viewport até a seleção corrente, se ela estiver fora dele.
   ///
@@ -176,8 +171,9 @@ abstract interface class OfficeWordController {
   /// Duplicar em vez de inventar uma geometria é o que faz a quebra ser
   /// invisível até o usuário mudar algo — igual ao Word. Quem marca o bloco
   /// com `style.sectionBreak` é a ação da ribbon; sem esta entrada
-  /// correspondente em `sections` o compositor ignoraria a marca.
-  void insertSectionAfterSelection();
+  /// correspondente em `sections` o compositor ignoraria a marca. A transação
+  /// opcional permite gravar a quebra e sua configuração no mesmo undo.
+  void insertSectionAfterSelection({Transaction? transaction});
 
   /// Substitui o documento aberto (Abrir DOCX/Delta na aba Arquivo).
   ///
@@ -269,7 +265,7 @@ final class OfficeDomKit {
   }
 
   /// Botão da ribbon. Com [icon], o botão exibe a classe `dq-icon-<icon>`
-  /// do stylesheet de ícones e o TEXTO vira fallback: o CSS de ícones o
+  /// da fonte de ícones e o TEXTO vira fallback: o CSS de ícones o
   /// esconde quando o ícone existe, e sem o stylesheet o texto aparece —
   /// o consumidor pode trocar (ou omitir) o asset de ícones livremente.
   DomElement button(String text, String title, void Function() action,
@@ -280,7 +276,8 @@ final class OfficeDomKit {
     button.setAttribute('title', title);
     button.setAttribute('aria-label', title);
     if (icon != null) {
-      button.append(el('span', 'dq-icon dq-icon-$icon'));
+      button.append(el('span', 'dq-icon dq-icon-$icon')
+        ..setAttribute('aria-hidden', 'true'));
       final label = el('span', 'dq-office-btn-text');
       label.appendText(text);
       button.append(label);

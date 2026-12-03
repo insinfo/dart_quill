@@ -21,6 +21,7 @@ import 'package:html/dom.dart' as h;
 import 'package:html/parser.dart' as html_parser;
 
 import '../model/index.dart';
+import '../office/text_box_identity.dart';
 
 /// O atributo que carrega o recorte serializado no HTML copiado.
 const String officeSliceAttribute = 'data-dq-office-slice';
@@ -125,7 +126,20 @@ class OfficeClipboard {
     final raw = holder?.attributes[officeSliceAttribute];
     if (raw == null || raw.isEmpty) return null;
     try {
-      return Slice.fromJSON(schema, jsonDecode(raw));
+      final decoded = jsonDecode(raw);
+      void clearIdentity(dynamic value) {
+        if (value is Map) {
+          if (value['type'] == 'textBox' && value['attrs'] is Map) {
+            (value['attrs'] as Map).remove(officeTextBoxId);
+          }
+          for (final child in value.values.toList()) clearIdentity(child);
+        } else if (value is List) {
+          for (final child in value) clearIdentity(child);
+        }
+      }
+
+      clearIdentity(decoded);
+      return Slice.fromJSON(schema, decoded);
     } catch (_) {
       // Recorte de outra versão do schema, ou corrompido pelo caminho: cai
       // para a interpretação de HTML em vez de falhar a colagem inteira.
