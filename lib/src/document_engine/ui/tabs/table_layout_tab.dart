@@ -434,6 +434,21 @@ DomElement _cellAlignmentGroup(RibbonContext ctx) {
     void refresh() {
       final scope = ops.tableFormatScope(c.activeView.state);
       var selected = scope != null && scope.cells.isNotEmpty;
+      // Mixed directions have no single visual axis; use the neutral
+      // horizontal preview until the selection has a common direction.
+      final directions = <String>{};
+      for (final cell in scope?.cells ?? <OfficeTableCell>[]) {
+        final word = cell.node.attrs['word'];
+        final direction = word is Map ? word['textDirection'] : null;
+        directions.add(direction == 'tbRl' || direction == 'btLr'
+            ? direction as String : 'lrTb');
+      }
+      final direction = directions.length == 1 ? directions.single : 'lrTb';
+      final (iconVertical, iconHorizontal) =
+          ops.cellLogicalAlignment(vertical, horizontal, direction);
+      icon.setAttribute('data-vertical', iconVertical);
+      icon.setAttribute('data-horizontal', iconHorizontal);
+      icon.setAttribute('data-text-direction', direction);
       if (scope != null) {
         for (final cell in scope.cells) {
           final presentation = cell.node.attrs['cell'];
@@ -471,10 +486,12 @@ DomElement _cellAlignmentGroup(RibbonContext ctx) {
       c.dispatch(closeHistory(c.activeView.state.tr));
       c.activeView.focus();
     }
-  }, extraClass: 'dq-office-btn-labeled'));
+  }, extraClass: 'dq-office-btn-labeled dq-office-btn-big',
+      icon: 'cell-text-direction'));
   extras.append(kit.button('Margens da Célula', 'Margens internas da célula (w:tcMar)', () {
     c.syncSelection();
     openTablePropertiesDialog(c, initialGroup: officeCellTab);
-  }, extraClass: 'dq-office-btn-labeled'));
+  }, extraClass: 'dq-office-btn-labeled dq-office-btn-big',
+      icon: 'cell-margins'));
   return kit.group('Alinhamento', [kit.row([grid, extras])]);
 }

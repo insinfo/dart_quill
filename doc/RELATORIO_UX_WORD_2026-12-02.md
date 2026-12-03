@@ -2752,6 +2752,30 @@ A regressão nova verifica seleção estrutural, cópia das duas células, Delet
 
 A equivalência da primeira seleção e das operações acima não encerra todo o fluxo. Ao continuar a sequência com Shift+← após Shift+→, o Word selecionou a tabela inteira nesta amostra com orientações mistas; essa extensão sucessiva ainda precisa ser modelada e testada no editor. A aparência da seleção continua diferente: o editor usa o preenchimento retangular existente, e a barra flutuante de texto ainda aparece após a seleção por teclado. Seleções interiores que não abrangem linhas/colunas inteiras e mesclagens verticais exigem comparação adicional da exclusão; a operação atual conserva sua grade ao limpar. As demais pendências das rodadas anteriores permanecem abertas.
 
+
+## Rodada 93 — ícones contextuais no grupo Alinhamento
+
+### UX-205 — os ícones não acompanhavam a direção do texto da célula
+
+A referência do Word registrada em `word-tabela-texto-vertical.png` mostra os nove ícones de alinhamento com linhas verticais quando o texto da célula está girado. No editor, as linhas permaneciam horizontais. Além disso, Direção do Texto e Margens da Célula eram botões apenas textuais, apesar de a fonte do projeto já conter os dois pictogramas.
+
+Os nove ícones agora acompanham as orientações horizontal, 90° e 270°. A conversão de alinhamento compensa a rotação para manter a posição física indicada pelo comando: superior esquerdo continua superior esquerdo. Direção do Texto e Margens da Célula passaram a usar os pictogramas existentes, com ícone acima do rótulo e disposição lado a lado. As duas classes foram incluídas no gerador de CSS da fonte, sem adicionar imagens rasterizadas.
+
+### Validação na interface
+
+Importei a amostra temporária com três células no editor e abri Tabela Layout → Alinhamento recolhido. Verifiquei os ícones com texto a 90°, alterei para 270° e depois para horizontal. O painel preservou os comandos e o estado ativo. O botão Margens da Célula abriu Propriedades da Tabela na aba Célula, com os valores existentes; cancelei o diálogo e fechei a aba de teste.
+
+![Alinhamento contextual com texto a 90°](screenshots/ux-2026-12-02/icones-alinhamento-90.png)
+![Alinhamento contextual com texto a 270°](screenshots/ux-2026-12-02/icones-alinhamento-270.png)
+
+### Regressões e limites
+
+A regressão de direção de texto foi ampliada para medir os ícones efetivamente visíveis, abrindo o grupo quando recolhido. Ela verifica a orientação das linhas, as posições físicas dos cantos e a presença dos dois pictogramas. Também mantém a cobertura de edição, alinhamento, desfazer/refazer e exportação DOCX. O teste de recolhimento dos grupos passou nas larguras de 2.000, 800, 420 e 600 pixels.
+
+**792 testes passaram nesta rodada: 578 testes VM de interface e 214 Chrome.** Análise estática de `lib`, `test` e `example/office_editor` sem problemas. O verificador confirmou 131 classes do editor e os assets da fonte. Logs: `/tmp/dq93_units.log`, `/tmp/dq93_browser.log`, `/tmp/dq93_analyze.log`; validação focada em `/tmp/dq93_focused.log`. As demais suítes VM da rodada 92 não foram repetidas para esta alteração visual.
+
+A aparência ainda não é idêntica em cada pixel ao Word. Para uma seleção com direções diferentes, o editor usa ícones horizontais como apresentação neutra; esse caso ainda exige comparação específica com o Word. Permanecem as pendências de seleção, navegação, paginação e outros modos da faixa registradas nas rodadas anteriores.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

@@ -42,6 +42,8 @@ const icons = <String>[
   'border-style',
   'border-top',
   'caption',
+  'cell-margins',
+  'cell-text-direction',
   'change-case',
   'clearstyle',
   'close',

@@ -1283,10 +1283,37 @@ void main() {
       if (tab.textContent == 'Tabela Layout') tab.click();
     }
     for (final direction in ['tbRl', 'btLr', 'lrTb']) {
+      final trigger = nativeHost.querySelector('[title="Expandir Alinhamento"]') as web.HTMLElement?;
+      if (trigger != null && trigger.getBoundingClientRect().width > 0 &&
+          nativeHost.querySelector('.dq-office-ribbon-group-panel') == null) {
+        trigger.click();
+      }
       final before = editor.state.doc;
       (nativeHost.querySelector('[title="Direção do Texto"]')! as web.HTMLElement).click();
       final after = editor.state.doc;
       expect(editor.state.selection.eq(selection), isTrue);
+      final icons = nativeHost.querySelectorAll('.dq-office-cell-align-icon');
+      expect(icons.length, 9);
+      for (var i = 0; i < icons.length; i++) {
+        final line = (icons.item(i)! as web.Element).querySelector('.dq-office-cell-align-lines > span')!;
+        final bounds = line.getBoundingClientRect();
+        expect(direction == 'lrTb' ? bounds.width > bounds.height : bounds.height > bounds.width, isTrue,
+            reason: 'alignment glyph follows the cell direction');
+      }
+      (double, double) iconCenter(int index) {
+        final icon = icons.item(index)! as web.Element;
+        final box = icon.getBoundingClientRect();
+        final line = icon.querySelector('.dq-office-cell-align-lines > span:nth-child(2)')!.getBoundingClientRect();
+        return (line.left + line.width / 2 - box.left, line.top + line.height / 2 - box.top);
+      }
+      expect(iconCenter(0).$1, lessThan(iconCenter(2).$1), reason: 'top-left remains physically left of top-right');
+      expect(iconCenter(0).$2, lessThan(iconCenter(6).$2), reason: 'top-left remains above bottom-left');
+      for (final name in ['cell-text-direction', 'cell-margins']) {
+        final icon = nativeHost.querySelector('.dq-icon-$name')!;
+        final content = web.window.getComputedStyle(icon, '::before').content;
+        expect(content, isNot(anyOf('none', 'normal', '""')));
+        expect(icon.getBoundingClientRect().width, greaterThan(0));
+      }
       for (var i = 0; i < 2; i++) {
         expect(after.child(0).child(0).child(i).attrs['word']['textDirection'], direction);
         final cell = nativeHost.querySelectorAll('[role="cell"]').item(i)! as web.Element;

@@ -74,6 +74,8 @@
 .dq-icon-border-style::before { content: "\e022"; }
 .dq-icon-border-top::before { content: "\e023"; }
 .dq-icon-caption::before { content: "\e024"; }
+.dq-icon-cell-margins::before { content: "\e025"; }
+.dq-icon-cell-text-direction::before { content: "\e026"; }
 .dq-icon-change-case::before { content: "\e028"; }
 .dq-icon-clearstyle::before { content: "\e035"; }
 .dq-icon-close::before { content: "\e037"; }
