@@ -373,6 +373,67 @@ void main() {
     expect(nativeHost.querySelector('[title="Cabeçalho"]')!.getBoundingClientRect().width, greaterThan(0));
   });
 
+  test('Table Layout collapses whole groups and alignment popup preserves editing', () async {
+    mount(paragraphs: 1);
+    final doc = schema.node('doc', null, Fragment.from(schema.node('table',
+        {'colWidths': [3000, 3000]}, Fragment.from(schema.node('tableRow', null,
+            Fragment.from([for (final text in ['Alfa', 'Beta']) schema.node('tableCell', null,
+                Fragment.from(schema.node('paragraph', null, Fragment.from(schema.text(text)))))]))))));
+    editor.openDocument(doc);
+    final map = OfficeTableMap.of(doc, 0);
+    editor.view.dispatch(editor.state.tr..setSelection(CellSelection.create(doc,
+        map.cells.first.pos, map.cells.last.pos, map.cells.map((c) => c.pos).toList())));
+    editor.view.focus();
+    final selection = editor.state.selection;
+    final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+    for (var i = 0; i < tabs.length; i++) {
+      final tab = tabs.item(i)! as web.HTMLElement;
+      if (tab.textContent == 'Tabela Layout') tab.click();
+    }
+    for (final width in [2000, 800, 420, 2000, 600]) {
+      nativeHost.style.width = '${width}px';
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      final collapsed = nativeHost.querySelectorAll('.dq-office-ribbon-group-collapsed').length;
+      if (width == 2000) expect(collapsed, 0);
+      if (width <= 800) expect(collapsed, greaterThan(1));
+      expect(nativeHost.querySelectorAll('.dq-office-cell-align-button').length, 9);
+      expect(editor.state.selection.eq(selection), isTrue);
+    }
+    final trigger = nativeHost.querySelector('[title="Expandir Alinhamento"]')! as web.HTMLElement;
+    expect(trigger.getBoundingClientRect().width, greaterThan(0));
+    trigger.click();
+    var panel = nativeHost.querySelector('.dq-office-ribbon-group-panel')!;
+    expect(panel.querySelectorAll('.dq-office-cell-align-button').length, 9);
+    expect(panel.getBoundingClientRect().width, lessThanOrEqualTo(600));
+    expect(web.document.activeElement, panel.querySelector('.dq-office-cell-align-button'));
+    key('Escape');
+    expect(nativeHost.querySelector('.dq-office-ribbon-group-panel'), isNull);
+    expect(web.document.activeElement, trigger);
+    expect(editor.state.doc.eq(doc), isTrue);
+    trigger.click();
+    panel = nativeHost.querySelector('.dq-office-ribbon-group-panel')!;
+    (panel.querySelector('[title="Alinhar à Parte Inferior Direita"]')! as web.HTMLElement).click();
+    expect(nativeHost.querySelector('.dq-office-ribbon-group-panel'), isNull);
+    expect(editor.state.selection.eq(selection), isTrue);
+    final aligned = editor.state.doc;
+    for (var i = 0; i < 2; i++) {
+      final cell = aligned.child(0).child(0).child(i);
+      expect(cell.attrs['word']['vAlign'], 'bottom');
+      expect(cell.child(0).attrs['align'], 'right');
+    }
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(doc), isTrue);
+    key('y', ctrl: true);
+    expect(editor.state.doc.eq(aligned), isTrue);
+    trigger.click();
+    nativeHost.style.width = '2000px';
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(nativeHost.querySelector('.dq-office-ribbon-group-panel'), isNull);
+    expect(nativeHost.querySelectorAll('.dq-office-cell-align-button').length, 9);
+    expect(nativeHost.querySelector('[title="Alinhar à Parte Inferior Direita"]')!
+        .getAttribute('aria-pressed'), 'true');
+  });
+
   test('Layout keeps paragraph measurements visible and scrollable at narrow widths', () async {
     mount(paragraphs: 1);
     final before = editor.state.doc;

@@ -2588,6 +2588,32 @@ Três regressões VM verificam padrão/herança/exceções, cópia externa com a
 
 Ainda não há resolução de folhas CSS externas/classes nem reprodução de alinhamento por baseline ou deslocamentos percentuais. Esta correção cobre topo, centro e base e não certifica todas as regras de cascata CSS ou a totalidade da colagem de tabelas do Word.
 
+## Rodada 87 — grupos responsivos de Tabela Layout
+
+### UX-199 — grupos da faixa contextual não se recolhiam
+
+A pendência registrada na rodada 84 era o grupo Alinhamento permanecer expandido, embora o Word o apresentasse como um botão com menu quando faltava espaço. A infraestrutura responsiva do editor já recolhia Fonte/Parágrafo e Cabeçalho e Rodapé, mas não incluía nenhum grupo de Tabela Layout. Nessa aba, todos os comandos permaneciam expandidos e dependiam da rolagem horizontal.
+
+Tabela Layout agora recolhe progressivamente Dados, Alinhamento, Tamanho da Célula, Mesclar, Linhas e Colunas e Tabela, conforme a largura medida no contêiner do editor. Cada botão abre os controles reais do grupo, preservando eventos, seleção, valores e estados ativos. As setas continuam disponíveis quando nem todos os grupos recolhidos cabem. Ao ampliar a janela, os controles retornam à faixa, sem duplicação.
+
+O menu Alinhamento conserva os nove comandos. Escolher um deles fecha o painel e devolve o foco ao documento, permitindo desfazer/refazer imediatamente. Escape fecha sem alterar a tabela e retorna o foco ao botão de expansão.
+
+Referência visual do Word já inspecionada na rodada 84:
+
+![Word: Alinhamento recolhido](screenshots/ux-2026-12-02/word-alinhamento-nove-posicoes.png)
+![Editor: grupos recolhidos em 800 pixels](screenshots/ux-2026-12-02/tabela-ribbon-alinhamento-800.png)
+![Editor: acesso por setas e menu em 420 pixels](screenshots/ux-2026-12-02/tabela-ribbon-alinhamento-420.png)
+
+### Validação e limites
+
+**1.230 testes passaram: 1.021 VM e 209 Chrome.** Análise estática sem problemas; verificação de ícones e assets passou. Logs: `/tmp/dq87_units.log`, `/tmp/dq87_browser.log`, `/tmp/dq87_analyze.log`, `/tmp/dq87_icons.log` e `/tmp/dq87_focused_browser.log`.
+
+A nova regressão Chrome percorre 2.000, 800, 420, 2.000 e 600 pixels, verifica recolhimento/restauração, nove controles únicos, seleção de células preservada, foco, Escape, aplicação de inferior direito e desfazer/refazer. Também amplia a janela com o menu aberto e verifica sua restauração sem perda do estado ativo.
+
+O teste manual no navegador usou 800 e 420 pixels. Em 420, a seta à direita revelou Alinhamento/Dados; o painel ficou dentro da janela e refletiu inferior direito como opção ativa depois da aplicação. A largura temporária foi restaurada e a aba de teste encerrada. A comparação desta rodada utilizou a referência do Word já registrada, sem abrir ou modificar documentos do usuário.
+
+A sequência de recolhimento usa as dimensões e os grupos atualmente disponíveis no editor; não foi certificada uma correspondência pixel a pixel com todos os estados do Word. Direção do Texto permanece pendente, assim como as demais diferenças de conteúdo e apresentação da faixa registradas no relatório.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

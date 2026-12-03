@@ -449,6 +449,7 @@ DomElement _cellAlignmentGroup(RibbonContext ctx) {
       if (ops.setCellContentAlignment(c.activeView.state, c.dispatch,
           vertical, horizontal)) {
         c.dispatch(closeHistory(c.activeView.state.tr));
+        c.overlay.closeGroup('ribbon:group');
         c.activeView.focus();
       }
     }, extraClass: 'dq-office-cell-align-button');
