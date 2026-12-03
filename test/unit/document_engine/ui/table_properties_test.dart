@@ -351,8 +351,46 @@ void main() {
               columnWidthTwips: 2000, projectedColumnWidths: widths));
       expect(officeTableColumnWidths(composeOf(state.doc), 0, columns: 3),
           [2000, ...widths.skip(1)]);
-      expect(state.doc.child(0).attrs['word']['layout'], 'fixed');
+      expect(state.doc.child(0).attrs['word']['layout'], 'autofit');
     });
+
+    for (final mode in ['implicit', 'content', 'percent', 'fixed']) {
+      for (final dialog in [false, true]) {
+        test('manual width keeps AutoFit=$mode and projected neighbors dialog=$dialog', () {
+          const setup = PageSetupTwips();
+          final doc = tableDoc(tableAttrs: {
+            'colWidths': [400, 400, 400],
+            'word': {
+              if (mode != 'implicit') 'layout': mode == 'fixed' ? 'fixed' : 'autofit',
+              'width': {'type': mode == 'percent' ? 'pct' : 'auto',
+                'value': mode == 'percent' ? 2500 : 0},
+            },
+          });
+          var state = caretIn(doc, 0, 0);
+          List<int> widths() => officeTableColumnWidths(composeOf(state.doc), 0, columns: 3);
+          final original = widths();
+          void resize(int width) {
+            final projected = widths();
+            state = run(state, (s, dispatch) => dialog
+                ? ops.applyTableProperties(s, dispatch,
+                    columnWidthTwips: width, projectedColumnWidths: projected,
+                    availableTwips: setup.contentWidthTwips)
+                : ops.setTableColumnWidth(s, dispatch,
+                    tablePos: 0, columnIndex: 0, widthTwips: width,
+                    projectedWidths: projected, availableTwips: setup.contentWidthTwips));
+          }
+          resize(2400);
+          expect(widths().first, closeTo(2400, 2));
+          expect(widths().skip(1), orderedEquals(original.skip(1)));
+          resize(400);
+          expect(widths().first, mode == 'fixed' ? 400 : greaterThan(400));
+          expect(widths().skip(1), orderedEquals(original.skip(1)));
+          final word = state.doc.child(0).attrs['word'] as Map;
+          expect(word['layout'], mode == 'fixed' ? 'fixed' : 'autofit');
+          if (mode == 'percent') expect(word['width']['type'], 'pct');
+        });
+      }
+    }
 
     test('content fit preserves words under limited available width', () {
       final doc = schema.node(
@@ -486,7 +524,7 @@ void main() {
       expect(composed[2] / composed[0], closeTo(1, 0.01));
     });
 
-    test('window fit follows page changes and explicit width freezes projected grid', () {
+    test('window fit follows page changes and manual width preserves projected grid', () {
       const portrait = PageSetupTwips();
       final landscape = portrait.copyWith(widthTwips: portrait.heightTwips, heightTwips: portrait.widthTwips);
       final doc = tableDoc(tableAttrs: {'colWidths': [1000, 2000, 1000]});

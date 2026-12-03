@@ -276,6 +276,7 @@ DomElement _columnWidthSpinner(RibbonContext ctx) {
         tablePos: current.map.tablePos,
         columnIndex: current.column,
         widthTwips: twips,
+        availableTwips: officeTableAvailableWidth(c.activeView.pageGraph, current.map.tablePos),
         projectedWidths: officeTableColumnWidths(
             c.activeView.pageGraph, current.map.tablePos,
             columns: current.map.columns),

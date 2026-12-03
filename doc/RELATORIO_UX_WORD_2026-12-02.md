@@ -3268,6 +3268,36 @@ Quatro novos testes de composição cobrem crescimento por palavras, preservaç�
 
 Esta rodada não comprova paridade completa de AutoAjuste: crescimento além das margens, exceções por linha, tabelas flutuantes, RTL e todas as combinações de mesclagem continuam exigindo comparação. A hipótese de largura mínima para conteúdo aninhado percentual também merece ampliar as amostras para palavras maiores que a célula externa.
 
+## Rodada 111 — redimensionamento manual preserva AutoAjuste
+
+### UX-229 — mudar uma coluna desativava o AutoAjuste — corrigido
+
+Comparei o marcador de coluna da régua do Word usando a amostra percentual da rodada anterior. Aumentei a primeira coluna e depois solicitei uma largura menor que a palavra **CABECALHO**. O Word manteve a palavra inteira e limitou a redução à largura mínima do conteúdo. O DOCX salvo confirmou que a tabela continuava em AutoAjuste (sem `tblLayout=fixed`) e conservava a largura percentual.
+
+O editor convertia tabelas de AutoAjuste ao Conteúdo ou à Janela para largura fixa ao alterar uma coluna. Isso permitia quebrar a palavra em fragmentos e impedia que a coluna acompanhasse futuras necessidades do conteúdo. Alterações pela régua, borda, campo **Largura** e diálogo de propriedades agora gravam uma largura preferida sem desativar AutoAjuste. O comando explícito **Largura Fixa da Coluna** continua disponível e permanece fixo.
+
+Nos controles da interface, a referência para recalcular uma largura percentual é a área que contém a tabela: página/coluna ou célula externa, usando o grafo da região ativa. A API de operações aceita essa referência como argumento opcional; chamadas externas que não a informem passam a usar largura preferida absoluta, preservando AutoAjuste.
+
+### UX-230 — alterar uma coluna podia restaurar a grade antiga das vizinhas — corrigido
+
+O AutoAjuste implícito do Word também pode produzir larguras diferentes de `tblGrid`. A edição manual agora começa pelas larguras projetadas nesses casos, preservando as colunas vizinhas. Antes, apenas os modos explícitos de AutoAjuste eram reconhecidos como dinâmicos.
+
+### Verificação no navegador e no Word
+
+Abri no editor a amostra salva pelo Word, selecionei a primeira célula e usei **Tabela Layout → Largura** para solicitar 1 cm. A largura efetiva continuou em aproximadamente 2,99 cm, suficiente para **CABECALHO**, e o campo passou a refletir essa medida ao sair dele. As outras colunas não mudaram. Exportei pelo botão DOCX e abri o resultado no Word desktop: as três colunas e as quebras de linha permaneceram equivalentes. Fechei a amostra e a aba temporária.
+
+![Largura manual respeitando o mínimo no editor](screenshots/ux-2026-12-02/editor-coluna-manual-autoajuste.png)
+
+![DOCX exportado reaberto no Word](screenshots/ux-2026-12-02/word-coluna-manual-exportada.png)
+
+### Validação e limites
+
+Oito regressões de unidade exercitam AutoAjuste implícito, explícito ao conteúdo, percentual e largura fixa, pelos caminhos de operação direta e propriedades. Verificam aumento, redução abaixo da palavra e preservação das vizinhas. Duas regressões Chrome usam o campo real da faixa, desfazer/refazer e exportação/reimportação DOCX. O teste anterior que esperava desativação automática foi atualizado para a regra observada no Word.
+
+**1.363 testes distintos passaram: 1.119 VM e 244 Chrome**, com execução serial das suítes Chrome. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq111_units.log`, `/tmp/dq111_browser_final.log`, `/tmp/dq111_analyze_final.log`. Os testes novos do campo numérico foram ajustados para emitir o evento nativo `change`; o helper de campos de texto tentava selecionar caracteres em um `input type=number`, operação não suportada pelo navegador.
+
+Esta rodada não confirma todos os gestos modificados por Shift/Alt, nem o comportamento de distribuir colunas com todas as combinações de mesclagem. A comparação nativa do marcador usou seu controle de acessibilidade, após o arrasto por coordenadas não produzir alteração confiável. O teste visual no editor usou o campo de largura; os caminhos de régua e borda compartilham a operação corrigida e continuam cobertos pelas regressões existentes.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

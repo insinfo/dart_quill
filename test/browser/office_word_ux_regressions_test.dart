@@ -1698,6 +1698,55 @@ void main() {
     expect(loaded.textContent, result.textContent);
   });
 
+  for (final percent in [false, true]) {
+    test('manual column spinner retains Word AutoFit percent=$percent across undo and DOCX', () {
+      mount(paragraphs: 1);
+      final doc = schema.node('doc', null, Fragment.from([
+        schema.node('table', {
+          'colWidths': [400, 400, 400],
+          'word': {'width': {'type': percent ? 'pct' : 'auto', 'value': percent ? 2500 : 0}},
+        }, Fragment.from([
+          schema.node('tableRow', null, Fragment.from([
+            for (var c = 0; c < 3; c++) schema.node('tableCell', null, Fragment.from([
+              schema.node('paragraph', {'style': {'family': 'Arial', 'sizePt': 12}},
+                  Fragment.from([schema.text('CABECALHO c$c')])),
+            ])),
+          ])),
+        ])),
+      ]));
+      editor.openDocument(doc);
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 4)));
+      editor.view.focus();
+      final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+      for (var i = 0; i < tabs.length; i++) {
+        final tab = tabs.item(i)! as web.HTMLElement;
+        if (tab.textContent == 'Tabela Layout') tab.click();
+      }
+      List<int> widths() => officeTableColumnWidths(editor.view.pageGraph, 0, columns: 3);
+      final before = widths();
+      final spinner = nativeHost.querySelector('input[title="Largura da coluna (cm)"]')! as web.HTMLInputElement;
+      spinner.focus();
+      spinner.value = '1';
+      spinner.dispatchEvent(web.Event('change', web.EventInit(bubbles: true)));
+      final after = widths();
+      expect(after.first, greaterThan(567));
+      expect(after.skip(1), orderedEquals(before.skip(1)));
+      expect(editor.state.doc.child(0).attrs['word']['layout'], 'autofit');
+      if (percent) expect(editor.state.doc.child(0).attrs['word']['width']['type'], 'pct');
+      final edited = editor.state.doc;
+      editor.view.focus();
+      key('z', ctrl: true);
+      expect(editor.state.doc.eq(doc), isTrue);
+      key('y', ctrl: true);
+      expect(editor.state.doc.eq(edited), isTrue);
+      final imported = OfficeDocxCodec(schema: schema).import(editor.exportDocx());
+      editor.openDocument(PMNode.fromJSON(schema, imported.snapshot.body));
+      for (var c = 0; c < 3; c++) expect(widths()[c], closeTo(after[c], 2));
+      expect(editor.state.doc.textContent, doc.textContent);
+      expect(editor.state.doc.child(0).attrs['word']['layout'], 'autofit');
+    });
+  }
+
   test('HTML minimum row grows with content while Word exact height stays fixed', () {
     mount(paragraphs: 1);
     editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));

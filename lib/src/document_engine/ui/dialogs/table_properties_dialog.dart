@@ -217,6 +217,7 @@ void openTablePropertiesDialog(
         },
         cellMargins: margins('cellMargin'),
         projectedColumnWidths: columnWidths,
+        availableTwips: officeTableAvailableWidth(controller.activeView.pageGraph, map.tablePos),
       );
     },
   ).open();

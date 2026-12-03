@@ -450,6 +450,9 @@ bool splitSelectedCell(
 /// colunas que a tabela NÃO declara: sem elas a grade sairia com zeros, e o
 /// compositor descarta entradas não positivas — o que empurraria a largura
 /// gravada para a coluna errada.
+/// [availableTwips] is the containing cell/page width. When supplied, manual
+/// resizing retains percentage table widths; otherwise it records an absolute
+/// preferred width. Neither path turns AutoFit into fixed layout.
 bool setTableColumnWidth(
   EditorState state,
   void Function(Transaction) dispatch, {
@@ -457,6 +460,7 @@ bool setTableColumnWidth(
   required int columnIndex,
   required int widthTwips,
   List<int> projectedWidths = const [],
+  int? availableTwips,
 }) {
   if (widthTwips <= 0) return false;
   final map = OfficeTableMap.of(state.doc, tablePos);
@@ -480,7 +484,7 @@ bool setTableColumnWidth(
   tr.setNodeMarkup(tablePos, null, {
     ...map.table.attrs,
     'colWidths': widths,
-    ..._fixedAutoFitAttrs(map.table, widths),
+    ..._manualTableWidthAttrs(map.table, widths, availableTwips: availableTwips),
   });
   dispatch(tr);
   return true;
@@ -520,9 +524,31 @@ bool applyTableColumnWidths(
 bool _dynamicTableWidth(PMNode table) {
   final word = table.attrs['word'];
   return word is Map &&
-      word['width'] is Map &&
-      (word['width']['type'] == 'pct' ||
-          (word['layout'] == 'autofit' && word['width']['type'] == 'auto'));
+      (word['layout'] != 'fixed' ||
+          (word['width'] is Map && word['width']['type'] == 'pct'));
+}
+
+// Moving a column changes its preferred size, not the table's AutoFit mode.
+// Word still protects unbroken words after a manual ruler adjustment.
+Map<String, dynamic> _manualTableWidthAttrs(PMNode table, List<int> widths,
+    {int? availableTwips}) {
+  final word = table.attrs['word'];
+  if (word is! Map || word['layout'] == 'fixed') {
+    return _fixedAutoFitAttrs(table, widths);
+  }
+  final total = widths.fold<int>(0, (sum, width) => sum + width);
+  final percent = word['width'] is Map && word['width']['type'] == 'pct' &&
+      availableTwips != null && availableTwips > 0;
+  return {
+    'word': {
+      ...Map<String, dynamic>.from(word),
+      'layout': 'autofit',
+      'width': {
+        'type': percent ? 'pct' : 'dxa',
+        'value': percent ? (total * 5000 / availableTwips).round() : total,
+      },
+    },
+  };
 }
 
 Map<String, dynamic> _fixedAutoFitAttrs(PMNode table, List<int> widths) {
@@ -912,6 +938,7 @@ bool applyTableProperties(
   String? cellVerticalAlign,
   Map<String, int>? cellMargins,
   List<int> projectedColumnWidths = const [],
+  int? availableTwips,
 }) {
   final scope = tableFormatScope(state);
   if (scope == null) return false;
@@ -931,13 +958,12 @@ bool applyTableProperties(
     final widths = _declaredColumnWidths(map, projectedColumnWidths);
     widths[columnIndex] = columnWidthTwips;
     patch.attrsOf(map.tablePos, map.table)['colWidths'] = widths;
-    if (_dynamicTableWidth(map.table)) {
+    final manual = _manualTableWidthAttrs(map.table, widths,
+        availableTwips: availableTwips);
+    if (manual['word'] is Map) {
+      final word = manual['word'] as Map;
       patch.mapOf(map.tablePos, map.table, 'word').addAll({
-        'layout': 'fixed',
-        'width': {
-          'type': 'dxa',
-          'value': widths.fold<int>(0, (sum, width) => sum + width)
-        },
+        'layout': word['layout'], 'width': word['width'],
       });
     }
     // Só as células DAQUELA coluna: reescrever o `w:tcW` das outras

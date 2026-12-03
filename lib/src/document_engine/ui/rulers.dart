@@ -675,6 +675,7 @@ class OfficeHorizontalRuler {
         tablePos: columnDrag.tablePos,
         columnIndex: columnDrag.columnIndex,
         widthTwips: _columnDragWidth(columnDrag, event.clientX),
+        availableTwips: officeTableAvailableWidth(controller.activeView.pageGraph, columnDrag.tablePos),
         projectedWidths: officeTableColumnWidths(
           controller.activeView.pageGraph,
           columnDrag.tablePos,

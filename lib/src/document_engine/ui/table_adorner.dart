@@ -336,11 +336,12 @@ class OfficeTableAdorner {
       tablePos: drag.tablePos,
       columnIndex: drag.columnIndex,
       widthTwips: width,
+      availableTwips: officeTableAvailableWidth(controller.activeView.pageGraph, drag.tablePos),
       // A grade das colunas que a tabela não declara vem da PROJEÇÃO: sem
       // ela sobrariam zeros no `w:tblGrid`, e o compositor descarta entradas
       // não positivas — a largura acabaria na coluna errada.
       projectedWidths: officeTableColumnWidths(
-        controller.view.pageGraph,
+        controller.activeView.pageGraph,
         drag.tablePos,
         columns: OfficeTableMap.of(state.doc, drag.tablePos).columns,
       ),
