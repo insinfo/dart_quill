@@ -1086,6 +1086,71 @@ void main() {
     expect(field('splitRows').value, '1');
   });
 
+
+  for (final mode in ['convertTabs', 'convertParagraphs', 'convertCommas', 'convertOther']) {
+    test('Convert Table to Text dialog $mode preserves marks, selection and DOCX', () async {
+      mount(paragraphs: 1);
+      editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+      editor.view.focus();
+      final data = web.DataTransfer()..setData('text/html',
+          '<table border="1"><tr><td><p><b>Alfa</b></p><p>Segundo</p></td><td>Beta</td></tr>'
+          '<tr><td>Gama</td><td>Delta</td></tr></table>');
+      web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste',
+          web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: data)));
+      editor.openDocument(PMNode.fromJSON(schema,
+          OfficeDocxCodec(schema: schema).import(editor.exportDocx()).snapshot.body));
+      final original = editor.state.doc;
+      var position = 0;
+      original.descendants((node, pos, parent, index) {
+        if (node.isText && node.text == 'Alfa') position = pos;
+        return true;
+      });
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(original, position)));
+      editor.view.focus();
+      final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+      for (var i = 0; i < tabs.length; i++) {
+        final tab = tabs.item(i)! as web.HTMLElement;
+        if (tab.textContent == 'Tabela Layout') tab.click();
+      }
+      void open() => (nativeHost.querySelector('[title="Converter tabela em texto"]')! as web.HTMLElement).click();
+      open();
+      expect(field('convertTabs').checked, isTrue);
+      expect(field('convertNested').disabled, isTrue);
+      key('Escape');
+      expect(editor.state.doc.eq(original), isTrue);
+      open();
+      if (mode == 'convertOther') {
+        input(field('convertOtherText'), '##');
+        expect(field('convertOther').checked, isTrue);
+        key('Enter');
+        expect(nativeHost.querySelector('[role="alert"]')!.textContent, contains('único caractere'));
+        input(field('convertOtherText'), '|');
+      } else {
+        field(mode).click();
+      }
+      key('Enter');
+      expect(nativeHost.querySelector('[role="dialog"]'), isNull);
+      expect(nativeHost.querySelector('[role="table"]'), isNull);
+      final result = editor.state.doc;
+      String plain(PMNode node) => node.textBetween(0, node.content.size,
+          blockSeparator: '\n', leafText: (node) => node.type.name == 'tab' ? '\t' : '');
+      final separator = switch (mode) {
+        'convertParagraphs' => '\n', 'convertCommas' => '; ', 'convertOther' => '|', _ => '\t',
+      };
+      expect(plain(result).trim(), 'Alfa\nSegundo${separator}Beta\nGama${separator}Delta');
+      expect(result.child(0).child(0).marks.any((mark) => mark.type.name == 'bold'), isTrue);
+      expect(editor.state.selection.empty, isFalse);
+      key('z', ctrl: true);
+      expect(editor.state.doc.eq(original), isTrue);
+      key('y', ctrl: true);
+      expect(editor.state.doc.eq(result), isTrue);
+      final loaded = PMNode.fromJSON(schema,
+          OfficeDocxCodec(schema: schema).import(await editor.exportDocxAsync()).snapshot.body);
+      expect(plain(loaded).trim(), plain(result).trim());
+      expect(loaded.child(0).child(0).marks.any((mark) => mark.type.name == 'bold'), isTrue);
+    });
+  }
+
   test('nested tables render, navigate and retain content in DOCX', () {
     mount(paragraphs: 1);
     editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));

@@ -430,7 +430,7 @@ class OfficeDialog {
     }
     if (field.disabled) input.setAttribute('disabled', '');
     input.setAttribute('data-field', field.key);
-    input.addEventListener(field.kind == 'number' ? 'input' : 'change',
+    input.addEventListener(field.kind == 'number' || field.kind == 'text' ? 'input' : 'change',
         (_) => onFieldChanged?.call(field.key));
     _inputs[field.key] = input;
     wrap.append(input);

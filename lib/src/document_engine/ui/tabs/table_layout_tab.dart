@@ -15,6 +15,7 @@ import '../../history/history.dart' show closeHistory;
 import '../controller.dart';
 import '../dialogs/table_properties_dialog.dart';
 import '../dialogs/split_cells_dialog.dart';
+import '../dialogs/table_to_text_dialog.dart';
 import '../menu.dart';
 import '../ribbon.dart';
 import '../table_geometry.dart';
@@ -166,6 +167,11 @@ List<DomElement> buildTableLayoutTab(RibbonContext ctx) {
     kit.group('Dados', [
       kit.row([
         _repeatHeaderButton(ctx),
+      ]),
+      kit.row([
+        kit.button('Converter em Texto', 'Converter tabela em texto',
+            () => run(() => openTableToTextDialog(c)),
+            extraClass: 'dq-office-btn-labeled', icon: 'table-to-text'),
       ]),
     ]),
   ];

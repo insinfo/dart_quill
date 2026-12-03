@@ -2326,6 +2326,33 @@ Cinco novas regressões Chrome cobrem seleção de linha e de retângulo, ambos 
 
 A tabela HTML colada no Word tinha larguras automáticas diferentes das calculadas pelo editor; por isso esta rodada certifica os padrões do diálogo e a distribuição estrutural observada, não igualdade de todas as larguras. Permanecem pendentes padrões para seleções com mesclagens irregulares e grades heterogêneas, limites máximos específicos de linhas e colunas, regras de alturas exatas e todas as combinações de conteúdo aninhado. O resultado sem mesclagem prévia tem cobertura no editor e no DOCX, mas a comparação nativa desta rodada concentrou-se nos estados do diálogo e no resultado com mesclagem prévia.
 
+## Rodada 78 — Converter Tabela em Texto (03/12/2026)
+
+### UX-187 — comando de conversão ausente na guia contextual
+
+Adicionado **Converter em Texto** ao grupo Dados de Tabela Layout, usando o ícone vetorial `table-to-text` já existente. O diálogo oferece Marcas de Parágrafo, Tabulações, Vírgulas, Outro caractere e Converter tabelas aninhadas. Tabulações é o padrão; Cancelar/Escape não modifica o documento, Enter confirma e um separador personalizado inválido mantém o diálogo aberto com uma mensagem. Digitar o caractere personalizado seleciona automaticamente “Outro”.
+
+A comparação nativa mostrou que, na instalação portuguesa usada nesta auditoria, a opção rotulada “Vírgulas” produz **ponto e vírgula seguido de espaço** (`; `). O comando acompanha esse resultado observado; outras configurações regionais ainda exigem parametrização. O caractere personalizado aceita um único grafema.
+
+A conversão conserva os blocos internos das células e as marcas dos runs. Por exemplo, a célula com **Alfa** e um segundo parágrafo `Segundo`, seguida da célula `Beta`, vira `Alfa` em um parágrafo e `Segundo\tBeta` no seguinte. Cada linha da tabela termina em uma quebra de parágrafo. O texto resultante fica selecionado, como no Word, e a conversão tem desfazer/refazer atômico.
+
+Com o cursor em uma célula, ou uma única célula selecionada numa tabela com várias colunas, o Word observado converte a tabela inteira. Uma seleção de linhas completas converte apenas essas linhas e mantém as demais como tabela; o editor agora faz o mesmo, inclusive conservando tabelas antes e depois do trecho convertido. Converter uma tabela interna atua na tabela mais profunda que contém a seleção. A opção de tabelas aninhadas transforma seu conteúdo recursivamente ou conserva os blocos de tabela, conforme escolhida.
+
+![Word: opções da conversão](screenshots/ux-2026-12-02/word-converter-tabela-dialogo.png)
+![Word: texto convertido com tabulações](screenshots/ux-2026-12-02/word-converter-tabela-texto.png)
+![Editor: diálogo de conversão](screenshots/ux-2026-12-02/converter-tabela-dialogo.png)
+![Editor: conversão com formatação preservada](screenshots/ux-2026-12-02/converter-tabela-texto.png)
+![Editor: conversão apenas da primeira linha](screenshots/ux-2026-12-02/converter-tabela-parcial.png)
+![DOCX da conversão parcial aberto no Word](screenshots/ux-2026-12-02/word-converter-tabela-docx.png)
+
+### Validação e limites
+
+**1.164 testes passaram: 974 VM e 190 Chrome.** Análise estática sem problemas. O verificador de ícones confirmou 129 classes, fonte, CSS e atribuição. Logs finais: `/tmp/dq78_units.log`, `/tmp/dq78_browser.log` e `/tmp/dq78_analyze.log`.
+
+Nove regressões VM verificam separadores, parágrafos internos, negrito, seleção resultante, desfazer/refazer, linha intermediária com tabelas antes/depois, célula única, tabelas aninhadas nos dois modos, conversão da tabela interna e DOCX. Quatro regressões Chrome exercitam os quatro modos do diálogo, Cancelar, validação do caractere personalizado, Enter, seleção, histórico e exportação cooperativa/reimportação de um documento inicialmente importado de DOCX. O fluxo manual verificou conversão completa, desfazer, conversão parcial e abertura do arquivo gerado no Word. `Documento14` foi descartado, o DOCX foi fechado sem alterações e a aba local foi encerrada.
+
+Permanece uma diferença de largura para tabelas coladas de HTML sem largura explícita: o editor ocupa a largura disponível, enquanto o Word ajusta a tabela remanescente ao conteúdo. A captura do DOCX evidencia essa diferença, que não foi resolvida por esta conversão. A comparação nativa da opção de tabelas aninhadas, seleções irregulares com mesclagens, objetos flutuantes dentro de células e conversão inversa de texto em tabela continuam pendentes. A preservação de tabelas aninhadas está coberta pelo modelo/DOCX, sem alegar igualdade visual em todas as combinações.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
