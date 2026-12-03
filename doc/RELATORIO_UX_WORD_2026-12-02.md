@@ -2561,6 +2561,33 @@ Nove novos testes VM cobrem unidades, precedência CSS, altura de célula, valor
 
 A altura de uma célula com rowspan ainda não é distribuída entre as várias linhas. Alturas percentuais e regras CSS externas não são resolvidas pelo importador. A amostra também evidenciou uma pendência separada: sem alinhamento vertical explícito, o Word centralizou o texto nas células HTML, enquanto o editor o alinhou ao topo. Esta rodada corrige as medidas, sem certificar paridade integral da colagem HTML.
 
+## Rodada 86 — alinhamento vertical na colagem HTML
+
+### UX-198 — células HTML sem alinhamento explícito ficavam no topo
+
+A comparação no Word para macOS confirmou a pendência da rodada 85. Em uma tabela com linhas de 80 px, a célula sem alinhamento explícito ficou centralizada verticalmente. As opções `top` e `bottom` foram respeitadas. Na segunda linha, `valign="bottom"` foi herdado pela célula sem configuração própria; as células com `middle` e `top` mantiveram suas exceções.
+
+O importador agora resolve o alinhamento da célula, da linha e do grupo de linhas (`thead`, `tbody`, `tfoot`), com padrão centralizado. Aceita CSS inline e `valign`, normaliza maiúsculas e `!important`, e registra o resultado nos atributos usados pelo layout e pelo DOCX. A busca para na tabela atual: o alinhamento da célula externa não vaza para tabelas aninhadas. Continuações de mesclagens verticais preservam o alinhamento da célula de origem.
+
+Na cópia, células nativas sem atributo de alinhamento passam a emitir `vertical-align:top`. Isso conserva a aparência do editor ao colar em aplicativos que usam o padrão HTML centralizado. A cópia interna com metadados continua reconstruindo a árvore original sem acrescentar atributos.
+
+![Word: padrão centralizado e exceções por linha/célula](screenshots/ux-2026-12-02/word-html-alinhamento-vertical.png)
+![Editor: a mesma amostra HTML](screenshots/ux-2026-12-02/html-alinhamento-vertical.png)
+
+O DOCX exportado pela interface foi aberto no Word. As seis células mantiveram as posições esperadas: centro, topo, base, base, centro e topo.
+
+![Word: DOCX exportado preserva os alinhamentos](screenshots/ux-2026-12-02/word-html-alinhamento-docx.png)
+
+### Validação e limites
+
+**1.229 testes passaram: 1.021 VM e 208 Chrome.** Análise estática sem problemas. Logs: `/tmp/dq86_units.log`, `/tmp/dq86_browser.log`, `/tmp/dq86_analyze.log`, `/tmp/dq86_focused_browser.log` e `/tmp/dq86_merged_retest.log`. A execução ampla passou em 207 testes Chrome; o teste restante ainda usava a expectativa HTML anterior e passou no reteste isolado após a atualização dessa expectativa.
+
+Três regressões VM verificam padrão/herança/exceções, cópia externa com alinhamento nativo de topo, round-trip interno exato, tabelas aninhadas, mesclagens e DOCX. Uma regressão Chrome mede a posição real dos textos, verifica desfazer/refazer, recola o HTML sem metadados privados e exporta/reimporta DOCX. Expectativas antigas de strings HTML foram atualizadas para os atributos explícitos; as verificações de estrutura, conteúdo e mesclagem permanecem.
+
+`Documento23` foi uma amostra temporária descartada. O DOCX exportado foi fechado sem edição e a aba de teste foi encerrada. O documento recuperado do usuário permaneceu intacto.
+
+Ainda não há resolução de folhas CSS externas/classes nem reprodução de alinhamento por baseline ou deslocamentos percentuais. Esta correção cobre topo, centro e base e não certifica todas as regras de cascata CSS ou a totalidade da colagem de tabelas do Word.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

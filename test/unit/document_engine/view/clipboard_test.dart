@@ -146,7 +146,50 @@ void main() {
       for (final value in ['transparent', 'rgba(1,2,3,0)', 'invalidcolor']) {
         final cell = parse('<table><tr><td style="background-color:$value">A</td></tr></table>')
             .content.child(0).child(0).child(0);
-        expect(cell.attrs['word'], isNull, reason: value);
+        expect(cell.attrs['word']['shading'], isNull, reason: value);
+      }
+    });
+
+    test('HTML vertical alignment defaults and row inheritance survive DOCX', () {
+      final slice = parse('<table><tbody style="vertical-align:bottom">'
+          '<tr><td>A</td><td style="vertical-align:TOP !important" valign="bottom">B</td></tr>'
+          '<tr valign="top"><td>C</td><td style="vertical-align:middle">D</td></tr>'
+          '</tbody><tbody><tr><th>E</th><td>F</td></tr></tbody></table>');
+      void verify(PMNode table) {
+        final expected = ['bottom', 'top', 'top', 'center', 'center', 'center'];
+        var i = 0;
+        table.forEach((row, _, __) => row.forEach((cell, _, __) {
+          expect(cell.attrs['word']['vAlign'], expected[i++]);
+        }));
+      }
+      verify(slice.content.child(0));
+      verify(parse(external(slice)).content.child(0));
+      final codec = OfficeDocxCodec(schema: schema);
+      final loaded = PMNode.fromJSON(schema, codec.import(codec.exportDocument(
+          schema.node('doc', null, slice.content))).snapshot.body);
+      verify(loaded.child(0));
+    });
+
+    test('copy declares native top alignment without relying on HTML default', () {
+      final table = schema.node('table', null, Fragment.from(schema.node('tableRow', null,
+          Fragment.from(schema.node('tableCell', null, Fragment.from(paragraph('Topo')))))));
+      final slice = Slice(Fragment.from(table), 0, 0);
+      final html = external(slice);
+      expect(html, contains('vertical-align:top'));
+      expect(parse(html).content.child(0).child(0).child(0).attrs['word']['vAlign'], 'top');
+      expect(clipboard.parse(html: clipboard.serialize(slice).html, schema: schema)!
+          .content.child(0).eq(table), isTrue);
+    });
+
+    test('nested tables do not inherit the outer cell alignment', () {
+      final slice = parse('<table><tr><td rowspan="2" valign="bottom">Externa'
+          '<table><tr><td>Interna</td></tr></table></td><td>A</td></tr>'
+          '<tr><td>B</td></tr></table>');
+      for (final table in [slice.content.child(0), parse(external(slice)).content.child(0)]) {
+        final outer = table.child(0).child(0);
+        expect(outer.attrs['word']['vAlign'], 'bottom');
+        expect(table.child(1).child(0).attrs['word']['vAlign'], 'bottom');
+        expect(outer.child(1).child(0).child(0).attrs['word']['vAlign'], 'center');
       }
     });
 
@@ -199,8 +242,8 @@ void main() {
       expect(table.child(0).child(0).attrs['cell']['colspan'], 2);
       expect(table.child(2).child(0).attrs['word']['vMerge'], 'continue');
       final html = external(slice);
-      expect(html, contains('<th colspan="2">'));
-      expect(html, contains('<td rowspan="2">'));
+      expect(html, contains('<th colspan="2" style="vertical-align:middle">'));
+      expect(html, contains('<td rowspan="2" style="vertical-align:middle">'));
       expect(parse(html).content.eq(slice.content), isTrue);
       expect(clipboard.serialize(slice).text,
           'Cabeçalho\t\nGrupo\tPrimeiro\n\tSegundo');
@@ -378,7 +421,7 @@ void main() {
       final slice = parse('<table style="width:12.7cm"><tr><td>A</td><td>B</td></tr></table>');
       expect(slice.content.firstChild!.attrs['colWidths'], [3600, 3600]);
       expect(external(slice), contains('width:360.0pt'));
-      expect(external(slice), contains('<td width="240" style="width:180.0pt">'));
+      expect(external(slice), contains('<td width="240" style="width:180.0pt;vertical-align:middle">'));
       expect(parse(external(slice)).content.eq(slice.content), isTrue);
       final node = slice.content.firstChild!;
       final mapped = schema.node('table', {'colWidths': [
@@ -434,7 +477,7 @@ void main() {
         schema.node('tableRow', null, Fragment.from([cell('C')]))
       ]));
       final slice = Slice(Fragment.from([table]), 0, 0);
-      expect(external(slice), contains('<td rowspan="2"><p>A</p></td>'));
+      expect(external(slice), contains('<td rowspan="2" style="vertical-align:top"><p>A</p></td>'));
       expect(clipboard.serialize(slice).text, 'A\tB\n\tC');
       expect(parse(external(slice)).content.firstChild!.child(1).childCount, 2);
     });

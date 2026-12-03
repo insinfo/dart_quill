@@ -355,7 +355,8 @@ class OfficeClipboard {
         final align = props['verticalAlign'] ??
             props['vertical-align'] ??
             _properties(node, 'word')['vAlign'] ??
-            css['vertical-align'];
+            css['vertical-align'] ??
+            'top';
         final cellWidth =
             total != null && entry.column + entry.columns <= widths.length
                 ? widths
@@ -418,6 +419,22 @@ class OfficeClipboard {
     final points = _htmlPoints(raw.replaceFirst(
         RegExp(r'\s*!important\s*$', caseSensitive: false), ''));
     return points != null && (points * 20).isFinite ? points : null;
+  }
+
+  // HTML cells inherit the row/row-group alignment and default to middle.
+  // Stop at this table so an outer cell cannot affect a nested table.
+  static String _htmlCellVerticalAlignment(h.Element cell) {
+    for (h.Element? element = cell;
+        element != null && element.localName != 'table';
+        element = element.parent) {
+      final css = _declarations(element.attributes['style']);
+      final value = (css['vertical-align'] ?? element.attributes['valign'] ?? '')
+          .replaceFirst(RegExp(r'\s*!important\s*$', caseSensitive: false), '')
+          .trim().toLowerCase();
+      if (value == 'middle' || value == 'center') return 'center';
+      if (value == 'top' || value == 'bottom') return value;
+    }
+    return 'center';
   }
 
   PMNode? _parseTable(h.Element table, Schema schema, List<Mark> marks,
@@ -512,14 +529,13 @@ class OfficeClipboard {
         }
         final background =
             _color(css['background-color'] ?? cell.attributes['bgcolor']);
-        final align = (css['vertical-align'] ?? cell.attributes['valign'])?.toLowerCase();
-        final vertical = align == 'middle' ? 'center' : align;
+        final vertical = _htmlCellVerticalAlignment(cell);
         final fill = _wordCellFill(background);
         final word = <String, dynamic>{
           if (columns > 1) 'gridSpan': columns,
           if (span > 1) 'vMerge': 'restart',
           if (fill != null) 'shading': {'val': 'clear', 'color': 'auto', 'fill': fill},
-          if (const ['top', 'center', 'bottom'].contains(vertical)) 'vAlign': vertical,
+          'vAlign': vertical,
         };
         cells.add(schema.node(
             'tableCell',
@@ -529,8 +545,7 @@ class OfficeClipboard {
                 if (columns > 1) 'colspan': columns,
                 if (background != null && background != 'null')
                   'backgroundColor': background,
-                if (align != null)
-                  'verticalAlign': align == 'middle' ? 'center' : align,
+                'verticalAlign': vertical,
               },
               if (word.isNotEmpty) 'word': word,
             },

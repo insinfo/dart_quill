@@ -1143,6 +1143,65 @@ void main() {
     expect(editor.state.doc.textContent, contains('F'));
   });
 
+  test('HTML cells follow Word vertical defaults and row overrides on screen', () async {
+    mount(paragraphs: 1);
+    final original = editor.state.doc;
+    editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+    editor.view.focus();
+    void paste(String html) {
+      final data = web.DataTransfer()..setData('text/html', html);
+      web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste',
+          web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: data)));
+    }
+    paste('<table style="width:500px"><tr style="height:80px">'
+        '<td>Padrão</td><td style="vertical-align:top">Topo</td>'
+        '<td style="vertical-align:bottom">Base</td></tr>'
+        '<tr valign="bottom" style="height:80px"><td>Linha base</td>'
+        '<td style="vertical-align:middle">Centro explícito</td>'
+        '<td style="vertical-align:top">Topo explícito</td></tr></table>');
+    final expected = ['center', 'top', 'bottom', 'bottom', 'center', 'top'];
+    void verifyPositions() {
+      final cells = nativeHost.querySelectorAll('[role="cell"]');
+      expect(cells.length, 6);
+      for (var i = 0; i < cells.length; i++) {
+        final cell = cells.item(i)! as web.Element;
+        final bounds = cell.getBoundingClientRect();
+        final run = cell.querySelector('.dq-office-run')!.getBoundingClientRect();
+        final above = run.top - bounds.top;
+        final below = bounds.bottom - run.bottom;
+        if (expected[i] == 'center') {
+          expect(above, greaterThan(15));
+          expect((above - below).abs(), lessThan(8));
+        } else if (expected[i] == 'top') {
+          expect(below - above, greaterThan(25));
+        } else {
+          expect(above - below, greaterThan(25));
+        }
+      }
+    }
+    verifyPositions();
+    final pasted = editor.state.doc;
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(original), isTrue);
+    key('y', ctrl: true);
+    expect(editor.state.doc.eq(pasted), isTrue);
+    verifyPositions();
+    editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+    editor.view.focus();
+    final copied = web.DataTransfer();
+    web.document.activeElement!.dispatchEvent(web.ClipboardEvent('copy',
+        web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: copied)));
+    paste(copied.getData('text/html').replaceFirst(RegExp(r' data-dq-office-slice="[^"]*"'), ''));
+    verifyPositions();
+    final loaded = PMNode.fromJSON(schema, OfficeDocxCodec(schema: schema)
+        .import(await editor.exportDocxAsync()).snapshot.body);
+    var index = 0;
+    loaded.child(0).forEach((row, _, __) => row.forEach((cell, _, __) {
+      expect(cell.attrs['word']['vAlign'], expected[index++]);
+    }));
+    expect(loaded.textContent, pasted.textContent);
+  });
+
   test('nine cell positions project both axes and undo together', () async {
     mount(paragraphs: 1);
     final p = schema.node('paragraph', {'style': {'align': 'justify'}},
@@ -2112,8 +2171,8 @@ void main() {
         web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: copied)));
     expect(copied.getData('text/plain'), 'Cabeçalho\t\nGrupo\tPrimeiro\n\tSegundo editável');
     final external = copied.getData('text/html').replaceFirst(RegExp(r' data-dq-office-slice="[^"]*"'), '');
-    expect(external, contains('<td rowspan="2">'));
-    expect(external, contains('<th colspan="2">'));
+    expect(external, contains('<td rowspan="2" style="vertical-align:middle">'));
+    expect(external, contains('<th colspan="2" style="vertical-align:middle">'));
     expect(external, contains('<p style="font-family:&quot;Arial&quot;;font-size:12pt">'));
     editor.openDocument(schema.node('doc', null, Fragment.from([schema.node('paragraph')])));
     editor.view.focus();
