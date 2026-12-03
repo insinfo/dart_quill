@@ -1,5 +1,7 @@
 import '../history/history.dart' show closeHistory;
 import '../model/index.dart';
+import '../office/table_defaults.dart';
+import '../office/table_width.dart';
 import '../state/index.dart';
 import 'table_map.dart';
 
@@ -84,9 +86,8 @@ bool splitTableCells(
         projectedWidths[c]
       else if (declared is List &&
           c < declared.length &&
-          declared[c] is num &&
-          declared[c] > 0)
-        (declared[c] as num).round()
+          (officeColumnWidthTwips(declared[c]) ?? 0) > 0)
+        officeColumnWidthTwips(declared[c])!
       else
         1440
   ];
@@ -215,12 +216,7 @@ bool splitTableCells(
       for (var c = 0; c < gridX.length - 1; c++) gridX[c + 1] - gridX[c]
     ],
     'word': {
-      ..._map(map.table.attrs['word']),
-      if (map.table.attrs['word'] == null)
-        'cellMargins': {
-          for (final edge in ['top', 'bottom', 'left', 'right'])
-            edge: {'type': 'dxa', 'value': 60}
-        },
+      ...officeTableWordProperties(map.table.attrs['word']),
       'layout': 'fixed',
       'width': {'type': 'dxa', 'value': x.last}
     },

@@ -9,6 +9,7 @@ import '../history/history.dart' show closeHistory;
 
 import '../model/index.dart';
 import '../office/table_style.dart';
+import '../office/table_defaults.dart';
 import '../office/style_catalog.dart';
 import '../state/index.dart';
 import 'table_map.dart';
@@ -635,22 +636,8 @@ bool setTableAutoFit(
   }, map, widths);
 }
 
-Map<String, dynamic> _autoFitWord(PMNode table) {
-  final existing = table.attrs['word'];
-  if (existing is Map) return Map<String, dynamic>.from(existing);
-  // Introducing Word properties must preserve the Delta table appearance,
-  // including the visible default grid and cell padding.
-  return {
-    'borders': {
-      for (final side in ['top', 'right', 'bottom', 'left', 'insideH', 'insideV'])
-        side: {'val': 'single', 'sizeEighths': 6, 'color': '000000'},
-    },
-    'cellMargins': {
-      for (final side in ['top', 'right', 'bottom', 'left'])
-        side: {'type': 'dxa', 'value': 60},
-    },
-  };
-}
+Map<String, dynamic> _autoFitWord(PMNode table) =>
+    officeTableWordProperties(table.attrs['word']);
 
 // -- formatação de célula -----------------------------------------------------
 

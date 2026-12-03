@@ -46,6 +46,7 @@ import 'schema.dart';
 import 'style_catalog.dart';
 import 'table_style.dart';
 import 'table_width.dart';
+import 'table_defaults.dart';
 import 'delta_table_export.dart';
 import 'sha256.dart';
 import 'snapshot.dart';
@@ -4140,21 +4141,7 @@ class OfficeDocxCodec {
             };
 
   static WpTableProperties? _tablePropertiesFromJson(dynamic value) {
-    // Quill tables use 60 twips on every side. Omitting tblCellMar would
-    // replace that with Word's 108/0 defaults on the next import.
-    final map = _asMap(value) ?? {
-      // Delta tables already use a fixed grid with visible black borders.
-      // Omitting these properties lets Word resize and hide the table.
-      'layout': 'fixed',
-      'borders': {
-        for (final side in ['top', 'right', 'bottom', 'left', 'insideH', 'insideV'])
-          side: {'val': 'single', 'sizeEighths': 6, 'color': '000000'},
-      },
-      'cellMargins': {
-        for (final side in ['top', 'right', 'bottom', 'left'])
-          side: {'type': 'dxa', 'value': 60},
-      },
-    };
+    final map = officeTableWordProperties(value);
     return WpTableProperties(
       styleId: map['styleId'] as String?,
       width: _widthFromJson(map['width']),

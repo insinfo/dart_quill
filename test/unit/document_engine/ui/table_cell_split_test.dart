@@ -187,4 +187,64 @@ void main() {
     expect(table.textContent, 'PrimeiroSegundoTerceiroVizinhaInferiorFinal');
     expect(table.child(3).child(0).attrs['word']['gridSpan'], 2);
   });
+  test('Delta split preserves pixel widths, default borders, padding and undo', () async {
+    final original = importQuillDelta([
+      for (final width in [40, 160])
+        {'insert': '\n', 'attributes': {'table-col': {'width': '$width'}}},
+      for (var r = 0; r < 2; r++)
+        for (var c = 0; c < 2; c++) ...[
+          {'insert': 'R${r}C$c'},
+          {'insert': '\n', 'attributes': {'table-cell-block': 'c$r$c',
+            'table-cell': {'data-row': 'r$r', 'background': '#FFFF00'}}},
+        ],
+    ], schema).doc;
+    var state = stateFor(original);
+    void dispatch(Transaction tr) => state = state.apply(tr);
+    expect(splitTableCells(state, dispatch, columns: 2, rows: 2), isTrue);
+    final result = state.doc;
+    expect(result.child(0).attrs['colWidths'], [300, 300, 2400]);
+    final codec = OfficeDocxCodec(schema: schema);
+    final source = codec.exportDocument(schema.node('doc', null,
+        Fragment.from([schema.node('paragraph')])));
+    final sourceMap = codec.import(source).snapshot.sourceMap;
+    for (final bytes in [codec.exportDocument(result),
+      await codec.exportEditedFromDocxAsync(source, sourceMap, result)]) {
+      final imported = PMNode.fromJSON(schema, codec.import(bytes).snapshot.body);
+      expect(imported.child(0).attrs['colWidths'], [300, 300, 2400]);
+      expect(imported.textContent, original.textContent);
+      final cells = LayoutComposer().compose(imported).pages.single.fragments
+          .whereType<TableFragment>().single.rows.expand((r) => r.cells);
+      for (final cell in cells) {
+        expect(cell.borders.top!.isVisible, isTrue);
+        expect(cell.borders.right!.widthTwips, 15);
+        expect(cell.marginLeftTwips, 60);
+        expect(cell.backgroundColor, '#FFFF00');
+      }
+    }
+    expect(undo(state, dispatch), isTrue);
+    expect(state.doc.eq(original), isTrue);
+    expect(redo(state, dispatch), isTrue);
+    expect(state.doc.eq(result), isTrue);
+  });
+
+  test('split retains intentionally borderless Word tables and custom margins', () {
+    final original = regular();
+    final table = original.child(0);
+    final wordDoc = original.copy(Fragment.from([table.type.create({
+      ...table.attrs,
+      'word': {'layout': 'fixed', 'cellMargins': {
+        'left': {'type': 'dxa', 'value': 240},
+      }},
+    }, table.content)]));
+    var state = stateFor(wordDoc);
+    splitTableCells(state, (tr) => state = state.apply(tr), columns: 2, rows: 1);
+    expect(state.doc.child(0).attrs['word']['borders'], isNull);
+    expect(state.doc.child(0).attrs['word']['cellMargins']['left']['value'], 240);
+    final codec = OfficeDocxCodec(schema: schema);
+    final reopened = PMNode.fromJSON(schema,
+        codec.import(codec.exportDocument(state.doc)).snapshot.body);
+    expect(reopened.child(0).attrs['word']['borders'], isNull);
+    expect(reopened.child(0).attrs['word']['cellMargins']['left']['value'], 240);
+  });
+
 }

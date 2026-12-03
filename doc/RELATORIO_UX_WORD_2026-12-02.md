@@ -3396,6 +3396,36 @@ Nove regressões novas cobrem mesclas no início, meio e fim da linha, mesclas p
 
 Ainda faltam comparações de mesclas que atravessam páginas, grades esparsas malformadas, combinações de rowspan Delta com continuações Word na mesma tabela e CSS com transparência parcial. Bordas CSS personalizadas e toda a formatação de células não estão cobertas por esta correção. A evidência desta rodada é da exportação/reimportação, não de todos os comandos de edição de células mescladas.
 
+## Rodada 115 — dividir células Delta sem perder grade ou larguras
+
+### UX-237 — Dividir Células removia as bordas no DOCX — corrigido
+
+Reabri a amostra Delta da rodada 114, cliquei em **MESCLADA** e usei **Tabela Layout → Dividir célula**, com duas colunas e duas linhas. O editor manteve as bordas, mas o arquivo exportado abriu no Word sem nenhuma delas. As quatro células amarelas pareciam uma única região de cor.
+
+O comando introduzia um mapa de propriedades Word apenas com largura, layout e margens. Isso suprimia os padrões usados na exportação de tabelas sem metadados Word. A inicialização agora compartilha `officeTableWordProperties` com os comandos de AutoAjuste e o exportador: grade preta de 0,75 pt, margens internas de 60 twips e layout fixo. Mapas Word já existentes continuam preservados, inclusive tabelas intencionalmente sem bordas e margens personalizadas.
+
+### UX-238 — divisão sem medidas projetadas ignorava larguras Delta — corrigido
+
+A função de divisão só reconhecia números em twips na grade. Ao receber larguras Delta como mapas de pixels e nenhuma medida projetada pela interface, substituía todas por 1440 twips. Agora usa a mesma conversão de unidades do compositor e do exportador. Uma coluna de 40 px se divide em 20/20 px; a vizinha de 160 px mantém a largura. A interface já fornecia medidas projetadas no fluxo observado; esta regressão era do comando público quando usado diretamente.
+
+### Experiência e evidências
+
+Repeti a divisão pela interface, exportei pelo botão DOCX e abri no Word desktop. A grade interna das quatro células e as bordas externas permaneceram visíveis, com as cores e o conteúdo mantidos. As amostras foram fechadas após a conferência.
+
+![Exportação da divisão antes da correção](screenshots/ux-2026-12-02/word-dividir-delta-sem-bordas.png)
+
+![Células divididas no editor](screenshots/ux-2026-12-02/editor-dividir-delta-corrigido.png)
+
+![Divisão com bordas preservadas no Word](screenshots/ux-2026-12-02/word-dividir-delta-corrigido.png)
+
+### Validação e limites
+
+Duas regressões de unidade cobrem larguras em pixels, bordas, margens, cores, desfazer/refazer, exportação síncrona/assíncrona e tabelas Word sem bordas. Uma regressão Chrome abre Delta real, aciona o diálogo de divisão, desfaz/refaz e exporta/reabre verificando as células resultantes.
+
+**1.385 testes distintos passaram: 1.138 VM e 247 Chrome**, com execução serial das suítes Chrome. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq115_units.log`, `/tmp/dq115_browser.log`, `/tmp/dq115_analyze.log`.
+
+Esta rodada cobre a divisão da célula mesclada da amostra e o comando sem medidas projetadas. Ainda faltam comparações de todas as combinações de mescla, estilos de borda, tabelas aninhadas e quebras entre páginas. O objetivo geral de paridade com Word permanece em andamento.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

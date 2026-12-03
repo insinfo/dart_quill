@@ -1795,6 +1795,54 @@ void main() {
     });
   }
 
+  test('Split Delta merged cell preserves grid borders, colors, history and DOCX', () async {
+    mount(paragraphs: 1);
+    final doc = importQuillDelta([
+      for (var i = 0; i < 3; i++) {'insert': '\n', 'attributes': {'table-col': {'width': '100'}}},
+      {'insert': 'Mesclada'},
+      {'insert': '\n', 'attributes': {'table-cell-block': 'm', 'table-cell': {
+        'data-row': 'r0', 'colspan': 2, 'rowspan': 2, 'background': '#FFFF00'}}},
+      {'insert': 'A'},
+      {'insert': '\n', 'attributes': {'table-cell-block': 'a', 'table-cell': {'data-row': 'r0'}}},
+      {'insert': 'B'},
+      {'insert': '\n', 'attributes': {'table-cell-block': 'b', 'table-cell': {'data-row': 'r1'}}},
+    ], schema).doc;
+    editor.openDocument(doc);
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 4)));
+    editor.view.focus();
+    final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+    for (var i = 0; i < tabs.length; i++) {
+      final tab = tabs.item(i)! as web.HTMLElement;
+      if (tab.textContent == 'Tabela Layout') tab.click();
+    }
+    (nativeHost.querySelector('[title="Dividir célula"]')! as web.HTMLElement).click();
+    field('splitRows').value = '2';
+    key('Enter');
+    expect(nativeHost.querySelector('[role="dialog"]'), isNull);
+    final result = editor.state.doc;
+    expect(result.child(0).child(0).childCount, 3);
+    expect(result.child(0).child(1).childCount, 3);
+    expect(result.child(0).attrs['colWidths'], [1500, 1500, 1500]);
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(doc), isTrue);
+    key('y', ctrl: true);
+    expect(editor.state.doc.eq(result), isTrue);
+    final loaded = PMNode.fromJSON(schema,
+        OfficeDocxCodec(schema: schema).import(await editor.exportDocxAsync()).snapshot.body);
+    editor.openDocument(loaded);
+    expect(loaded.textContent, doc.textContent);
+    final table = editor.view.pageGraph.pages.single.fragments.whereType<TableFragment>().single;
+    for (final row in table.rows) {
+      for (var c = 0; c < row.cells.length; c++) {
+        final cell = row.cells[c];
+        expect(cell.widthTwips, 1500);
+        expect(cell.borders.top!.isVisible, isTrue);
+        expect(cell.borders.right!.widthTwips, 15);
+        if (c < 2) expect(cell.backgroundColor, '#FFFF00');
+      }
+    }
+  });
+
   test('HTML minimum row grows with content while Word exact height stays fixed', () {
     mount(paragraphs: 1);
     editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
