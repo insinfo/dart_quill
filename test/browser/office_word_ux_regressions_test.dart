@@ -334,6 +334,69 @@ void main() {
     }
   });
 
+  test('Insert collapses header group and retains nested commands after resize', () async {
+    mount(paragraphs: 1);
+    nativeHost.style.width = '600px';
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+    for (var i = 0; i < tabs.length; i++) {
+      final tab = tabs.item(i)! as web.HTMLElement;
+      if (tab.textContent == 'Inserir') tab.click();
+    }
+    final trigger = nativeHost.querySelector('[title="Expandir Cabeçalho e Rodapé"]')! as web.HTMLElement;
+    expect(trigger.getBoundingClientRect().width, greaterThan(0));
+    trigger.click();
+    final panel = nativeHost.querySelector('.dq-office-ribbon-group-panel')!;
+    final header = panel.querySelector('[title="Cabeçalho"]')! as web.HTMLElement;
+    expect(web.document.activeElement, header);
+    header.click();
+    expect(nativeHost.querySelector('[aria-label="Editar Cabeçalho"]'), isNotNull);
+    // Select the command via a real nested menu, then verify the region session.
+    (nativeHost.querySelector('[aria-label="Editar Cabeçalho"]')! as web.HTMLElement).click();
+    expect(editor.headerFooter.isActive, isTrue);
+    editor.headerFooter.exit();
+    for (var i = 0; i < tabs.length; i++) {
+      final tab = tabs.item(i)! as web.HTMLElement;
+      if (tab.textContent == 'Inserir') tab.click();
+    }
+    final reopened = nativeHost.querySelector('[title="Expandir Cabeçalho e Rodapé"]')! as web.HTMLElement;
+    reopened.click();
+    key('Escape');
+    expect(web.document.activeElement, reopened);
+    expect(reopened.getAttribute('aria-expanded'), 'false');
+    reopened.click();
+    nativeHost.style.width = '1500px';
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(nativeHost.querySelector('.dq-office-ribbon-group-panel'), isNull);
+    expect(nativeHost.querySelectorAll('[title="Cabeçalho"]').length, 1);
+    expect(nativeHost.querySelector('[title="Cabeçalho"]')!.getBoundingClientRect().width, greaterThan(0));
+  });
+
+  test('Layout keeps paragraph measurements visible and scrollable at narrow widths', () async {
+    mount(paragraphs: 1);
+    final before = editor.state.doc;
+    final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+    for (var i = 0; i < tabs.length; i++) {
+      final tab = tabs.item(i)! as web.HTMLElement;
+      if (tab.textContent == 'Layout') tab.click();
+    }
+    for (final width in [600, 420, 1500]) {
+      nativeHost.style.width = '${width}px';
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(nativeHost.querySelector('[title="Expandir Parágrafo"]'), isNull);
+      final group = nativeHost.querySelector('.dq-office-layout-paragraph')!;
+      expect(group.classList.contains('dq-office-ribbon-group-collapsed'), isFalse);
+      expect(group.querySelectorAll('input').length, 4);
+      expect(group.querySelector('input')!.getBoundingClientRect().width, greaterThan(0));
+      if (width == 420) {
+        final right = nativeHost.querySelector('.dq-office-ribbon-paddle-right')! as web.HTMLElement;
+        right.click();
+        expect(nativeHost.querySelector('.dq-office-ribbon-content')!.scrollLeft, greaterThan(0));
+      }
+    }
+    expect(editor.state.doc.eq(before), isTrue);
+  });
+
   test('collapsed font panel preserves selection, nested palette and restores controls', () async {
     mount(paragraphs: 1);
     nativeHost.style.width = '550px';

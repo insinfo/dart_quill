@@ -1543,6 +1543,34 @@ No editor real em aba de teste, 1.000 × 450 px recolheu a faixa e 1.000 × 900 
 
 O critério foi adaptado à área do componente, em vez de depender da janela inteira como na referência. Não é uma certificação de pontos de corte idênticos em todos os navegadores, painéis laterais e fontes. Permanecem pendentes as etapas particulares de compactação dos demais grupos/abas e o agrupamento exato de todos os comandos na faixa simplificada. As outras pendências de compatibilidade registradas neste relatório continuam abertas.
 
+## Rodada 51 — Regras de compactação próprias de Inserir e Layout (03/12/2026)
+
+### Comparação direta com Word Online
+
+Na sessão autenticada do Chrome, inspecionei Inserir e Layout com a faixa clássica fixada aberta, reduzindo a largura lógica por zoom do navegador. Em 250%, Inserir recolheu o grupo `Header & Footer` num botão; abri esse botão e confirmei os comandos internos. Layout manteve Recuar/Espaçamento expostos e ofereceu rolagem lateral, em vez de aplicar o recolhimento de Parágrafo da Página Inicial. Ao terminar, restaurei zoom de 100%, `Adjust automatically` e Home, sem editar texto.
+
+### UX-129 — regra de Parágrafo aplicada à aba errada: corrigido
+
+A compactação procurava grupos pelo rótulo em todas as abas. Assim, o Parágrafo de Layout recebia o comportamento do Parágrafo de Página Inicial, embora seus comandos e sua apresentação sejam diferentes. As regras agora são definidas por aba. Em Layout, os quatro campos de recuo/espaçamento continuam no grupo e ficam acessíveis pela rolagem da faixa.
+
+### UX-130 — Cabeçalho e Rodapé não recolhia em Inserir: corrigido
+
+Quando falta largura, Inserir transforma o grupo num botão com ícone próprio e rótulo completo em duas linhas. O painel contém os mesmos controles de Cabeçalho, Rodapé e Número de Página, incluindo seus menus. Escape devolve foco ao botão; ampliar a janela fecha o painel e restaura os controles no grupo, sem duplicá-los.
+
+### Teste de experiência
+
+Em aba de teste de 600 px, abri o grupo, depois Cabeçalho → Editar Cabeçalho, e confirmei a sessão contextual de cabeçalho. Fechei a sessão e, em Layout com 420 px, rolei a faixa até visualizar os quatro campos. Em 1.500 px, Inserir voltou a mostrar o grupo completo. O tamanho temporário foi removido e a aba de teste fechada.
+
+![Grupo Cabeçalho e Rodapé recolhido em 600 px](screenshots/ux-2026-12-02/inserir-grupo-cabecalho-600.png)
+
+![Campos de Layout acessíveis em 420 px](screenshots/ux-2026-12-02/layout-campos-420.png)
+
+### Validação e pendências
+
+**134 testes em Chrome passaram**, incluindo as duas novas regressões de Inserir/Layout e as demais regressões de seleção, paginação, cabeçalho e edição. Quatro testes focados passaram antes da suíte completa. `dart analyze lib test example/office_editor`: sem problemas. Logs: `/tmp/dq51_focus.log`, `/tmp/dq51_browser.log`, `/tmp/dq51_analyze.log`. A suíte VM não foi repetida nesta rodada de apresentação e interação da faixa; seu último resultado é o da rodada 50.
+
+Ainda não há paridade integral: outras abas e grupos precisam de comparação das etapas de redução, e a faixa simplificada ainda tem diferenças de organização. Permanecem também as ausências de funcionalidades registradas nas rodadas anteriores. Esta rodada corrige duas diferenças observadas, sem encerrar a auditoria geral.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

@@ -2244,3 +2244,9 @@ button.dq-office-zoom-label { border: 0; background: transparent; font: inherit;
 .dq-office-ribbon-group-panel .dq-office-ribbon-row { flex-wrap: wrap; max-width: 100%; }
 .dq-office-ribbon-single-line [data-group-label='Edição'] .dq-office-btn-small { width: auto; min-width: 29px; }
 .dq-office-ribbon-single-line [data-group-label='Edição'] .dq-office-btn-labeled { width: 29px; }
+
+/* Multiword group names remain readable when Insert collapses a group. */
+.dq-office-ribbon-group-collapsed[data-group-label='Cabeçalho e Rodapé'] { width: 108px; }
+.dq-office-ribbon-group-trigger .dq-office-btn-text {
+  white-space: normal; line-height: 13px; max-width: 100%;
+}

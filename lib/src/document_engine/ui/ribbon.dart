@@ -507,7 +507,8 @@ class OfficeRibbon {
       _groups.add(group);
       body.append(group);
       final label = group.getAttribute('data-group-label');
-      if (label == 'Fonte' || label == 'Parágrafo') {
+      final collapseIcon = _collapsibleGroupIcons[label];
+      if (collapseIcon != null) {
         final rows = group.querySelector('.dq-office-ribbon-rows')!;
         late final DomElement trigger;
         trigger = kit.button(label!, 'Expandir $label', () {
@@ -536,7 +537,7 @@ class OfficeRibbon {
           final firstControl = panel.querySelector('input,button');
           if (firstControl != null) controller.adapter.focus(firstControl);
         },
-            icon: label == 'Fonte' ? 'fontcolor' : 'align-left',
+            icon: collapseIcon,
             extraClass:
                 'dq-office-btn-big dq-office-btn-labeled dq-office-ribbon-group-trigger');
         trigger.setAttribute('aria-haspopup', 'true');
@@ -547,6 +548,14 @@ class OfficeRibbon {
     refreshState();
     refreshLayout();
   }
+
+  // Group names are not global identities: Layout's Paragraph contains
+  // measurements and remains exposed, unlike Home's formatting group.
+  Map<String, String> get _collapsibleGroupIcons => switch (_activeTabKey) {
+        'home' => const {'Parágrafo': 'align-left', 'Fonte': 'fontcolor'},
+        'insert' => const {'Cabeçalho e Rodapé': 'editheader'},
+        _ => const {},
+      };
 
   /// Compacta grupos antes de habilitar as setas. Mede o contêiner do
   /// editor, inclusive quando ele ocupa apenas parte da janela.
@@ -579,7 +588,7 @@ class OfficeRibbon {
         body.classes.add('dq-office-ribbon-clipboard-compact');
       if (used() > width) body.classes.add('dq-office-ribbon-font-compact');
     }
-    for (final label in ['Parágrafo', 'Fonte']) {
+    for (final label in _collapsibleGroupIcons.keys) {
       if (used() <= width) break;
       for (final group in _groups) {
         if (group.getAttribute('data-group-label') == label) {
