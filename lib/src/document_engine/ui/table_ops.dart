@@ -358,6 +358,68 @@ bool mergeSelectedCells(
   return true;
 }
 
+/// Separa a tabela antes da primeira linha selecionada e deixa o cursor
+/// no parágrafo separador. Na primeira linha, insere apenas o parágrafo.
+bool splitTable(EditorState state, void Function(Transaction) dispatch) {
+  final map = OfficeTableMap.at(state.doc, state.selection.from);
+  final current = map?.cellAt(state.selection.from);
+  if (map == null || current == null) return false;
+  final splitRow = current.rowIndex;
+  final before = <PMNode>[];
+  final after = <PMNode>[];
+  final crossing = map.cells.where((cell) =>
+      cell.row < splitRow && cell.rowEnd > splitRow).toList();
+
+  for (var r = 0; r < map.table.childCount; r++) {
+    final row = map.table.child(r);
+    final cells = <({int column, PMNode node})>[];
+    for (final cell in map.cells.where((cell) => cell.rowIndex == r)) {
+      var node = cell.node;
+      if (crossing.contains(cell)) {
+        node = node.type.create({...node.attrs, 'cell': {
+          ..._mapOf(node.attrs['cell']), 'rowspan': splitRow - cell.row,
+        }}, node.content, node.marks);
+      } else if (r == splitRow && cell.isMergeContinuation) {
+        // A continuação OOXML passa a iniciar a mesclagem da nova tabela.
+        node = node.type.create({...node.attrs,
+          'cell': {..._mapOf(node.attrs['cell']), 'vMerge': 'restart'},
+          'word': {..._mapOf(node.attrs['word']), 'vMerge': 'restart'},
+        }, node.content, node.marks);
+      }
+      cells.add((column: cell.column, node: node));
+    }
+    if (r == splitRow) {
+      for (final cell in crossing) {
+        // Rowspan omite as células cobertas. Materialize a metade inferior
+        // sem duplicar o texto, que continua na metade superior.
+        cells.add((column: cell.column, node: cell.node.type.create({
+          ...cell.node.attrs, 'id': null, 'cellId': null,
+          'cell': {..._mapOf(cell.node.attrs['cell']),
+            'rowspan': cell.rowEnd - splitRow}..remove('vMerge'),
+          'word': _mapOf(cell.node.attrs['word'])
+            ..remove('vMerge')..remove('sourceCellIndex')..remove('sourceSignature'),
+        }, Fragment.from(state.schema.node('paragraph')))));
+      }
+    }
+    cells.sort((a, b) => a.column.compareTo(b.column));
+    final rebuilt = row.copy(Fragment.from([for (final cell in cells) cell.node]));
+    (r < splitRow ? before : after).add(rebuilt);
+  }
+  final paragraph = state.schema.node('paragraph');
+  final first = before.isEmpty ? null : map.table.copy(Fragment.from(before));
+  final second = map.table.type.create({
+    ...map.table.attrs,
+    if (first != null) 'id': null,
+  }, Fragment.from(after), map.table.marks);
+  final tr = closeHistory(state.tr);
+  tr.replaceWith(map.tablePos, map.tablePos + map.table.nodeSize,
+      Fragment.from([if (first != null) first, paragraph, second]));
+  tr.setSelection(TextSelection.create(
+      tr.doc, map.tablePos + (first?.nodeSize ?? 0) + 1));
+  dispatch(tr.scrollIntoView());
+  return true;
+}
+
 /// Divide a célula mesclada da seleção de volta em células simples.
 bool splitSelectedCell(
   EditorState state,

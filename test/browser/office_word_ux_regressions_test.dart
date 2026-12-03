@@ -954,6 +954,74 @@ void main() {
     expect(nativeHost.textContent, contains('Vizinha'));
   });
 
+  for (final nested in [false, true]) {
+    test('Split Table ribbon separates ${nested ? 'nested' : 'body'} table, restores focus and round-trips DOCX', () {
+      mount(paragraphs: 1);
+      final html = '<table width="400"><tr><td>Alfa</td><td>Beta</td></tr>'
+          '<tr><td style="background-color: yellow"><b>Gama</b></td><td>Delta</td></tr>'
+          '<tr><td>Epsilon</td><td>Zeta</td></tr></table>';
+      editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+      editor.view.focus();
+      final data = web.DataTransfer()..setData('text/html', nested
+          ? '<table width="600"><tr><td>$html</td><td>Vizinha</td></tr></table>' : html);
+      web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste',
+          web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: data)));
+      var coloredPosition = 0;
+      editor.state.doc.descendants((node, pos, parent, index) {
+        if (node.isText && node.text == 'Gama') coloredPosition = pos;
+        return true;
+      });
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, coloredPosition)));
+      setCellShading(editor.state, editor.view.dispatch, '#ffff00');
+      // Exercise imported row/cell provenance, not just fresh model nodes.
+      editor.openDocument(PMNode.fromJSON(schema,
+          OfficeDocxCodec(schema: schema).import(editor.exportDocx()).snapshot.body));
+      final original = editor.state.doc;
+      var position = 0;
+      original.descendants((node, pos, parent, index) {
+        if (node.isText && node.text == 'Gama') position = pos;
+        return true;
+      });
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(original, position)));
+      editor.view.focus();
+      final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+      for (var i = 0; i < tabs.length; i++) {
+        final tab = tabs.item(i)! as web.HTMLElement;
+        if (tab.textContent == 'Tabela Layout') tab.click();
+      }
+      (nativeHost.querySelector('[title="Dividir tabela"]')! as web.HTMLElement).click();
+      final split = editor.state.doc;
+      expect(nativeHost.querySelectorAll('[role="table"]').length, nested ? 3 : 2);
+      expect(split.textContent, original.textContent);
+      expect(editor.state.selection.fromRes.parent.type.name, 'paragraph');
+      expect(editor.state.selection.fromRes.parent.textContent, '');
+      web.document.activeElement!.dispatchEvent(web.InputEvent('beforeinput',
+          web.InputEventInit(bubbles: true, cancelable: true, inputType: 'insertText', data: 'Separador')));
+      expect(editor.state.selection.fromRes.parent.textContent, 'Separador');
+      expect(nativeHost.textContent, contains('Separador'));
+      key('z', ctrl: true);
+      expect(editor.state.doc.textContent, split.textContent);
+      expect(editor.state.doc.eq(split), isTrue);
+      key('z', ctrl: true);
+      expect(editor.state.doc.eq(original), isTrue);
+      key('y', ctrl: true);
+      expect(editor.state.doc.eq(split), isTrue);
+      final loaded = PMNode.fromJSON(schema,
+          OfficeDocxCodec(schema: schema).import(editor.exportDocx()).snapshot.body);
+      editor.openDocument(loaded);
+      expect(nativeHost.querySelectorAll('[role="table"]').length, nested ? 3 : 2);
+      expect(editor.state.doc.textContent, original.textContent);
+      final container = nested ? loaded.child(0).child(0).child(0) : loaded;
+      final upper = container.child(0), lower = container.child(2);
+      expect(upper.childCount, 1);
+      expect(lower.childCount, 2);
+      expect(lower.child(0).textContent, 'GamaDelta');
+      expect(lower.attrs['colWidths'], upper.attrs['colWidths']);
+      expect(lower.child(0).child(0).child(0).child(0).marks.any((m) => m.type.name == 'bold'), isTrue);
+      expect((lower.child(0).child(0).attrs['cell'] as Map)['background'].toString().toLowerCase(), '#ffff00');
+    });
+  }
+
   for (final singleRow in [false, true]) {
     test('long nested ${singleRow ? 'row' : 'table'} paginates and remains editable after DOCX', () {
       mount(paragraphs: 1);

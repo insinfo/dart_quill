@@ -11,6 +11,7 @@ library;
 
 import '../../../platform/dom.dart';
 import '../../layout/dom_renderer.dart';
+import '../../history/history.dart' show closeHistory;
 import '../controller.dart';
 import '../dialogs/table_properties_dialog.dart';
 import '../menu.dart';
@@ -108,6 +109,16 @@ List<DomElement> buildTableLayoutTab(RibbonContext ctx) {
             () => run(() => ops.splitSelectedCell(c.activeView.state, c.dispatch)),
             extraClass: 'dq-office-btn-labeled', icon: 'rows-and-columns'),
       ]),
+      kit.row([
+        kit.button('Dividir Tabela', 'Dividir tabela',
+            () => run(() {
+              if (ops.splitTable(c.activeView.state, c.dispatch)) {
+                // Isolate subsequent typing after document plugins settle.
+                c.dispatch(closeHistory(c.activeView.state.tr));
+              }
+            }),
+            extraClass: 'dq-office-btn-labeled', icon: 'rows-and-columns'),
+      ]),
     ]),
     kit.group('Tamanho da Célula', [
       kit.row([
@@ -159,19 +170,8 @@ List<DomElement> buildTableLayoutTab(RibbonContext ctx) {
   ];
 }
 
-/// O menu AutoAjuste.
-///
-/// "À Janela" e "Largura Fixa" são as duas que este motor sabe honrar, e as
-/// duas partem da grade REALMENTE projetada (`table_geometry.dart`), não dos
-/// atributos crus — uma tabela sem `w:tblGrid` completo tem colunas que o
-/// compositor preenche com a sobra da página.
-///
-/// "Ao Conteúdo" fica visível e DESABILITADA: o compositor resolve largura de
-/// coluna só a partir de `colWidths` e da área útil
-/// (`layout_composer.dart:3384-3416`) e nunca mede o conteúdo para decidir a
-/// grade. Habilitá-la exigiria calcular largura mínima/máxima de texto por
-/// coluna dentro do compositor; até lá, o item explica o motivo em vez de
-/// gravar um `w:tblLayout` que a tela ignora.
+/// AutoAjuste ao conteúdo e à janela mantêm a grade dinâmica. Largura fixa
+/// congela as medidas projetadas, inclusive quando não há tblGrid completo.
 List<OfficeMenuEntry> _autoFitEntries(OfficeWordController c) => [
       OfficeMenuEntry(
         label: 'AutoAjuste ao Conteúdo',

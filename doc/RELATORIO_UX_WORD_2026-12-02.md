@@ -2216,6 +2216,36 @@ Ficam pendentes a comparação de cabeçalhos repetidos em tabelas internas, que
 
 O documento temporário `Documento6` foi descartado no Word. A aba isolada de teste foi encerrada.
 
+## Rodada 74 — Dividir Tabela e histórico de edição (03/12/2026)
+
+### UX-181 — faltava Dividir Tabela na faixa contextual
+
+A aba **Tabela Layout → Mesclar** agora inclui **Dividir Tabela**. O comando separa antes da primeira linha da seleção, cria um parágrafo entre as tabelas e posiciona o cursor nesse parágrafo. Quando a seleção está na primeira linha, insere somente um parágrafo antes da tabela. As linhas e larguras são preservadas; a nova tabela recebe identidade própria. Em tabelas aninhadas, a operação atua na tabela interna, mantendo a célula e a tabela externas.
+
+Comparei com o Word para macOS em documentos temporários: tabela de três linhas dividida antes de “Gama”; comando na primeira linha; divisão atravessando uma célula com mesclagem vertical. Neste último caso, o texto permanece na metade superior e a metade inferior começa vazia. A implementação trata tanto `rowspan` com posições omitidas quanto continuações OOXML `vMerge`, que passam a iniciar a mesclagem na tabela inferior.
+
+![Word: divisão antes da segunda linha](screenshots/ux-2026-12-02/word-dividir-tabela.png)
+![Word: divisão atravessando mesclagem vertical](screenshots/ux-2026-12-02/word-dividir-tabela-mesclada.png)
+![Editor: duas tabelas e cursor no parágrafo separador](screenshots/ux-2026-12-02/dividir-tabela.png)
+
+### UX-182 — digitação imediata se agrupava com a divisão no histórico
+
+O primeiro teste manual encontrou um agrupamento indevido: dividir e digitar “Separador” eram desfeitos juntos. O comando agora fecha o grupo do histórico depois de os plugins documentais concluírem a operação. No reteste, o primeiro Cmd+Z removeu somente a digitação, o segundo restaurou a tabela original e Cmd+Shift+Z reaplicou a divisão. O foco voltou ao editor e a faixa mudou para Página Inicial ao sair da tabela, como na referência observada.
+
+### Validação
+
+**1.132 testes passaram: 955 VM e 177 Chrome.** Análise estática sem problemas. As execuções amplas finais passaram integralmente; a regressão nova de navegador detectou e confirmou a correção do agrupamento de histórico durante o desenvolvimento.
+
+Sete testes novos de modelo cobrem conteúdo, larguras, formatação, primeira linha, seleção retangular invertida, tabela aninhada, mesclagem vertical nas duas representações e operação fora de tabela. Dois testes novos em Chrome exercitam o botão, foco, digitação, desfazer/refazer, exportação e reabertura DOCX de tabelas simples e aninhadas, incluindo negrito e sombreamento aplicado no editor. Logs: `/tmp/dq74_units.log`, `/tmp/dq74_browser.log`, `/tmp/dq74_analyze.log` e `/tmp/dq74_split_browser.log`.
+
+Os documentos temporários `Documento7` e `Documento8` foram descartados no Word. As abas isoladas do editor foram encerradas. O comentário obsoleto que dizia que AutoAjuste ao Conteúdo estava desabilitado também foi atualizado.
+
+### UX-183 — pendência encontrada: sombreamento de célula colada de HTML
+
+A fixture com `<td style="background-color: yellow">` perdeu o sombreamento na primeira exportação/reimportação DOCX, antes de executar Dividir Tabela. O importador HTML grava `cell.backgroundColor`, mas esse caminho não preenche `word.shading`, usado pelo codec. A correção deste caso permanece pendente. Para testar a preservação pela divisão sem mascarar essa diferença, a regressão aplica o sombreamento pelo comando do editor antes da primeira exportação e confirma sua preservação na segunda.
+
+Ainda não foram validados todos os estilos condicionais de tabela, extensões OOXML desconhecidas, cabeçalhos repetidos ou exportação das combinações de mesclagens divididas. O teste das mesclagens nesta rodada cobre a operação no modelo e a comparação visual com o Word; não certifica todas essas combinações no DOCX. Atalho específico de Dividir Tabela não foi adicionado sem confirmação na plataforma.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
