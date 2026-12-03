@@ -5230,8 +5230,9 @@ class OfficeDocxCodec {
     final effectiveParagraph =
         _effectiveParagraphProperties(paragraph.properties, tableBase: _paragraphPropertiesFromJson(tableText?['paragraph']));
     final outline = effectiveParagraph?.outlineLvl;
-    final level = _headingLevelOf(paragraph.properties?.styleId) ??
-        (outline != null && outline >= 0 && outline < 6 ? outline + 1 : null);
+    final level = outline != null
+        ? (outline >= 0 && outline < 6 ? outline + 1 : null)
+        : _headingLevelOf(paragraph.properties?.styleId);
     final listNumPr = effectiveParagraph?.numPr;
     final listKind = _listKindOf(listNumPr);
     final presentation = _resolvePresentation(paragraph, tableText: tableText);

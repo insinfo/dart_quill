@@ -5444,6 +5444,79 @@ void main() {
     });
   }
 
+  for (final level in [1, 2, 3]) {
+    test('Adicionar Texto preserves custom styles at level $level and on removal', () async {
+      mount(paragraphs: 1);
+      final catalog = OfficeStyleCatalog.newDocument();
+      catalog.upsert(const OfficeStyleDefinition(
+        id: 'EstiloAuditoria', name: 'Estilo Auditoria', type: 'paragraph',
+        basedOn: 'Normal',
+        formatting: OfficeStyleFormatting(family: 'Arial', sizePt: 12, bold: false),
+        preview: OfficeStylePreview(italic: true),
+      ));
+      editor.openDocument(schema.node('doc', null, Fragment.from([
+        schema.node('paragraph'),
+        schema.node('paragraph', {
+          'word': {'styleId': 'EstiloAuditoria'},
+          'style': {'family': 'Arial', 'sizePt': 12, 'bold': false, 'indentTwips': 360},
+        }, Fragment.from([schema.text('Texto personalizado', [schema.marks['italic']!.create()])])),
+      ])), styleCatalog: catalog);
+      editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 3)));
+      final original = editor.state.doc;
+      ribbon_actions.applyTocHeadingLevel(editor, level);
+      final included = editor.state.doc;
+      final block = included.child(1);
+      expect(block.attrs['word']['styleId'], 'EstiloAuditoria');
+      expect(block.attrs['word']['outlineLvl'], level - 1);
+      expect(block.attrs['style'], original.child(1).attrs['style']);
+      expect(block.content.eq(original.child(1).content), isTrue);
+      expect(officeOutlineLevelOf(block), level);
+      final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+      (List.generate(tabs.length, (i) => tabs.item(i))
+          .firstWhere((e) => e!.textContent == 'Referências') as web.HTMLElement).click();
+      clickButton('Adicionar Texto');
+      expect(nativeHost.querySelector('.dq-office-menu-item-checked')!.getAttribute('aria-label'), 'Nível $level');
+      (nativeHost.querySelector('[aria-label="Não Mostrar no Sumário"]')! as web.HTMLElement).click();
+      expect(officeOutlineLevelOf(editor.state.doc.child(1)), 0);
+      expect(editor.state.doc.child(1).attrs['word']['styleId'], 'EstiloAuditoria');
+      expect(editor.state.doc.child(1).content.eq(original.child(1).content), isTrue);
+      final codec = OfficeDocxCodec(schema: schema);
+      final excludedDoc = PMNode.fromJSON(schema, codec.import(await editor.exportDocxAsync()).snapshot.body);
+      expect(officeOutlineLevelOf(excludedDoc.child(1)), 0);
+      expect(excludedDoc.child(1).attrs['word']['styleId'], 'EstiloAuditoria');
+      editor.runCommand('undo');
+      expect(editor.state.doc.eq(included), isTrue);
+      editor.runCommand('undo');
+      expect(editor.state.doc.eq(original), isTrue);
+      editor.runCommand('redo');
+      expect(editor.state.doc.eq(included), isTrue);
+      final reopened = PMNode.fromJSON(schema, codec.import(await editor.exportDocxAsync()).snapshot.body);
+      expect(officeOutlineLevelOf(reopened.child(1)), level);
+      expect(reopened.child(1).attrs['word']['styleId'], 'EstiloAuditoria');
+      expect(reopened.child(1).firstChild!.marks.any((m) => m.type.name == 'italic'), isTrue);
+      editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 1)));
+      insertOfficeToc(editor);
+      final range = officeTableOfContents(editor.state.doc).single;
+      expect(editor.state.doc.textBetween(range.from, range.to), contains('Texto personalizado'));
+    });
+  }
+
+  test('Adicionar Texto preserves custom style inside mixed selection in one undo', () {
+    mount(paragraphs: 1);
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('paragraph', null, Fragment.from([schema.text('Normal')])),
+      schema.node('paragraph', {'word': {'styleId': 'EstiloAuditoria'}}, Fragment.from([schema.text('Personalizado')])),
+    ])));
+    editor.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+    final original = editor.state.doc;
+    ribbon_actions.applyTocHeadingLevel(editor, 2);
+    expect(editor.state.doc.firstChild!.attrs['word']['styleId'], 'Heading2');
+    expect(editor.state.doc.child(1).attrs['word']['styleId'], 'EstiloAuditoria');
+    expect(officeOutlineLevelOf(editor.state.doc.child(1)), 2);
+    editor.runCommand('undo');
+    expect(editor.state.doc.eq(original), isTrue);
+  });
+
   test('Adicionar Texto applies to a mixed paragraph selection in one undo', () {
     mount(paragraphs: 2);
     editor.openDocument(schema.node('doc', null, Fragment.from([

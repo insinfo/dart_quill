@@ -39,8 +39,7 @@ List<DomElement> buildReferencesTab(RibbonContext ctx) {
     state.doc.nodesBetween(state.selection.from, state.selection.to,
         (node, pos, parent, index) {
       if (!node.isTextblock) return true;
-      levels.add(node.type.name == 'heading'
-          ? (node.attrs['level'] as num? ?? 1).toInt() : 0);
+      levels.add(officeOutlineLevelOf(node));
       return false;
     });
     return [

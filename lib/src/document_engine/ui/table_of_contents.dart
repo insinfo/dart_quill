@@ -179,6 +179,19 @@ PMNode _end(Schema schema) =>
     _opaque(schema, 'w:fldChar', '<w:fldChar w:fldCharType="end"/>',
         marker: 'end');
 
+/// Direct paragraph outline levels override the structural heading type.
+/// OOXML level 9 means body text, even for a style derived from a heading.
+int officeOutlineLevelOf(PMNode node) {
+  final word = node.attrs['word'];
+  final outline = word is Map ? word['outlineLvl'] : null;
+  if (outline is num) {
+    final value = outline.toInt();
+    return value >= 0 && value < 9 ? value + 1 : 0;
+  }
+  return node.type.name == 'heading'
+      ? (node.attrs['level'] as num? ?? 1).toInt() : 0;
+}
+
 typedef _Heading = ({PMNode node, int pos, int level, String? bookmark});
 List<_Heading> _headings(PMNode doc, int levels) {
   final ranges = officeTableOfContents(doc);
@@ -186,9 +199,10 @@ List<_Heading> _headings(PMNode doc, int levels) {
   doc.descendants((node, pos, parent, index) {
     if (node.type.name == 'table' || node.type.name == 'textBox') return false;
     if (ranges.any((r) => pos >= r.from && pos < r.to)) return false;
-    if (node.type.name != 'heading') return true;
+    if (!node.isTextblock) return true;
+    final level = officeOutlineLevelOf(node);
+    if (level == 0) return false;
     if (node.textContent.trim().isEmpty) return false;
-    final level = (node.attrs['level'] as num? ?? 1).toInt();
     if (level > levels) return false;
     String? bookmark;
     for (var i = 0; i < node.childCount; i++) {

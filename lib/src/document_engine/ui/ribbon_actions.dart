@@ -1321,40 +1321,104 @@ Object? _currentListStyleKey(OfficeWordController c, String key) {
   return style is Map ? style[key] : null;
 }
 
-/// References > Add Text uses the document's built-in Heading 1–3 styles;
-/// removing a level returns to Normal, as observed in Word for macOS.
+/// References > Add Text changes Normal/built-in headings to Heading 1–3.
+/// Other paragraph styles keep their formatting and receive a direct outline
+/// level instead (Word's Outline operation), including when removing a level.
 void applyTocHeadingLevel(OfficeWordController c, int level) {
   if (level < 0 || level > 3 || !c.viewReady) return;
   c.syncSelection();
   c.dispatch(closeHistory(c.activeView.state.tr));
   final catalog = c.styleCatalog;
-  if (catalog == null) {
-    applyNamedStyle(c, level == 0 ? 'Normal' : 'Título $level');
-    return;
+  final builtInHeading =
+      RegExp(r'^(heading|titulo|ttulo)\s*[1-9]$', caseSensitive: false);
+  bool preserveStyle(PMNode node) {
+    final id = blockStyleId(node);
+    return id != null &&
+        id != 'Normal' &&
+        id != catalog?.defaultParagraphStyle?.id &&
+        !builtInHeading.hasMatch(id);
   }
-  if (level == 0) {
-    final normal = catalog['Normal'] ?? catalog.defaultParagraphStyle;
-    if (normal != null) {
-      applyCatalogStyle(c, normal.id);
+
+  var needsStyle = false;
+  c.activeView.state.doc.nodesBetween(
+      c.activeView.state.selection.from, c.activeView.state.selection.to,
+      (node, pos, parent, index) {
+    if (!node.isTextblock) return true;
+    if (!preserveStyle(node)) needsStyle = true;
+    return false;
+  });
+  OfficeStyleDefinition? target;
+  var catalogChanged = false;
+  if (needsStyle && catalog != null) {
+    if (level == 0) {
+      target = catalog['Normal'] ?? catalog.defaultParagraphStyle;
     } else {
-      applyStyleDefinition(c, OfficeStyleCatalog.newDocument()['Normal']!,
-          applyToSelection: true);
+      final pattern = RegExp(r'^(heading|titulo|ttulo)\s*' + '$level' + r'$',
+          caseSensitive: false);
+      for (final definition in catalog.paragraphStyles) {
+        if (pattern.hasMatch(definition.id)) {
+          target = definition;
+          break;
+        }
+      }
     }
-    return;
-  }
-  // Do not choose a custom style merely because it inherits Heading 2.
-  final builtIn = RegExp(r'^(heading|titulo|ttulo)\s*' + '$level' + r'$',
-      caseSensitive: false);
-  for (final definition in catalog.paragraphStyles) {
-    if (builtIn.hasMatch(definition.id)) {
-      applyCatalogStyle(c, definition.id);
-      return;
+    if (target == null) {
+      target = OfficeStyleCatalog.newDocument()[
+          level == 0 ? 'Normal' : 'Heading$level']!;
+      if (level != 0)
+        target = target.copyWith(basedOn: catalog.defaultParagraphStyle?.id);
+      if (identical(c.activeView, c.view)) {
+        catalog.upsert(target);
+        catalogChanged = true;
+      } else {
+        applyStyleDefinition(c, target);
+      }
     }
   }
-  final definition = OfficeStyleCatalog.newDocument()['Heading$level']!;
-  applyStyleDefinition(c,
-      definition.copyWith(basedOn: catalog.defaultParagraphStyle?.id),
-      applyToSelection: true);
+  final tr = c.activeView.state.tr;
+  // Process custom paragraphs before applying built-in styles to the rest.
+  // Keeping the node and its marks also preserves lists and direct formatting.
+  tr.doc.nodesBetween(tr.selection.from, tr.selection.to,
+      (node, pos, parent, index) {
+    if (!node.isTextblock) return true;
+    if (preserveStyle(node)) {
+      tr.setNodeMarkup(pos, null, {
+        ...node.attrs,
+        'word': {
+          if (node.attrs['word'] is Map)
+            ...(node.attrs['word'] as Map).cast<String, dynamic>(),
+          'outlineLvl': level == 0 ? 9 : level - 1,
+        },
+      });
+    } else if (catalog == null) {
+      tr.setNodeMarkup(
+          pos, c.schema.nodes[level == 0 ? 'paragraph' : 'heading'], {
+        ...node.attrs,
+        if (level != 0) 'level': level,
+        'word':
+            _wordAttrs(node, styleId: level == 0 ? 'Normal' : 'Heading$level')
+              ..remove('outlineLvl'),
+      });
+    } else if (node.attrs['word'] is Map &&
+        (node.attrs['word'] as Map).containsKey('outlineLvl')) {
+      tr.setNodeMarkup(pos, null, {
+        ...node.attrs,
+        'word': Map<String, dynamic>.from(node.attrs['word'] as Map)
+          ..remove('outlineLvl'),
+      });
+    }
+    return false;
+  });
+  if (target != null) {
+    _applyCatalogStyleToTransaction(c, target.id, tr,
+        where: (node) => !preserveStyle(node));
+  }
+  if (catalogChanged) {
+    c.styleCatalogChanged(transaction: tr);
+  } else if (tr.docChanged) {
+    c.dispatch(tr);
+  }
+  unawaited(c.loadDocumentFonts());
 }
 
 void applyNamedStyle(OfficeWordController c, String name) {
@@ -1964,7 +2028,8 @@ void applyCatalogStyle(OfficeWordController c, String styleId) {
 }
 
 bool _applyCatalogStyleToTransaction(
-    OfficeWordController c, String styleId, Transaction tr) {
+    OfficeWordController c, String styleId, Transaction tr,
+    {bool Function(PMNode)? where}) {
   final catalog = c.styleCatalog;
   final definition = catalog?[styleId];
   if (catalog == null || definition == null) return false;
@@ -1976,6 +2041,7 @@ bool _applyCatalogStyleToTransaction(
   tr.doc.nodesBetween(tr.selection.from, tr.selection.to,
       (node, pos, parent, index) {
     if (!node.isTextblock) return true;
+    if (where != null && !where(node)) return false;
     final previous = catalog[blockStyleId(node)]?.formatting;
     // Um estilo de título transforma o bloco em `heading` (é o que dá o
     // outline e o que a exportação usa); qualquer outro devolve um heading

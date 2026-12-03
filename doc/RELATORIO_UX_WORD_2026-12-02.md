@@ -3944,6 +3944,32 @@ O validador canônico confirmou estrutura, hashes e identidade dos 356 SVGs com 
 
 A semântica de folha com adição acompanha a referência do Word, mas não foi medida equivalência pixel a pixel com seu ícone proprietário. As funcionalidades e demais divergências do editor continuam em auditoria.
 
+## Rodada 134 — nível de sumário sem substituir o estilo personalizado
+
+### UX-264 — Adicionar Texto apagava o estilo personalizado — corrigido
+
+Criei um documento temporário no Word para macOS com o estilo de parágrafo **Estilo Auditoria**, baseado em Normal e com itálico. Em Referências → Adicionar Texto → Nível 2, o Word manteve o nome do estilo e o itálico; a ação foi identificada como “Estrutura de tópicos”. O DOCX salvo contém `<w:pStyle w:val="EstiloAuditoria"/>` e `<w:outlineLvl w:val="1"/>`. Ao escolher Não Mostrar no Sumário, manteve o estilo e removeu a propriedade direta de nível. A confirmação final de salvamento foi concluída e o documento temporário fechado; o documento original recuperado voltou a ficar ativo, com seu texto preservado.
+
+O editor substituía qualquer estilo por Heading 1–3 ou Normal, o que perdia a apresentação específica do parágrafo. Agora distingue os estilos padrão de título/Normal dos demais estilos: nos demais, muda somente o nível de estrutura, mantendo o estilo, o mapa de formatação e as marcas do texto. Seleções mistas recebem o tratamento por parágrafo numa transação. O sumário e o menu consultam o nível explícito, inclusive a exclusão. A exclusão é gravada como nível 9 (corpo de texto), equivalente à ausência de nível neste caso e também capaz de sobrepor um nível herdado. Não se afirma identidade byte a byte com o XML gerado pelo Word.
+
+A importação DOCX também passou a dar precedência ao nível efetivo explícito sobre o número inferido do nome do estilo: por exemplo, Heading1 com outlineLvl=1 reabre no nível 2, e com outlineLvl=9 reabre como parágrafo de corpo. Isso evita que a exclusão seja revertida ao reabrir o arquivo.
+
+### UX-265 — navegação ignorava níveis diretos — corrigido
+
+O Painel de Navegação só reconhecia nós do tipo heading. Ele agora usa a mesma resolução de nível do sumário. Em teste manual no editor, o parágrafo personalizado entrou na lista Títulos ao receber Nível 2 e saiu imediatamente ao escolher Não Mostrar no Sumário. Tabelas e caixas continuam excluídas desse mapa, conforme o comportamento já estabelecido.
+
+### Evidências e validação
+
+Importei no navegador o DOCX criado pelo próprio Word. Antes e depois de Nível 2, o trecho tinha o mesmo HTML de apresentação e a mesma fonte computada: `italic 16px / 21.33px Arial, sans-serif`. O menu marcou Nível 2; ao remover, marcou Não Mostrar no Sumário. A evidência visual mostra o texto mantendo seu itálico, sem assumir a aparência de Título 2.
+
+![Nível 2 preservando o estilo e o itálico](screenshots/ux-2026-12-02/editor-sumario-estilo-personalizado.png)
+
+Foram adicionadas quatro regressões Chrome para níveis 1–3 e seleção mista, cobrindo preservação, geração do sumário, menu, desfazer/refazer e exportação/reabertura. Três testes de codec cobrem a precedência de níveis explícitos e um teste de navegação cobre inclusão, exclusão e títulos convencionais. **1.493 testes distintos passaram: 1.190 VM e 303 Chrome**. Após o ajuste da navegação, as regressões direcionadas foram executadas novamente; não entram em dobro no total. Análise estática de `lib`, `test` e `example/office_editor` sem problemas.
+
+Logs: `/tmp/dq134_units.log`, `/tmp/dq134_outline_view.log`, `/tmp/dq134_browser.log`, `/tmp/dq134_final_target.log`, `/tmp/dq134_analyze.log`. Referências locais de teste: `/tmp/dq134-custom-level2.docx` e `/Users/isaque/Downloads/dq134-custom-toc.docx`; não são dependências dos testes automatizados.
+
+A comparação manual desta rodada cobre um estilo personalizado baseado em Normal. Combinações de estilos personalizados com herança profunda, listas multinível e regiões secundárias ainda precisam de comparação dedicada no Word. Notas de rodapé/fim e demais comandos ausentes de Referências continuam pendentes.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

@@ -27,6 +27,21 @@ void main() {
   // UMA instância: officeQuillSchema() devolve um Schema NOVO a cada
   // chamada, e nós de schemas diferentes não se misturam.
   final schema = officeQuillSchema();
+  for (final outline in [0, 1, 9]) {
+    test('direct outline $outline overrides inherited Heading1 after DOCX reopen', () {
+      final codec = OfficeDocxCodec(schema: schema);
+      final doc = schema.node('doc', null, Fragment.from([
+        schema.node('heading', {'level': 1, 'word': {'styleId': 'Heading1', 'outlineLvl': outline}},
+            Fragment.from([schema.text('Nível explícito')])),
+      ]));
+      final output = codec.exportDocument(doc);
+      final imported = PMNode.fromJSON(schema, codec.import(output).snapshot.body);
+      expect(officeOutlineLevelOf(imported.firstChild!), outline == 9 ? 0 : outline + 1);
+      expect(imported.firstChild!.type.name, outline == 9 ? 'paragraph' : 'heading');
+      if (outline != 9) expect(imported.firstChild!.attrs['level'], outline + 1);
+    });
+  }
+
   test('new DOCX declares current Word layout and combines header settings', () {
     final codec = OfficeDocxCodec(schema: schema);
     final doc = schema.node('doc', null, Fragment.from([

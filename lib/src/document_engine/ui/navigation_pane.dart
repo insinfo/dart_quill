@@ -6,6 +6,7 @@ import '../layout/page_graph.dart';
 import '../model/index.dart';
 import '../state/index.dart';
 import 'controller.dart';
+import 'table_of_contents.dart' show officeOutlineLevelOf;
 import 'view_preferences.dart';
 
 class OfficeNavigationHeading {
@@ -20,9 +21,9 @@ List<OfficeNavigationHeading> officeNavigationHeadings(PMNode doc) {
   final result = <OfficeNavigationHeading>[];
   doc.descendants((node, pos, parent, index) {
     if (node.type.name == 'table' || node.type.name == 'textBox') return false;
-    if (node.type.name == 'heading') {
-      result.add(OfficeNavigationHeading(pos + 1,
-          (node.attrs['level'] as num? ?? 1).toInt(), node.textContent));
+    final level = node.isTextblock ? officeOutlineLevelOf(node) : 0;
+    if (level != 0) {
+      result.add(OfficeNavigationHeading(pos + 1, level, node.textContent));
       return false;
     }
     return true;
