@@ -27,6 +27,7 @@ import '../model/index.dart';
 import '../office/ids.dart';
 import '../office/run_formatting.dart';
 import '../office/numbering.dart';
+import '../office/list_counter.dart';
 import 'fonts.dart';
 import 'page_graph.dart';
 
@@ -903,7 +904,13 @@ class LayoutComposer {
       return null;
     }
 
-    var listOrdinal = startListOrdinal;
+    final listCounter = OfficeListCounter();
+    for (var i = 0; i < startBlockIndex; i++) {
+      final prior = doc.child(i);
+      if (!_isZeroLayoutOpaqueBlock(prior)) listCounter.next(prior);
+    }
+    // carryListOrdinal stores the stack fingerprint for pagination reuse.
+    var listOrdinal = listCounter.signature;
 
     // O estado de entrada de uma página só é conhecido quando o PRIMEIRO
     // fragmento dela entra: uma página nova nasce no MEIO de um bloco
@@ -1070,6 +1077,7 @@ class LayoutComposer {
       if (kind == 'table') {
         previousParagraphAfterTwips = null;
         previousParagraphStyle = null;
+        listCounter.reset();
         listOrdinal = 0;
         final rows = _composeTableRows(
           block,
@@ -1262,14 +1270,9 @@ class LayoutComposer {
         continue;
       }
 
-      // Estado da numeração de lista ordenada.
-      if (kind == 'listItem' && block.attrs['kind'] == 'ordered') {
-        listOrdinal++;
-      } else if (kind != 'listItem') {
-        listOrdinal = 0;
-      }
-
-      final blockStyle = _blockStyleOf(block, listOrdinal);
+      final currentOrdinal = listCounter.next(block);
+      listOrdinal = listCounter.signature;
+      final blockStyle = _blockStyleOf(block, currentOrdinal);
       final contextualWithPrevious = previousParagraphStyle != null &&
           _usesContextualSpacing(previousParagraphStyle, blockStyle);
       final effectiveSpaceBefore =
@@ -1845,6 +1848,7 @@ class LayoutComposer {
     final fragments = <BlockFragment>[];
     var y = 0;
     int? previousAfterTwips;
+    final listCounter = OfficeListCounter();
     for (var i = 0; i < resolved.childCount; i++) {
       final block = resolved.child(i);
       if (_isZeroLayoutOpaqueBlock(block)) {
@@ -1858,7 +1862,7 @@ class LayoutComposer {
         ));
         continue;
       }
-      final style = _blockStyleOf(block, 0);
+      final style = _blockStyleOf(block, listCounter.next(block));
       final flow = _paragraphFlow(style);
       final decoration = _blockDecorationOf(block);
       final before =
@@ -1936,6 +1940,7 @@ class LayoutComposer {
     final fragments = <BlockFragment>[];
     var y = 0;
     int? previousAfterTwips;
+    final listCounter = OfficeListCounter();
     for (var i = 0; i < doc.childCount; i++) {
       final block = doc.child(i);
       if (_isZeroLayoutOpaqueBlock(block)) {
@@ -1956,7 +1961,7 @@ class LayoutComposer {
         continue;
       }
 
-      final style = _blockStyleOf(block, 0);
+      final style = _blockStyleOf(block, listCounter.next(block));
       final flow = _paragraphFlow(style);
       final decoration = _blockDecorationOf(block);
       final before =
@@ -2547,10 +2552,8 @@ class LayoutComposer {
     if (template == null) return ordered ? '$listOrdinal. ' : '• ';
     if (!ordered) return '$template ';
     final format = _atListLevel(raw['numFmt'], level) ?? 'decimal';
-    // `%1` é o contador DESTE nível. Um `%2` de lista multinível numerada
-    // ficaria sem valor: o compositor mantém UM ordinal para o documento
-    // inteiro (`listOrdinal`), não um por nível — por isso a galeria de
-    // vários níveis só oferece esquemas de MARCADOR.
+    // `%1` represents the current level. Compound OOXML labels imported
+    // from Word continue to use their resolved marker.
     final label = template.replaceAll(
         '%1', OfficeNumberingCounter.formatNumber(listOrdinal, format));
     return '$label ';
@@ -4115,6 +4118,7 @@ extension _TableComposition on LayoutComposer {
             cell.widthTwips - cell.marginLeftTwips - cell.marginRightTwips;
         var y = cell.marginTopTwips;
         int? previousAfterTwips;
+        final cellListCounter = OfficeListCounter();
         cell.node.content.forEach((inner, innerOffset, innerIndex) {
           if (LayoutComposer._isZeroLayoutOpaqueBlock(inner)) {
             cell.blocks.add(BlockFragment(
@@ -4145,7 +4149,7 @@ extension _TableComposition on LayoutComposer {
             ));
             return;
           }
-          final style = _blockStyleOf(inner, 0);
+          final style = _blockStyleOf(inner, cellListCounter.next(inner));
           final flow = _paragraphFlow(style);
           final decoration = _blockDecorationOf(inner);
           final before =

@@ -695,6 +695,35 @@ void main() {
     expect(editor.state.doc.toJSON(), before);
   });
 
+  test('external nested lists keep separate editable items and per-level numbering', () {
+    mount(paragraphs: 1);
+    editor.openDocument(schema.node('doc', null, Fragment.from([schema.node('paragraph')])));
+    editor.view.focus();
+    final data = web.DataTransfer()..setData('text/html',
+        '<ol><li>Primeiro<ol type="a"><li>Alfa</li><li>Beta</li></ol></li>'
+        '<li>Segundo</li></ol>');
+    web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste',
+        web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: data)));
+    expect(editor.state.doc.childCount, 4);
+    List<String> markers() => [for (var i = 0; i < nativeHost.querySelectorAll('.dq-office-marker').length; i++)
+      nativeHost.querySelectorAll('.dq-office-marker').item(i)!.textContent!.trim()];
+    expect(markers(), ['1.', 'a.', 'b.', '2.']);
+    editor.view.dispatch(history.closeHistory(editor.state.tr));
+    final second = editor.state.doc.child(0).nodeSize + 1;
+    editor.view.dispatch(editor.state.tr..insertText(' editado', second + 4));
+    expect(editor.state.doc.child(1).textContent, 'Alfa editado');
+    expect(markers(), ['1.', 'a.', 'b.', '2.']);
+    key('z', ctrl: true);
+    expect(editor.state.doc.child(1).textContent, 'Alfa');
+    editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+    editor.view.focus();
+    final copied = web.DataTransfer();
+    web.document.activeElement!.dispatchEvent(web.ClipboardEvent('copy',
+        web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: copied)));
+    expect(copied.getData('text/plain'), '1. Primeiro\n\ta. Alfa\n\tb. Beta\n2. Segundo');
+    expect(copied.getData('text/html'), contains('<ol type="a">'));
+  });
+
   test('external table formatting keeps header exceptions alignment and absolute width', () {
     mount(paragraphs: 1);
     editor.openDocument(schema.node('doc', null, Fragment.from([schema.node('paragraph')])));

@@ -1857,6 +1857,40 @@ Três novas regressões VM cobrem cabeçalho/exceções CSS, herança/prioridade
 
 Continuam pendentes estilos de tabela por classes/folhas externas, padrões completos de espaçamento e bordas do Word, ajuste intrínseco de colunas e os demais limites da rodada anterior. Esta rodada resolve o padrão visual de `th` e os alinhamentos físicos esquerdo/centro/direito/justificado; valores lógicos `start/end`, bidi e a cascata CSS completa não foram implementados aqui.
 
+## Rodada 62 — listas externas, subníveis e contadores
+
+### UX-150 — listas numeradas viravam marcadores e subitens eram concatenados: corrigido
+
+Colei o mesmo HTML no editor e no Word local: lista numerada com dois itens, sublista alfabética no primeiro e uma lista com marcadores após um parágrafo. Antes da correção, o Quill exibiu marcadores no lugar dos números e juntou “Subitem alfa” e “Subitem beta” ao texto do primeiro item. O Word mostrou os itens separados, com sequência 1/a/b/2.
+
+O parser passa a reconhecer os contêineres `ol/ul` e percorrer seus itens e sublistas. Preserva tipo, nível, marcas inline e alinhamento; formatos alfabéticos e romanos usam as propriedades de numeração já consumidas pelo editor. Itens vazios são preservados e listas dentro de células continuam listas. O teste Chrome encontrou também perda do primeiro marcador ao colar em um parágrafo vazio: os recortes de lista agora mantêm suas bordas estruturais, impedindo que o primeiro item seja fundido como parágrafo comum.
+
+### UX-151 — um único contador misturava numeração de pais e filhos: corrigido
+
+A composição de listas editáveis usava um ordinal único. Agora há um contador por nível: visitar filhos não avança o pai, retornar ao pai reinicia os níveis inferiores e um parágrafo fora da lista encerra a sequência. A composição de células, cabeçalhos/rodapés e caixas também usa contadores locais, em vez de passar ordinal zero. Marcadores resolvidos de DOCX continuam tendo precedência sobre a numeração calculada.
+
+A paginação guarda uma assinatura do conjunto de contadores para validar reuso e reconstrói o estado anterior ao retomar uma composição parcial. Uma regressão com 270 itens verifica os marcadores na composição completa, página a página e na recomposição incremental após transformar um item pai em filho. Essa verificação evita reusar páginas com numeração de pais desatualizada, mesmo quando a página começa com o mesmo ordinal de filho.
+
+No teste manual, Enter após “Subitem beta” criou “c. Subitem gama”; a linha principal seguinte continuou “2. Segundo item”.
+
+![Lista colada e editada no Quill](screenshots/ux-2026-12-02/listas-coladas-niveis.png)
+
+### UX-152 — HTML copiado tinha itens sem contêineres de lista: corrigido
+
+A escrita agora agrupa itens em `ol/ul` e coloca sublistas dentro do item pai. Formatos decimal, letras e romanos usam o atributo HTML `type`. O texto puro inclui marcadores e tabulação por nível; marcadores já resolvidos do documento são respeitados nessa saída. A rota interna continua carregando o recorte original com seus atributos.
+
+Copiei a lista editada pelo teclado e colei seu HTML sem os metadados privados num documento temporário do Word. A tela do Word mostrou 1/a/b/c/2, negrito no trecho “item”, o parágrafo separador e a lista de marcadores. Os documentos temporários foram fechados sem salvar, preservando o documento original aberto.
+
+![Lista copiada do Quill para Word](screenshots/ux-2026-12-02/word-listas-coladas-niveis.png)
+
+### Validação e limites
+
+**1.056 testes distintos passaram: 896 VM e 160 Chrome.** A suíte VM desta rodada inclui todo o diretório de layout, além das suítes anteriores. O teste focado de clipboard foi repetido após corrigir a inserção em parágrafo vazio. A análise estática final não apontou problemas. Logs: `/tmp/dq62_units.log`, `/tmp/dq62_browser.log`, `/tmp/dq62_focusvm.log`, `/tmp/dq62_focuschrome.log`, `/tmp/dq62_clipboard.log` e `/tmp/dq62_analyze.log`.
+
+Três novas regressões VM de clipboard cobrem hierarquia/tipos/texto puro, listas em células/itens vazios e listas mistas com reinício após parágrafo. Uma regressão de paginação compara os contadores em composição completa, parcial e incremental. Uma regressão Chrome verifica itens editáveis, marcadores projetados, desfazer uma edição em grupo separado e conteúdo copiado. O ensaio manual adicional verificou Enter e colagem de saída no Word.
+
+**Pendências:** `ol start`, `li value`, `reversed`, reinício entre listas adjacentes sem parágrafo separador, numeração composta como 1.1.1, símbolos personalizados/checklists no HTML externo, seleção parcial que começa no meio de uma sequência e HTML de listas do Word baseado em `mso-list`/classes. Saltos de níveis sem pais, conteúdo complexo com vários blocos por item, regras completas de recuo/entrelinha/espaçamento e a contagem alfabética além de Z também exigem trabalho específico. A hierarquia e as sequências básicas foram verificadas; a aparência ainda não é idêntica à do Word em todos esses casos.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

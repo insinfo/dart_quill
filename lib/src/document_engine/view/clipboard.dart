@@ -23,6 +23,8 @@ import 'package:html/parser.dart' as html_parser;
 import '../model/index.dart';
 import '../office/text_box_identity.dart';
 import '../office/run_formatting.dart';
+import '../office/list_counter.dart';
+import '../office/numbering.dart';
 
 /// O atributo que carrega o recorte serializado no HTML copiado.
 const String officeSliceAttribute = 'data-dq-office-slice';
@@ -51,10 +53,7 @@ class OfficeClipboard {
     if (defaults.isNotEmpty)
       buffer.write(' style="${_escapeAttribute(defaults.join(';'))}"');
     buffer.write('>');
-    for (var i = 0; i < slice.content.childCount; i++) {
-      _writeNode(
-          buffer, slice.content.child(i), defaultFontFamily, defaultFontSizePt);
-    }
+    _writeFragment(buffer, slice.content, defaultFontFamily, defaultFontSizePt);
     buffer.write('</div>');
     return OfficeClipboardPayload(text: text, html: buffer.toString());
   }
@@ -85,10 +84,126 @@ class OfficeClipboard {
     }
     buffer.write(
         '<$tag${styles.isEmpty ? '' : ' style="${_escapeAttribute(styles.join(';'))}"'}>');
-    for (var i = 0; i < node.childCount; i++) {
-      _writeNode(buffer, node.child(i), defaultFontFamily, defaultFontSizePt);
-    }
+    _writeFragment(buffer, node.content, defaultFontFamily, defaultFontSizePt);
     buffer.write('</$tag>');
+  }
+
+  static String _listFormat(PMNode node) {
+    final raw = _properties(node, 'style')['numFmt'];
+    if (raw is List && raw.isNotEmpty) {
+      return '${raw[OfficeListCounter.level(node).clamp(0, raw.length - 1)]}';
+    }
+    return raw is String ? raw : 'decimal';
+  }
+
+  void _writeFragment(StringBuffer buffer, Fragment fragment,
+      [String? family, double? size]) {
+    final nodes = fragment.content;
+    var index = 0;
+    int writeList(int start, int level) {
+      final first = nodes[start];
+      final ordered = first.attrs['kind'] == 'ordered';
+      final format = _listFormat(first);
+      final tag = ordered ? 'ol' : 'ul';
+      final type = switch (format) {
+        'lowerLetter' => 'a',
+        'upperLetter' => 'A',
+        'lowerRoman' => 'i',
+        'upperRoman' => 'I',
+        _ => '1',
+      };
+      buffer.write(ordered ? '<ol type="$type">' : '<ul>');
+      var i = start;
+      while (i < nodes.length &&
+          nodes[i].type.name == 'listItem' &&
+          OfficeListCounter.level(nodes[i]) == level &&
+          (nodes[i].attrs['kind'] == 'ordered') == ordered &&
+          _listFormat(nodes[i]) == format) {
+        final item = StringBuffer();
+        _writeNode(item, nodes[i], family, size);
+        final html = item.toString();
+        buffer.write(html.substring(0, html.length - '</li>'.length));
+        i++;
+        while (i < nodes.length &&
+            nodes[i].type.name == 'listItem' &&
+            OfficeListCounter.level(nodes[i]) > level) {
+          i = writeList(i, OfficeListCounter.level(nodes[i]));
+        }
+        buffer.write('</li>');
+      }
+      buffer.write('</$tag>');
+      return i;
+    }
+
+    while (index < nodes.length) {
+      if (nodes[index].type.name == 'listItem') {
+        index = writeList(index, OfficeListCounter.level(nodes[index]));
+      } else {
+        _writeNode(buffer, nodes[index++], family, size);
+      }
+    }
+  }
+
+  void _parseList(h.Element list, Schema schema, List<PMNode> blocks,
+      List<Mark> marks, String? align,
+      [int level = 0]) {
+    final ordered = list.localName == 'ol';
+    final css = _declarations(list.attributes['style']);
+    final format = switch (css['list-style-type'] ?? list.attributes['type']) {
+      'lower-alpha' || 'lower-latin' || 'a' => 'lowerLetter',
+      'upper-alpha' || 'upper-latin' || 'A' => 'upperLetter',
+      'lower-roman' || 'i' => 'lowerRoman',
+      'upper-roman' || 'I' => 'upperRoman',
+      _ => 'decimal',
+    };
+    for (final item in list.children.where((e) => e.localName == 'li')) {
+      final itemMarks = _marksFor('li', item, schema, marks);
+      final itemAlign = _alignmentFor(item, align);
+      final own = item.clone(true);
+      for (final nested in own.querySelectorAll('ol,ul')) nested.remove();
+      final ownBlocks = <PMNode>[];
+      _collectBlocks(own, schema, ownBlocks, itemMarks, itemAlign);
+      final inline = <PMNode>[];
+      for (final block in ownBlocks.where((n) => n.isTextblock)) {
+        if (inline.isNotEmpty && schema.nodes['hardBreak'] != null) {
+          inline.add(schema.node('hardBreak'));
+        }
+        inline.addAll(block.content.content);
+      }
+      blocks.add(schema.node(
+          'listItem',
+          {
+            'kind': ordered ? 'ordered' : 'bullet',
+            'indent': level.clamp(0, 8),
+            if (itemAlign != null) 'align': itemAlign,
+            if (ordered) 'style': {'numFmt': format, 'lvlText': '%1.'},
+          },
+          Fragment.from(inline)));
+      blocks.addAll(ownBlocks.where((n) => !n.isTextblock));
+      for (final nested in item.querySelectorAll('ol,ul')) {
+        // Only direct descendant lists in this item's content, not lists
+        // owned by a nested li (those are handled by its recursive call).
+        var parent = nested.parent;
+        var belongs = true;
+        while (parent != null && parent != item) {
+          if (parent.localName == 'li' ||
+              parent.localName == 'ol' ||
+              parent.localName == 'ul') {
+            belongs = false;
+            break;
+          }
+          parent = parent.parent;
+        }
+        if (belongs)
+          _parseList(
+              nested,
+              schema,
+              blocks,
+              _marksFor(nested.localName!, nested, schema, itemMarks),
+              _alignmentFor(nested, itemAlign),
+              level + 1);
+      }
+    }
   }
 
   static int _span(dynamic value) =>
@@ -146,8 +261,19 @@ class OfficeClipboard {
   String _plainFragment(Fragment fragment) {
     final out = StringBuffer();
     var first = true;
+    final counter = OfficeListCounter();
     for (final node in fragment.content) {
       if (node.isBlock && !first) out.write('\n');
+      final ordinal = counter.next(node);
+      if (node.type.name == 'listItem') {
+        out.write('\t' * OfficeListCounter.level(node));
+        final resolvedMarker = _properties(node, 'style')['marker'];
+        out.write(resolvedMarker is String
+            ? resolvedMarker
+            : node.attrs['kind'] == 'ordered'
+                ? '${OfficeNumberingCounter.formatNumber(ordinal, _listFormat(node))}. '
+                : '• ');
+      }
       if (node.isText) {
         out.write(node.text);
       } else if (node.type.name == 'hardBreak') {
@@ -234,9 +360,8 @@ class OfficeClipboard {
         final tag = node.attrs['tag'] == 'th' ? 'th' : 'td';
         buffer.write(
             '<$tag${cellWidth == null ? '' : ' width="${(cellWidth * 4 / 3).round()}"'}${entry.columns > 1 ? ' colspan="${entry.columns}"' : ''}${entry.rows > 1 ? ' rowspan="${entry.rows}"' : ''}${styles.isEmpty ? '' : ' style="${_escapeAttribute(styles.join(';'))}"'}>');
-        for (final child in node.children) {
-          _writeNode(buffer, child, defaultFontFamily, defaultFontSizePt);
-        }
+        _writeFragment(
+            buffer, node.content, defaultFontFamily, defaultFontSizePt);
         buffer.write('</$tag>');
       }
       buffer.write('</tr>');
@@ -564,6 +689,11 @@ class OfficeClipboard {
       }
       final childMarks = _marksFor(tag, child, schema, marks);
       final childAlign = _alignmentFor(child, inheritedAlign);
+      if (tag == 'ol' || tag == 'ul') {
+        flushInline();
+        _parseList(child, schema, blocks, childMarks, childAlign);
+        continue;
+      }
       if (tag == 'table') {
         flushInline();
         final table = _parseTable(child, schema, childMarks, childAlign);
@@ -854,7 +984,8 @@ class OfficeClipboard {
   /// as bordas abertas, a primeira linha funde no bloco atual e a última
   /// funde com o que vinha depois — o comportamento do Word.
   static Slice _openSlice(List<PMNode> blocks) {
-    final mergeable = blocks.every((block) => block.isTextblock);
+    final mergeable = blocks
+        .every((block) => block.isTextblock && block.type.name != 'listItem');
     final fragment = Fragment.from(blocks);
     return mergeable ? Slice(fragment, 1, 1) : Slice(fragment, 0, 0);
   }

@@ -1009,7 +1009,7 @@ class PageSignature {
   /// Offset desse bloco no documento — evita re-somar nodeSize do começo.
   final int firstBlockOffset;
 
-  /// Estado da numeração de lista ao entrar na página.
+  /// Assinatura dos contadores de todos os níveis ao entrar na página.
   final int carryListOrdinal;
 
   /// A fronteira que abriu esta página suprime o `spaceBefore` do primeiro
@@ -1168,7 +1168,8 @@ class PageGraphResume {
   /// Offset do documento no início desse bloco.
   final int offset;
 
-  /// Contador corrente de lista ordenada.
+  /// Assinatura dos contadores de lista; a retomada reconstrói os níveis
+  /// a partir dos blocos anteriores para não perder o estado dos pais.
   final int listOrdinal;
 
   /// A página seguinte nasce suprimindo o spaceBefore automático?

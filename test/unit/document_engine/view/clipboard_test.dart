@@ -80,6 +80,47 @@ void main() {
     });
   });
 
+  group('listas no HTML externo', () {
+    String external(Slice slice) => clipboard.serialize(slice).html.replaceFirst(
+        RegExp(r' data-dq-office-slice="[^"]*"'), '');
+    test('sublistas são itens separados, com tipo e nível preservados', () {
+      final slice = clipboard.parse(schema: schema, html:
+          '<ol><li>Primeiro <strong>item</strong><ol type="a">'
+          '<li>Alfa</li><li>Beta</li></ol></li><li>Segundo</li></ol>'
+          '<p>Separador</p><ul><li>Marcador</li></ul>')!;
+      expect(slice.content.content.map((n) => n.textContent),
+          ['Primeiro item', 'Alfa', 'Beta', 'Segundo', 'Separador', 'Marcador']);
+      expect(slice.content.content.take(4).map((n) => n.attrs['indent']), [0, 1, 1, 0]);
+      expect(slice.content.child(1).attrs['style']['numFmt'], 'lowerLetter');
+      expect(slice.content.firstChild!.lastChild!.marks.any((m) => m.type.name == 'bold'), isTrue);
+      expect(clipboard.serialize(slice).text,
+          '1. Primeiro item\n\ta. Alfa\n\tb. Beta\n2. Segundo\nSeparador\n• Marcador');
+      final html = external(slice);
+      expect(html, contains('<ol type="a">'));
+      expect(clipboard.parse(html: html, schema: schema)!.content.eq(slice.content), isTrue);
+    });
+
+    test('listas em células e itens vazios mantêm estrutura e formatação', () {
+      final slice = clipboard.parse(schema: schema, html:
+          '<table><tr><td><ol type="I"><li style="text-align:right">Um</li>'
+          '<li></li><li>Três</li></ol></td></tr></table>')!;
+      final items = slice.content.firstChild!.firstChild!.firstChild!;
+      expect(items.childCount, 3);
+      expect(items.child(1).textContent, isEmpty);
+      expect(items.child(0).attrs['align'], 'right');
+      expect(clipboard.serialize(slice).text, 'I. Um\nII. \nIII. Três');
+      expect(clipboard.parse(html: external(slice), schema: schema)!.content.eq(slice.content), isTrue);
+    });
+
+    test('sublista mista não avança contador do pai e parágrafo reinicia lista', () {
+      final slice = clipboard.parse(schema: schema, html:
+          '<ol><li>A<ul><li>Nota</li></ul></li><li>B</li></ol>'
+          '<p>Intervalo</p><ol><li>C</li></ol>')!;
+      expect(clipboard.serialize(slice).text, '1. A\n\t• Nota\n2. B\nIntervalo\n1. C');
+      expect(clipboard.parse(html: external(slice), schema: schema)!.content.eq(slice.content), isTrue);
+    });
+  });
+
   group('tabelas no HTML externo', () {
     Slice parse(String html) => clipboard.parse(html: html, schema: schema)!;
     String external(Slice slice) => clipboard.serialize(slice).html.replaceFirst(
