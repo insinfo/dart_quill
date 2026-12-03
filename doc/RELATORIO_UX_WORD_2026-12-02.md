@@ -3119,6 +3119,32 @@ Os arquivos de exportação de teste estão em Downloads com o prefixo `dq105-do
 
 A **Tabela Simples 5** depende de fonte de tema e ainda não foi incluída, assim como as famílias coloridas e o catálogo completo do Word. A resolução de temas e a disponibilização segura dos estilos básicos em DOCX importados continuam pendentes. As capturas também mostram uma diferença entre o alinhamento da borda esquerda da tabela e o início do texto externo no Word; esta rodada corrige a largura, não demonstra equivalência desse posicionamento. Ao abrir o Delta de teste, o cabeçalho da demonstração permaneceu, fluxo que requer correção própria. Nenhum desses itens está considerado concluído.
 
+## Rodada 106 — abrir Delta sem conteúdo e página herdados
+
+### UX-222 — cabeçalho e rodapé da demonstração reapareciam ao abrir Delta — corrigido
+
+Na rodada 105, abrir um Delta contendo somente um parágrafo manteve o cabeçalho `PREFEITURA MUNICIPAL — Secretaria de Administração` e o rodapé da demonstração. O problema também chegava ao DOCX exportado. A importação substituía o corpo, mas deixava as regiões ausentes, acionando os textos padrão configurados na montagem do editor.
+
+O comando **Arquivo → Abrir Delta** agora fornece cabeçalho e rodapé explicitamente vazios. Isso funciona tanto para o envelope `{ "ops": [...] }` quanto para uma lista de operações. A mudança fica no comando de abertura de arquivo; não altera o contrato da API genérica `openDocument`.
+
+### UX-223 — geometria do documento anterior contaminava o Delta — corrigido
+
+Como o Delta não descreve a página, o comando agora inicia a configuração padrão do editor (A4, margens de 2 cm), em vez de manter orientação, margens, colunas e cor da página anterior. A regressão cobre também abertura durante edição de cabeçalho, descarte de variantes de primeira página/paridade e exportação sem reutilizar o pacote DOCX anterior.
+
+### Verificação no navegador e no Word
+
+Abri uma aba nova em `localhost:8080`, confirmei que a demonstração continha as regiões e abri `/tmp/dq105-documento-novo.json` pelo seletor real. A página passou a mostrar somente **Teste de estilos de tabela** e a contagem de cinco palavras. Exportei o DOCX pelo botão e abri o resultado no Microsoft Word: uma página, cinco palavras, sem o cabeçalho e rodapé da demonstração. A inspeção do pacote confirmou texto apenas em `word/document.xml`; as regiões exportadas estavam vazias. Fechei a amostra e a aba temporária.
+
+![Delta aberto sem conteúdo herdado](screenshots/ux-2026-12-02/editor-delta-sem-regioes-herdadas.png)
+
+![Exportação do Delta aberta no Word](screenshots/ux-2026-12-02/word-delta-sem-regioes-herdadas.png)
+
+### Validação
+
+**1.335 testes distintos passaram: 1.099 VM e 236 Chrome**, com as três suítes de navegador executadas serialmente. Acrescentei uma regressão de isolamento de documento e ampliei a existente para verificar regiões e exportação. As exportações síncrona e assíncrona são reimportadas e inspecionadas. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq106_units.log`, `/tmp/dq106_browser.log`, `/tmp/dq106_analyze.log`.
+
+O Delta continua sendo um formato de corpo, sem persistência de cabeçalhos, rodapés e configuração de página. Esta rodada elimina a contaminação na abertura; não acrescenta essas informações ao formato. Permanecem as pendências de estilos, temas e alinhamento de tabelas descritas na rodada 105.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

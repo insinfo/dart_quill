@@ -9,6 +9,7 @@ import 'dart:convert';
 
 import '../../../platform/dom.dart';
 import '../../diagnostics/open_document_timing.dart';
+import '../../layout/page_graph.dart';
 import '../../model/index.dart';
 import '../../office/docx_codec.dart';
 import '../../office/quill_codec.dart';
@@ -168,8 +169,17 @@ List<DomElement> buildFileTab(RibbonContext ctx) {
             final decoded = jsonDecode(utf8.decode(bytes));
             final ops = decoded is Map ? decoded['ops'] : decoded;
             if (ops is! List) return;
+            // Delta descreve apenas o corpo. Abrir outro arquivo inicia um
+            // documento, sem herdar a página anterior nem as regiões de
+            // demonstração configuradas na montagem do editor.
+            final emptyRegion = c.schema.node(
+              'doc', null, Fragment.from([c.schema.node('paragraph')]),
+            );
             c.openDocument(
               importQuillDelta(ops, c.schema).doc,
+              setup: const PageSetupTwips(),
+              header: emptyRegion,
+              footer: emptyRegion,
               sourceFileName: name,
             );
           });

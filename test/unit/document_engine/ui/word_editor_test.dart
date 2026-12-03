@@ -1451,6 +1451,72 @@ void main() {
           }))));
 
       expect(editor.state.doc.textContent, contains('Documento aberto'));
+      expect(editor.regionForPage(0, isHeader: true).doc!.textContent, isEmpty);
+      expect(editor.regionForPage(0, isHeader: false).doc!.textContent, isEmpty);
+      final reopened = OfficeDocxCodec(schema: schema)
+          .import(editor.exportDocx()).snapshot;
+      for (final regions in [reopened.headers, reopened.footers]) {
+        expect(OfficeDocxCodec.regionVariantsOf(regions, schema).values
+            .every((region) => region.textContent.isEmpty), isTrue);
+      }
+    });
+
+    test('Abrir Delta limpa página, variantes e sessão do arquivo anterior', () async {
+      final current = mount(blocks: 5);
+      final codec = OfficeDocxCodec(schema: schema);
+      final previous = schema.node('doc', null,
+          Fragment.from([paragraph('Arquivo anterior')]));
+      final region = schema.node('doc', null,
+          Fragment.from([paragraph('Região anterior')]));
+      const previousSetup = PageSetupTwips(
+        widthTwips: 16838, heightTwips: 11906,
+        marginLeftTwips: 2500, columnCount: 2, pageColor: '#ffeeaa',
+      );
+      final bytes = codec.exportDocument(previous,
+          pageSetup: previousSetup, headers: {'default': region},
+          footers: {'default': region});
+      final snapshot = codec.import(bytes).snapshot;
+      current.openDocument(previous,
+          setup: previousSetup, sections: [previousSetup],
+          header: region, footer: region,
+          headerVariants: {'default': region, 'first': region, 'even': region},
+          footerVariants: {'default': region, 'first': region, 'even': region},
+          titlePage: true, evenAndOddHeaders: true,
+          sourceDocxBytes: bytes, sourceMap: snapshot.sourceMap);
+      current.headerFooter.enter(header: true, pageIndex: 0);
+      final fake = adapter as FakeDomAdapter;
+      fake.filePicks.clear();
+      click(tab('Arquivo'));
+      click(buttonByTitle('Abrir Delta Quill (.json)'));
+      // A lista de operações sem envelope também é um Delta aceito.
+      fake.filePicks.single.onFile('documento-limpo.json',
+          Uint8List.fromList(utf8.encode('[{"insert":"Somente o novo corpo\\n"}]')));
+
+      expect(current.documentBaseName, 'documento-limpo');
+      expect(current.headerFooter.isActive, isFalse);
+      expect(current.state.doc.textContent, 'Somente o novo corpo');
+      expect(current.pageSetup.widthTwips, const PageSetupTwips().widthTwips);
+      expect(current.pageSetup.marginLeftTwips,
+          const PageSetupTwips().marginLeftTwips);
+      expect(current.pageSetup.columnCount, isNull);
+      expect(current.pageSetup.pageColor, isNull);
+      for (final saved in [current.exportDocx(), await current.exportDocxAsync()]) {
+        final reopened = codec.import(saved).snapshot;
+        expect(PMNode.fromJSON(schema, reopened.body).textContent,
+            'Somente o novo corpo');
+        expect(OfficeDocxCodec.titlePageOf(reopened), isFalse);
+        expect(OfficeDocxCodec.evenAndOddHeadersOf(reopened), isFalse);
+        for (final regions in [reopened.headers, reopened.footers]) {
+          final variants = OfficeDocxCodec.regionVariantsOf(regions, schema);
+          expect(variants.keys, isNot(contains('first')));
+          expect(variants.keys, isNot(contains('even')));
+          expect(variants.values.every((region) => region.textContent.isEmpty), isTrue);
+        }
+        final setup = OfficeDocxCodec.pageSetupOf(reopened);
+        expect(setup.widthTwips, const PageSetupTwips().widthTwips);
+        expect(setup.columnCount ?? 1, 1);
+        expect(setup.pageColor, isNull);
+      }
     });
 
     test('Abrir DOCX substitui conteúdo e geometria', () async {
