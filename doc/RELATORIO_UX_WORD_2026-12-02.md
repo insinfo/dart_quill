@@ -2033,6 +2033,36 @@ Três novas regressões VM verificam repetição de valor, parágrafos/tabulaç�
 
 Permanecem pendentes dimensões não divisíveis, origem maior que o destino, tratamento de delimitadores finais vindos de planilhas, células mescladas, bordas/sombreamento de origem e projeção/edição de tabelas aninhadas. A seleção/caret após cada modalidade de colagem ainda precisa de comparação completa: o Quill mantém a seleção estrutural para permitir operações seguintes; a referência do Word mostrou cursor textual em alguns casos. A repetição de matrizes maiores que 1×1 ainda não foi comparada manualmente nesta rodada. Não se declara paridade de todas as modalidades de colagem.
 
+## Rodada 68 — origem maior e repetição parcial na colagem
+
+### UX-166 — dimensões não divisíveis voltavam à colagem genérica: corrigido para preenchimento de células simples
+
+No Word local, colei uma tabela de três linhas (`Um; Dois; Três`) sobre duas células selecionadas de uma coluna. O Word preencheu apenas Um e Dois, preservando a outra coluna e sem acrescentar linhas. Em outra prova, uma origem de duas linhas sobre três células selecionadas produziu `Um; Dois; Um`: a repetição não depende de divisibilidade exata.
+
+O Quill exigia dimensões divisíveis; nos outros casos usava o caminho genérico, que podia aninhar a tabela na primeira célula e esvaziar as demais. O preenchimento agora percorre exclusivamente as células selecionadas, repetindo os índices da origem quando ela é menor e ignorando a parte que excede o destino quando ela é maior. Não aumenta a tabela nessa modalidade.
+
+![Repetição parcial no Word](screenshots/ux-2026-12-02/word-colagem-repeticao-parcial.png)
+
+![Repetição parcial no Quill](screenshots/ux-2026-12-02/colagem-repeticao-parcial.png)
+
+### UX-167 — quebra final fazia texto se acumular na primeira célula: corrigido no cenário comparado
+
+Colei `Um\nDois\n` sobre uma coluna de duas células. No Word, o resultado foi Um/Dois. No Quill anterior, a primeira célula recebeu os dois parágrafos e a segunda ficou vazia. A quebra final cria um item adicional no recorte; o tratamento de dimensões maiores agora limita o preenchimento à seleção, preservando a semântica dos dados sem remover globalmente parágrafos vazios. A regressão também usa CRLF (`Um\r\nDois\r\n`).
+
+### Comparação inconclusiva e recuperação do Word
+
+Ao testar uma linha de três colunas sobre uma linha selecionada de duas colunas, o Microsoft Word encerrou inesperadamente e exibiu seu Relatório de Erros. Não foi possível verificar o resultado desse caso; ele não é usado como evidência de comportamento esperado. Reiniciei pelo próprio aviso, e o Word recuperou `Documento1 - Recuperado`, com o texto original `alfa beta`, deixado aberto. A falha ocorreu no documento temporário `Documento23`; não foram feitas alterações no documento original.
+
+A inserção estrutural de linhas com grade de colunas incompatível permanece pendente e não foi generalizada nesta rodada. Nenhuma equivalência com esse cenário inconclusivo é declarada.
+
+### Validação e limites
+
+**903 testes passaram: 737 VM e 166 Chrome.** Análise estática sem problemas. Logs: `/tmp/dq68_table.log`, `/tmp/dq68_focus.log`, `/tmp/dq68_units.log`, `/tmp/dq68_browser.log` e `/tmp/dq68_analyze.log`.
+
+Duas novas regressões VM cobrem origem maior e repetição parcial; a regressão Chrome exercita ambos, a quebra final CRLF, preservação de células fora do retângulo, desfazer e refazer. No navegador, verifiquei três valores sobre duas células e dois valores sobre três células, incluindo desfazer sem remover a linha criada antes da colagem. A aba isolada foi encerrada.
+
+Permanecem pendentes células mescladas, inserção de linhas com grade incompatível, repetição horizontal comparada manualmente, integração completa com dados de planilhas e equivalência do caret após todas as modalidades de colagem. O tratamento desta rodada não resolve a projeção/edição de tabelas aninhadas.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

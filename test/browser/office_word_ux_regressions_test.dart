@@ -695,6 +695,47 @@ void main() {
     expect(editor.state.doc.toJSON(), before);
   });
 
+  test('table paste clips excess rows and repeats non-divisible sources', () {
+    mount(paragraphs: 1);
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('table', null, Fragment.from([
+        for (final texts in [['Alfa', 'Beta'], ['Gama', 'Delta'], ['Fim', 'Vizinho']])
+          schema.node('tableRow', null, Fragment.from([
+            for (final text in texts) schema.node('tableCell', null, Fragment.from([
+              schema.node('paragraph', null, Fragment.from([schema.text(text)]))
+            ]))
+          ]))
+      ])), schema.node('paragraph')
+    ])));
+    final original = editor.state.doc;
+    final map = OfficeTableMap.of(original, 0);
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(original, 4)));
+    editor.view.focus();
+    selectTableColumn(editor.state, editor.view.dispatch);
+    void paste(String value, {bool html = false}) {
+      final data = web.DataTransfer()..setData(html ? 'text/html' : 'text/plain', value);
+      web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste',
+          web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: data)));
+    }
+    paste('<table><tr><td>Um</td></tr><tr><td>Dois</td></tr></table>', html: true);
+    expect(editor.state.doc.child(0).textContent, 'UmBetaDoisDeltaUmVizinho');
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(original), isTrue);
+    selectCellRange(editor.state, editor.view.dispatch,
+        map.cellCovering(0, 0)!.pos + 2, map.cellCovering(1, 0)!.pos + 2);
+    paste('Um\r\nDois\r\n');
+    expect(editor.state.doc.child(0).textContent, 'UmBetaDoisDeltaFimVizinho');
+    expect(nativeHost.querySelectorAll('[role="cell"]').length, 6);
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(original), isTrue);
+    paste('<table><tr><td>Um</td></tr><tr><td>Dois</td></tr><tr><td>Três</td></tr></table>', html: true);
+    expect(editor.state.doc.child(0).textContent, 'UmBetaDoisDeltaFimVizinho');
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(original), isTrue);
+    key('y', ctrl: true);
+    expect(editor.state.doc.child(0).textContent, 'UmBetaDoisDeltaFimVizinho');
+  });
+
   test('paste text and smaller tables fill selected cells without erasing neighbors', () {
     mount(paragraphs: 1);
     editor.openDocument(schema.node('doc', null, Fragment.from([

@@ -146,6 +146,28 @@ void main() {
       expect(pasted.doc.child(1).textContent, 'r0c0ABBBBr1c0CCCDr2c0r2c1r2c2');
       expect((pasted.selection as CellSelection).cellPositions.length, 4);
     });
+    test('duas linhas se repetem parcialmente numa coluna de três células', () {
+      final doc = grid3x3();
+      final map = OfficeTableMap.of(doc, tablePositionOf(doc));
+      var state = stateOf(doc);
+      state = state.apply(state.tr..setSelection(TextSelection.create(
+          doc, map.cellCovering(0, 1)!.pos + 2)));
+      state = run(state, ops.selectTableColumn).state;
+      final pasted = state.apply(ops.pasteSelectedTableCells(state,
+          source([['Um'], ['Dois']]))!);
+      expect(pasted.doc.child(1).textContent, 'r0c0Umr0c2r1c0Doisr1c2r2c0Umr2c2');
+      expect(pasted.doc.child(1).childCount, 3);
+    });
+    test('origem maior só preenche a seleção e preserva células vizinhas', () {
+      final doc = grid3x3();
+      final map = OfficeTableMap.of(doc, tablePositionOf(doc));
+      var state = stateOf(doc);
+      ops.selectCellRange(state, (tr) => state = state.apply(tr),
+          map.cellCovering(0, 1)!.pos + 2, map.cellCovering(1, 1)!.pos + 2);
+      final pasted = state.apply(ops.pasteSelectedTableCells(state,
+          source([['Um'], ['Dois'], ['Três']]))!);
+      expect(pasted.doc.child(1).textContent, 'r0c0Umr0c2r1c0Doisr1c2r2c0r2c1r2c2');
+    });
     test('valor único se repete pela coluna selecionada', () {
       final doc = grid3x3();
       final map = OfficeTableMap.of(doc, tablePositionOf(doc));

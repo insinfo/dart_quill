@@ -166,10 +166,14 @@ Transaction? pasteSelectedTableCells(EditorState state, Slice slice) {
         inserted.last.pos, [for (final cell in inserted) cell.pos]));
     return tr;
   }
-  // A smaller source repeats across the selected rectangle. In particular,
-  // plain text or one table cell fills every selected destination cell.
-  if ((bottom - top) % source.rows != 0 ||
-      (right - left) % source.columns != 0) return null;
+  // Full-row insertion with a different column grid requires a separate
+  // structural operation. Keep it out of the cell-fill path.
+  if (tableSource && left == 0 && right == table.columns &&
+      table.columns % source.columns != 0) return null;
+  // Word repeats a smaller source even when the selection is not an exact
+  // multiple (A/B into three cells becomes A/B/A). A larger source is clipped
+  // to the selected destination; it must not create a nested table or clear
+  // the remaining cells through Selection.replace's generic fallback.
   // Replacing only cell contents keeps the destination grid, borders, and
   // dimensions intact. Paragraph/run formatting travels with the content.
   for (final cell in scope.cells.reversed) {
