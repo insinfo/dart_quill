@@ -2299,7 +2299,6 @@ class LayoutComposer {
   ) {
     return cell.childCount > 1 &&
         blockIndex == cell.childCount - 1 &&
-        cell.child(blockIndex - 1).type.name != 'table' &&
         block.type.name == 'paragraph' &&
         block.childCount == 0 &&
         block.attrs['word'] is Map;
@@ -3974,7 +3973,8 @@ extension _TableComposition on LayoutComposer {
   }
 
   List<int> _contentTableWidths(List<_TableRowSpec> rows, int columns,
-      int available, LayoutDiagnostics diagnostics) {
+      int available, LayoutDiagnostics diagnostics,
+      {List<int>? preferredWidths, int? preferredTableWidth}) {
     final minimum = List<int>.filled(columns, 1);
     final preferred = List<int>.filled(columns, 1);
     void require(List<int> widths, int start, int span, int value) {
@@ -3985,9 +3985,22 @@ extension _TableComposition on LayoutComposer {
       if (value <= current) return;
       final extra = value - current;
       final count = end - start;
+      // Merged cells constrain the whole span. Allocate its requirement into
+      // existing grid space, without inflating narrow grid subdivisions.
+      final weights = List<int>.generate(count, (i) => preferredWidths == null
+          ? 1 : math.max(0, preferredWidths[start + i] - widths[start + i]));
+      var total = weights.fold<int>(0, (sum, value) => sum + value);
+      if (total == 0) {
+        weights.fillRange(0, count, 1);
+        total = count;
+      }
+      var cumulative = 0;
+      var allocated = 0;
       for (var i = 0; i < count; i++) {
-        widths[start + i] +=
-            ((i + 1) * extra / count).round() - (i * extra / count).round();
+        cumulative += weights[i];
+        final target = (extra * cumulative / total).round();
+        widths[start + i] += target - allocated;
+        allocated = target;
       }
     }
 
@@ -4020,10 +4033,17 @@ extension _TableComposition on LayoutComposer {
       }
       cell.node.content.forEach((block, offset, index) {
         if (block.type.name == 'table') {
+          // Percentage tables fill their containing cell, not the page. Using
+          // the page here would feed their preferred width back into the parent.
+          final cellWidth = preferredWidths != null &&
+                  _map(_map(block.attrs['word'])?['width'])?['type'] == 'pct'
+              ? preferredWidths.skip(cell.columnIndex).take(cell.columnSpan)
+                  .fold<int>(0, (sum, width) => sum + width)
+              : available;
           final nested = _composeTableRows(block, diagnostics,
               nested: true,
               tableDocPos: cell.docPos + offset + 1,
-              availableTwips: math.max(1, available - padding),
+              availableTwips: math.max(1, cellWidth - padding),
               honorRenderedPageBreaks: false);
           var width = 0;
           for (final row in nested) {
@@ -4076,10 +4096,15 @@ extension _TableComposition on LayoutComposer {
           preferred, cell.columnIndex, cell.columnSpan, maxContent + padding);
     }
     for (var i = 0; i < columns; i++)
-      preferred[i] = math.max(preferred[i], minimum[i]);
+      preferred[i] = math.max(preferredWidths?[i] ?? preferred[i], minimum[i]);
     final maxTotal = preferred.fold<int>(0, (sum, width) => sum + width);
-    if (maxTotal <= available) return preferred;
     final minTotal = minimum.fold<int>(0, (sum, width) => sum + width);
+    if (preferredTableWidth != null) {
+      // A preferred percentage limits unused column space, not the minimum
+      // needed by words. Word redistributes first, then grows if necessary.
+      available = math.min(available, math.max(preferredTableWidth, minTotal));
+    }
+    if (maxTotal <= available) return preferred;
     final widths = <int>[];
     var allocated = 0;
     var cumulative = 0;
@@ -4304,7 +4329,17 @@ extension _TableComposition on LayoutComposer {
 
     final columnWidths = contentFit
         ? _contentTableWidths(rowSpecs, columnCount, availableTwips, diagnostics)
-        : declaredWidths!;
+        : wordTable && tableWord['layout'] != 'fixed'
+            // Word defaults to AutoFit. A declared grid is preferred, but an
+            // unbreakable word, image or nested table may require more space.
+            // Unlike the explicit Fit to Contents command, keep any declared
+            // width that already accommodates the minimum content width.
+            ? _contentTableWidths(rowSpecs, declaredWidths!.length,
+                availableTwips, diagnostics, preferredWidths: declaredWidths,
+                preferredTableWidth: _map(tableWord['width'])?['type'] == 'pct'
+                    ? declaredWidths.fold<int>(0, (sum, width) => sum + width)
+                    : null)
+            : declaredWidths!;
     final gridWidthTwips =
         columnWidths.fold<int>(0, (sum, width) => sum + width);
     final remainingWidthTwips = availableTwips - gridWidthTwips;

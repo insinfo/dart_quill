@@ -40,6 +40,7 @@ void main() {
   PMNode tableDoc({
     int rows = 3,
     int columns = 3,
+    bool shortText = false,
     Map<String, dynamic>? tableAttrs,
   }) =>
       schema.node(
@@ -53,7 +54,7 @@ void main() {
                 for (var r = 0; r < rows; r++)
                   row([
                     for (var c = 0; c < columns; c++)
-                      cell(r == 0 ? 'CABECALHO c$c' : 'r${r}c$c'),
+                      cell(shortText ? 'c$c' : r == 0 ? 'CABECALHO c$c' : 'r${r}c$c'),
                   ]),
               ])),
         ]),
@@ -508,13 +509,29 @@ void main() {
 
     test('percentage table width scales declared grid instead of ignoring percent', () {
       const setup = PageSetupTwips();
-      final doc = tableDoc(tableAttrs: {
+      final doc = tableDoc(shortText: true, tableAttrs: {
         'colWidths': [1000, 2000, 1000],
         'word': {'layout': 'autofit', 'width': {'type': 'pct', 'value': 2500}},
       });
       final widths = officeTableColumnWidths(composeOf(doc, setup: setup), 0, columns: 3);
       expect(widths.fold<int>(0, (sum, w) => sum + w), (setup.contentWidthTwips / 2).round());
       expect(widths[1] / widths[0], closeTo(2, 0.01));
+    });
+
+    test('percentage AutoFit redistributes columns before growing for words', () {
+      const setup = PageSetupTwips();
+      final doc = tableDoc(tableAttrs: {
+        'colWidths': [1000, 2000, 1000],
+        'word': {'layout': 'autofit', 'width': {'type': 'pct', 'value': 2500}},
+      });
+      final widths = officeTableColumnWidths(composeOf(doc, setup: setup), 0, columns: 3);
+      // Word gives each CABECALHO the same minimum width; the center column
+      // does not retain twice that width when the 50% target is exhausted.
+      expect(widths[0], closeTo(widths[1], 1));
+      expect(widths[2], closeTo(widths[1], 1));
+      expect(widths.fold<int>(0, (a, b) => a + b),
+          greaterThan((setup.contentWidthTwips / 2).round()));
+      expect(widths.fold<int>(0, (a, b) => a + b), lessThan(setup.contentWidthTwips));
     });
 
     test('largura fixa CONGELA a grade que a página estava distribuindo', () {

@@ -3229,6 +3229,45 @@ Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs finais: 
 
 A pendência de herança citada na rodada 108 está corrigida. O ajuste automático de largura das tabelas aninhadas e as demais limitações de composição registradas continuam abertos.
 
+## Rodada 110 — AutoAjuste de tabelas importadas e aninhadas
+
+### UX-227 — grade preferida impedia crescimento pelo conteúdo — corrigido nos cenários verificados
+
+Tabelas Word sem `tblLayout=fixed` usavam a grade declarada como largura rígida. Na amostra aninhada da rodada 108, as três colunas internas de 400 twips quebravam **Nome**, **Quantidade** e **Valor** em várias linhas. O Word expande essas colunas e a primeira célula externa para acomodar as palavras.
+
+A composição agora considera a grade uma preferência e mede a largura mínima do conteúdo também no AutoAjuste implícito. A tabela externa incorpora a largura necessária à aninhada. Colunas que já comportam o conteúdo conservam a preferência; o modo de largura fixa conserva sua regra. O crescimento continua limitado à área disponível.
+
+Na largura percentual, o cálculo redistribui primeiro o espaço entre colunas e aumenta o total somente quando necessário para o conteúdo. Abri no Word uma amostra de largura 50%, grade 1:2:1 e **CABECALHO c0/c1/c2**: o Word distribui as três colunas igualmente, com **CABECALHO** inteiro e o identificador na linha seguinte. O editor reproduz esse resultado. O teste anterior de proporção passou a usar texto curto para isolar a regra 1:2:1; uma regressão separada cobre as palavras maiores.
+
+A regra de largura mínima foi consultada na [documentação Microsoft de GrowAutofit](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.growautofit?view=openxml-3.0.1). A opção que permite crescer além da margem não foi implementada nesta rodada.
+
+### UX-228 — linha vazia extra abaixo de tabela aninhada — corrigido
+
+O parágrafo vazio obrigatório que termina uma célula importada ganhava altura após uma tabela aninhada. O Word não mostrava essa linha extra na amostra. O parágrafo permanece no modelo e mantém sua posição de edição, mas sem altura enquanto vazio. Digitar nele restaura a altura normal; há regressão para esse comportamento.
+
+### Comparação visual e regressões encontradas durante a correção
+
+Reabri as amostras no navegador e comparei com o Word desktop. A tabela interna passa a mostrar as três palavras sem fragmentação e termina junto à borda inferior da primeira linha externa. A amostra percentual reproduz as colunas iguais observadas no Word.
+
+![AutoAjuste da tabela aninhada no editor](screenshots/ux-2026-12-02/editor-autoajuste-aninhado.png)
+
+![AutoAjuste percentual no Word](screenshots/ux-2026-12-02/word-autoajuste-percentual.png)
+
+![AutoAjuste percentual no editor](screenshots/ux-2026-12-02/editor-autoajuste-percentual.png)
+
+A primeira execução completa detectou duas regressões, corrigidas antes da publicação:
+
+- Uma tabela aninhada de largura percentual usava a página como referência ao medir o pai. Agora usa a célula que a contém; o teste de AutoAjuste à Janela, redimensionamento e reabertura DOCX passou novamente.
+- Restrições de células mescladas eram repartidas igualmente entre trechos de grade muito desiguais. Isso inflava divisões estreitas e alterava a paginação do TR. A distribuição agora usa o espaço disponível da grade preferida. O corpus mantém 140 páginas, incluindo as 88 páginas da tabela maior, tanto com cache quanto na paginação natural.
+
+### Validação e limites
+
+Quatro novos testes de composição cobrem crescimento por palavras, preservação de largura suficiente/fixa, aninhamento e parágrafo terminal, células mescladas e limite da página. Uma nova regressão cobre a redistribuição percentual. A suíte Chrome existente cobre AutoAjuste à Janela, variação da célula externa, desfazer/refazer, exportação e reabertura.
+
+**1.353 testes distintos passaram: 1.111 VM e 242 Chrome**, com as suítes Chrome executadas serialmente. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs finais: `/tmp/dq110_units_final.log`, `/tmp/dq110_browser_final.log`, `/tmp/dq110_analyze_final.log`. A conferência visual final foi refeita depois das correções de regressão.
+
+Esta rodada não comprova paridade completa de AutoAjuste: crescimento além das margens, exceções por linha, tabelas flutuantes, RTL e todas as combinações de mesclagem continuam exigindo comparação. A hipótese de largura mínima para conteúdo aninhado percentual também merece ampliar as amostras para palavras maiores que a célula externa.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
