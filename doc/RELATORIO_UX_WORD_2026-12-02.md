@@ -3656,6 +3656,40 @@ Cinco novos testes VM cobrem preferências de tabela absolutas/percentuais, modo
 
 A referência manual foi uma tabela simples de três colunas em modo fixo. Mesclas complexas, preferências divergentes entre linhas, mudanças simultâneas da largura total e das unidades, e a regra nativa para percentuais que excedem o espaço disponível ainda precisam de comparação. O editor rejeita um lote que deixaria uma coluna sem largura, com mensagem no diálogo. Ainda falta a caixa para retirar a preferência de largura da coluna; ela não foi simulada por um controle sem efeito.
 
+## Rodada 123 — retirar a largura preferencial de uma coluna
+
+### UX-251 — faltava a caixa Largura preferencial na aba Coluna — corrigido no fluxo verificado
+
+Acrescentei a caixa que permite retirar a preferência de largura da coluna. Desmarcá-la desabilita o valor e a unidade; Cancelar descarta a alteração. A confirmação resolve a largura usando o espaço restante após as preferências das outras colunas, sem mudar a largura total ou o modo fixo/AutoAjuste da tabela. A operação inteira pode ser desfeita e refeita.
+
+A comparação nativa revelou um detalhe: ao desmarcar, avançar e voltar à coluna, o Word volta a apresentar a caixa marcada e a largura original da grade em centímetros, mas mantém a redistribuição pendente. Reproduzi esse fluxo separando a largura apresentada da grade resultante. A navegação também conserva unidades distintas entre colunas, sem converter uma preferência percentual apenas por visitá-la.
+
+### Comparação real, exportação e evidências
+
+Usei uma amostra descartável de 12 cm, grade 3/6/3 cm e preferências 25%/50%/33,34%. Desmarcar a primeira coluna e confirmar no Word produziu grade **1.134/3.402/2.268 twips (2/6/4 cm)**, primeira preferência `1134 dxa`, demais preferências `2500/1667 pct`, `tblW=6804 dxa` e `tblLayout=fixed`. O mesmo fluxo pela interface do editor produziu exatamente esses atributos no DOCX exportado. Abri a exportação no Word: a distribuição e a quebra de CABECALHO em duas linhas coincidiram com a referência.
+
+No segundo fluxo nativo, desmarcar, avançar, voltar e confirmar produziu a mesma grade 2/6/4 cm, mas manteve `1701 dxa` como preferência da primeira coluna — os 3 cm reapresentados pelo diálogo. Esse caso também está coberto. Ao reabrir, a caixa aparece marcada, como no Word, pois a largura resolvida foi materializada como preferência absoluta. As amostras e a aba temporária foram fechadas; o documento original do usuário não foi alterado.
+
+![Largura preferencial desmarcada no Word](screenshots/ux-2026-12-02/word-coluna-sem-preferencia.png)
+
+![Valor e unidade desabilitados no editor](screenshots/ux-2026-12-02/editor-coluna-sem-preferencia.png)
+
+![Distribuição resultante no editor](screenshots/ux-2026-12-02/editor-coluna-automatica-aplicada.png)
+
+![Exportação aberta e conferida no Word](screenshots/ux-2026-12-02/word-coluna-automatica-exportada.png)
+
+### Validação e limites
+
+Nove novos testes VM cobrem aplicação direta e após revisitar a coluna, modos fixo/AutoAjuste, preferências absolutas/percentuais, duas linhas, duas rotas DOCX, reimportação, seleção, desfazer/refazer e rejeição atômica de entradas inválidas. Duas novas regressões Chrome verificam desabilitação dos campos, Cancelar, desmarcar/remarcar sem alterações, navegação, aplicação, reabertura e unidades mistas.
+
+**1.441 testes distintos passaram: 1.181 VM e 260 Chrome**, com execução serial das suítes Chrome. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq123_units.log`, `/tmp/dq123_browser.log`, `/tmp/dq123_analyze.log`.
+
+A comparação manual cobriu uma coluna de tabela simples em modo fixo. A distribuição proporcional quando várias preferências são retiradas é uma regra implementada e testada, ainda não comparada ao Word. Mesclas, preferências divergentes entre linhas, retirada simultânea com mudança da largura total e casos sem espaço restante continuam pendentes de comparação nativa.
+
+### UX-252 — importação sensível ao prefixo XML — investigação pendente
+
+Uma amostra reserializada por ElementTree passou a usar `ns0:body` e falhou na importação com `FormatException: document.xml sem <w:body>`. A amostra foi refeita preservando os prefixos originais para concluir o teste desta rodada. Ainda é necessário construir uma amostra mínima com namespace alternativo, confirmar sua validade no Word e localizar todas as consultas sensíveis ao prefixo. A reserialização inicial também pode afetar declarações usadas por `mc:Ignorable`; portanto, esta observação isolada não comprova compatibilidade do arquivo de teste com o Word.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

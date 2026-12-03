@@ -924,6 +924,40 @@ List<int>? tableColumnWidthsWithPercentages(
   return widths.any((width) => width <= 0) ? null : widths;
 }
 
+/// Distributes the remaining table width among columns whose preference was
+/// cleared, after honoring the other columns' absolute/relative preferences.
+List<int>? tableColumnWidthsWithoutPreferences(List<int> current,
+    Map<int, Map<String, dynamic>> preferences, Set<int> cleared) {
+  if (current.isEmpty || current.any((width) => width <= 0) ||
+      cleared.any((column) => column < 0 || column >= current.length)) return null;
+  final widths = List<int>.from(current);
+  if (cleared.isEmpty) return widths;
+  final total = current.fold<int>(0, (sum, width) => sum + width);
+  var remaining = total;
+  for (var column = 0; column < widths.length; column++) {
+    if (cleared.contains(column)) continue;
+    final preference = preferences[column];
+    final value = preference?['value'];
+    if (value is num && value.isFinite && value > 0) {
+      if (preference?['type'] == 'pct') widths[column] = (total * value / 5000).round();
+      if (preference?['type'] == 'dxa') widths[column] = value.round();
+    }
+    remaining -= widths[column];
+  }
+  if (remaining < cleared.length) return null;
+  final columns = cleared.toList()..sort();
+  final weight = columns.fold<int>(0, (sum, column) => sum + current[column]);
+  var allocated = 0;
+  var cumulative = 0;
+  for (final column in columns) {
+    cumulative += current[column];
+    final boundary = (remaining * cumulative / weight).round();
+    widths[column] = boundary - allocated;
+    allocated = boundary;
+  }
+  return widths.any((width) => width <= 0) ? null : widths;
+}
+
 /// Aplica de uma vez tudo que o diálogo Propriedades da Tabela oferece.
 ///
 /// Cada parâmetro nulo é "não opinei" e o nó correspondente nem é tocado.
@@ -946,6 +980,9 @@ List<int>? tableColumnWidthsWithPercentages(
 /// largura total preferencial já definida, como a navegação do diálogo Word.
 /// [columnWidthPercentages] usa unidades de 1/50% (OOXML), relativas à tabela,
 /// e mantém essa preferência independente da largura renderizada.
+/// [automaticColumnWidths] limpa a preferência das colunas indicadas. O valor
+/// opcional conserva o fallback em twips mostrado ao revisitar a coluna no
+/// diálogo; null materializa a nova largura resolvida, como o Word.
 bool applyTableProperties(
   EditorState state,
   void Function(Transaction) dispatch, {
@@ -960,6 +997,7 @@ bool applyTableProperties(
   int? columnWidthTwips,
   Map<int, int>? columnWidthsTwips,
   Map<int, int>? columnWidthPercentages,
+  Map<int, int?>? automaticColumnWidths,
   int? cellWidthTwips,
   String? cellVerticalAlign,
   Map<String, int>? cellMargins,
@@ -970,6 +1008,9 @@ bool applyTableProperties(
   if (scope == null) return false;
   final map = scope.map;
   final patch = _TablePatch();
+  final automatic = automaticColumnWidths ?? const <int, int?>{};
+  if (automatic.entries.any((entry) => entry.key < 0 || entry.key >= map.columns ||
+      (entry.value != null && entry.value! <= 0))) return false;
 
   final columnChanges = <int, int>{
     ...?columnWidthsTwips,
@@ -1082,6 +1123,7 @@ bool applyTableProperties(
     final widths = [for (final width in current) (width * target / total).round()];
     widths[widths.length - 1] += target - widths.fold<int>(0, (sum, width) => sum + width);
     if (widths.any((width) => width <= 0)) return false;
+    changedWidths = widths;
     patch.attrsOf(map.tablePos, map.table)['colWidths'] = widths;
     // Keep AutoFit/fixed untouched. The preferred width is independent of it.
     patch.mapOf(map.tablePos, map.table, 'word')['width'] =
@@ -1098,6 +1140,30 @@ bool applyTableProperties(
         _patchCellWidth(patch, cell, current.sublist(cell.column, end)
             .fold<int>(0, (sum, width) => sum + width));
       }
+    }
+  }
+
+  if (automatic.isNotEmpty) {
+    final attrs = patch.attrsOf(map.tablePos, map.table);
+    final current = changedWidths ??
+        (projectedColumnWidths.length == map.columns ? projectedColumnWidths :
+            _declaredColumnWidths(map, projectedColumnWidths));
+    final preferences = <int, Map<String, dynamic>>{};
+    for (final cell in map.cells) {
+      if (cell.columnSpan != 1 || preferences.containsKey(cell.column)) continue;
+      final attrs = patch._nodes[cell.pos] ?? cell.node.attrs;
+      final word = attrs['word'];
+      final width = word is Map ? word['width'] : null;
+      if (width is Map) preferences[cell.column] = Map<String, dynamic>.from(width);
+    }
+    final widths = tableColumnWidthsWithoutPreferences(current, preferences, automatic.keys.toSet());
+    if (widths == null) return false;
+    attrs['colWidths'] = widths;
+    for (final cell in map.cells) {
+      if (cell.columnSpan != 1 || !automatic.containsKey(cell.column)) continue;
+      // Word materializes the resolved width as dxa. Revisiting the column in
+      // the dialog can retain its displayed dxa fallback independently of grid.
+      _patchCellWidth(patch, cell, automatic[cell.column] ?? widths[cell.column]);
     }
   }
 

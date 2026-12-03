@@ -2361,6 +2361,81 @@ void main() {
     expect(editor.state.doc.eq(result), isTrue);
   });
 
+  for (final revisited in [false, true]) {
+    test('Column preferred width checkbox ${revisited ? 'revisited' : 'direct'} matches Word and cancels cleanly', () {
+      mount(paragraphs: 1);
+      final doc = schema.node('doc', null, Fragment.from([
+        schema.node('table', {'colWidths': [1701, 3402, 1701],
+          'word': {'layout': 'fixed', 'width': {'type': 'dxa', 'value': 6804}}}, Fragment.from([
+          schema.node('tableRow', null, Fragment.from([
+            for (final value in [1250, 2500, 1667]) schema.node('tableCell', {
+              'word': {'width': {'type': 'pct', 'value': value}}}, Fragment.from([
+              schema.node('paragraph', null, Fragment.from([schema.text('X')]))])),
+          ])),
+        ])),
+      ]));
+      editor.openDocument(doc);
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(doc, 4)));
+      editor.view.focus();
+      final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+      for (var i = 0; i < tabs.length; i++) {
+        final tab = tabs.item(i)! as web.HTMLElement;
+        if (tab.textContent == 'Tabela Layout') tab.click();
+      }
+      void open() {
+        (nativeHost.querySelector('[title="Propriedades da Tabela"]')! as web.HTMLElement).click();
+        (nativeHost.querySelector('[data-tab="Coluna"]')! as web.HTMLElement).click();
+      }
+      void apply() => (nativeHost.querySelector('.dq-office-dialog-primary')! as web.HTMLElement).click();
+      web.HTMLSelectElement unit() => nativeHost.querySelector('[data-field="columnWidthUnit"]')! as web.HTMLSelectElement;
+      open();
+      expect(field('columnWidthEnabled').checked, isTrue);
+      field('columnWidthEnabled').click();
+      expect(field('columnWidth').disabled, isTrue);
+      expect(unit().disabled, isTrue);
+      key('Escape');
+      expect(editor.state.doc.eq(doc), isTrue);
+      open();
+      field('columnWidthEnabled').click();
+      field('columnWidthEnabled').click();
+      expect(field('columnWidth').disabled, isFalse);
+      expect(unit().disabled, isFalse);
+      apply();
+      expect(editor.state.doc.eq(doc), isTrue);
+      open();
+      field('columnWidthEnabled').click();
+      if (revisited) {
+        (nativeHost.querySelector('[data-field="nextColumn"]')! as web.HTMLElement).click();
+        expect(field('columnWidthEnabled').checked, isTrue);
+        expect(field('columnWidth').value, '50.0');
+        (nativeHost.querySelector('[data-field="previousColumn"]')! as web.HTMLElement).click();
+        expect(field('columnWidthEnabled').checked, isTrue);
+        expect(field('columnWidth').value, '3');
+        expect(unit().value, 'Centímetros');
+      }
+      apply();
+      final changed = editor.state.doc;
+      expect(officeTableColumnWidths(editor.view.pageGraph, 0, columns: 3), [1134, 3402, 2268]);
+      expect(changed.child(0).child(0).child(0).attrs['word']['width'],
+          {'type': 'dxa', 'value': revisited ? 1701 : 1134});
+      open();
+      expect(field('columnWidthEnabled').checked, isTrue);
+      expect(field('columnWidth').value, revisited ? '3' : '2');
+      expect(unit().value, 'Centímetros');
+      (nativeHost.querySelector('[data-field="nextColumn"]')! as web.HTMLElement).click();
+      expect(unit().value, 'Percentual');
+      expect(field('columnWidth').value, '50.0');
+      (nativeHost.querySelector('[data-field="previousColumn"]')! as web.HTMLElement).click();
+      expect(unit().value, 'Centímetros');
+      apply();
+      expect(editor.state.doc.eq(changed), isTrue);
+      key('z', ctrl: true);
+      expect(editor.state.doc.eq(doc), isTrue);
+      key('y', ctrl: true);
+      expect(editor.state.doc.eq(changed), isTrue);
+    });
+  }
+
   test('HTML minimum row grows with content while Word exact height stays fixed', () {
     mount(paragraphs: 1);
     editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
