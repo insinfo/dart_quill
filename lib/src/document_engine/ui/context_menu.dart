@@ -20,6 +20,8 @@ import 'menu.dart';
 import 'ribbon_actions.dart' as actions;
 import 'table_ops.dart' as table_ops;
 import 'table_of_contents.dart';
+import 'table_formula.dart';
+import 'dialogs/table_formula_dialog.dart';
 
 const String officeContextMenuGroup = 'contextmenu';
 
@@ -77,6 +79,13 @@ class OfficeContextMenu {
           icon: 'contents-update',
           onSelect: () => openUpdateTocDialog(controller),
         ),
+        const OfficeMenuEntry.separator(),
+      ],
+      if (officeCurrentFormula(state) != null) ...[
+        OfficeMenuEntry(label: 'Atualizar Campo', detail: 'F9',
+            onSelect: () => updateOfficeFormulas(controller)),
+        OfficeMenuEntry(label: 'Editar Campo…',
+            onSelect: () => openTableFormulaDialog(controller)),
         const OfficeMenuEntry.separator(),
       ],
       if (object?.node.type.name == 'textBox') ...[

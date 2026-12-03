@@ -18,6 +18,7 @@ library;
 import '../../../platform/dom.dart';
 import '../controller.dart';
 import '../overlay.dart';
+import 'text_input_stub.dart' if (dart.library.js_interop) 'text_input_web.dart';
 
 /// Grupo de popup dos diálogos: abrir um fecha o anterior.
 const String officeDialogGroup = 'dialog';
@@ -53,7 +54,7 @@ class OfficeDialogField {
   final String? radioGroup;
   final bool disabled;
 
-  /// `text`, `number`, `select`, `check`, `radio`, `statistic` ou `button`.
+  /// `text`, `combo` (texto com sugestões), `number`, `select`, `check`, `radio`, `statistic` ou `button`.
   final String kind;
 
   /// Valor inicial (para `check`, `'true'`/`'false'`).
@@ -72,6 +73,7 @@ class OfficeDialogField {
 
 /// Um diálogo modal montado no overlay.
 class OfficeDialog {
+  static int _comboId = 0;
   OfficeDialog({
     required this.controller,
     required this.title,
@@ -115,6 +117,14 @@ class OfficeDialog {
   void focusField(String key) {
     final input = _inputs[key];
     if (input != null) controller.adapter.focus(input);
+  }
+
+  void insertFieldText(String key, String text, {int caretBack = 0, String prefix = ''}) {
+    final input = _inputs[key];
+    if (input == null) return;
+    insertDialogText(input, text, caretBack, prefix);
+    controller.adapter.focus(input);
+    onFieldChanged?.call(key);
   }
 
   String? fieldValue(String key) {
@@ -471,9 +481,18 @@ class OfficeDialog {
         input.setAttribute('type', 'text');
         input.value = field.value;
     }
+    if (field.kind == 'combo') {
+      final id = 'dq-office-dialog-options-${_comboId++}';
+      input.setAttribute('list', id);
+      final list = _kit.el('datalist', '')..setAttribute('id', id);
+      for (final value in field.options) {
+        list.append(_kit.el('option', '')..setAttribute('value', value));
+      }
+      wrap.append(list);
+    }
     if (field.disabled) input.setAttribute('disabled', '');
     input.setAttribute('data-field', field.key);
-    input.addEventListener(field.kind == 'number' || field.kind == 'text' ? 'input' : 'change',
+    input.addEventListener(['number', 'text', 'combo'].contains(field.kind) ? 'input' : 'change',
         (_) => onFieldChanged?.call(field.key));
     _inputs[field.key] = input;
     wrap.append(input);

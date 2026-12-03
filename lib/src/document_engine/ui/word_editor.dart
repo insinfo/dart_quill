@@ -90,6 +90,7 @@ import 'title_bar.dart';
 import 'word_options.dart';
 import 'view_preferences.dart';
 import 'table_of_contents.dart';
+import 'table_formula.dart';
 
 export 'controller.dart'
     show OfficeWordController, OfficeDomKit, OfficeComboBox;
@@ -1614,6 +1615,13 @@ class OfficeWordEditor implements OfficeWordController {
       event.preventDefault();
       event.stopPropagation();
       ribbon_actions.cycleCase(this);
+      return;
+    }
+    if (event.key == 'F9' && !event.ctrlKey && !event.metaKey && !event.altKey &&
+        !event.shiftKey && _insideProjection(event) &&
+        options.mode != OfficeWordMode.view && updateOfficeFormulas(this)) {
+      event.preventDefault();
+      event.stopPropagation();
       return;
     }
     if (event.key == 'F9' && !event.ctrlKey && !event.metaKey && !event.altKey &&

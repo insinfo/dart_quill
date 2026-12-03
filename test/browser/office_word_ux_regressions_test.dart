@@ -16,6 +16,7 @@ import 'package:dart_quill/src/document_engine/ui/table_ops.dart';
 import 'package:dart_quill/src/document_engine/ui/ribbon_actions.dart' as ribbon_actions;
 import 'package:dart_quill/src/document_engine/ui/table_geometry.dart';
 import 'package:dart_quill/src/document_engine/ui/table_of_contents.dart';
+import 'package:dart_quill/src/document_engine/ui/table_formula.dart';
 import 'package:dart_quill/src/document_engine/ui/view_preferences.dart';
 import 'package:dart_quill/src/platform/dom.dart';
 import 'package:dart_quill/src/platform/platform.dart';
@@ -5491,6 +5492,116 @@ void main() {
     select.value = value;
     select.dispatchEvent(web.Event('change', web.EventInit(bubbles: true)));
   }
+  PMNode formulaDocument() => schema.node('doc', null, Fragment.from(schema.node('table', null, Fragment.from([
+    for (final row in [['Valor','Total'], ['10','2'], ['20','3'], ['','']])
+      schema.node('tableRow', null, Fragment.from([
+        for (final text in row) schema.node('tableCell', null, Fragment.from(schema.node('paragraph', null,
+            text.isEmpty ? null : Fragment.from(schema.text(text)))))
+      ]))
+  ]))));
+  void mountFormula() {
+    mount(paragraphs: 1);
+    editor.openDocument(formulaDocument());
+    final cell = OfficeTableMap.of(editor.state.doc, 0).cellCovering(3, 0)!;
+    editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, cell.pos + 2)));
+  }
+  void openFormula() {
+    final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+    for (var i = 0; i < tabs.length; i++) {
+      final tab = tabs.item(i)! as web.HTMLElement;
+      if (tab.textContent == 'Tabela Layout') tab.click();
+    }
+    clickButton('Fórmula');
+  }
+  test('Fórmula table dialog inserts, edits, undoes and roundtrips a genuine Word field', () async {
+    mountFormula();
+    final original = editor.state.doc;
+    openFormula();
+    expect(field('formula').value, '=SUM(ABOVE)');
+    field('format').value = '0,00';
+    key('Enter');
+    var f = officeFormulaFields(editor.state.doc).single;
+    expect(editor.state.doc.textBetween(f.resultFrom, f.resultTo), '30,00');
+    openFormula();
+    expect(field('formula').value, '=SUM(ABOVE)');
+    expect(field('format').value, '0,00');
+    field('formula').value = '=SUM(A2:A3)+B2*B3';
+    key('Enter');
+    f = officeFormulaFields(editor.state.doc).single;
+    expect(editor.state.doc.textBetween(f.resultFrom, f.resultTo), '36,00');
+    final calculated = editor.state.doc;
+    editor.runCommand('undo');
+    f = officeFormulaFields(editor.state.doc).single;
+    expect(editor.state.doc.textBetween(f.resultFrom, f.resultTo), '30,00');
+    editor.runCommand('undo');
+    expect(editor.state.doc.eq(original), isTrue);
+    editor.runCommand('redo'); editor.runCommand('redo');
+    expect(editor.state.doc.eq(calculated), isTrue);
+    final codec = OfficeDocxCodec(schema: schema);
+    final reopened = PMNode.fromJSON(schema, codec.import(await editor.exportDocxAsync()).snapshot.body);
+    f = officeFormulaFields(reopened).single;
+    expect(f.expression, '=SUM(A2:A3)+B2*B3');
+    expect(f.numberFormat, '0,00');
+    expect(reopened.textBetween(f.resultFrom, f.resultTo), '36,00');
+  });
+  test('Fórmula invalid input and Escape preserve cell; function inserts at caret', () {
+    mountFormula();
+    final original = editor.state.doc;
+    openFormula();
+    field('formula').value = '=1/0';
+    key('Enter');
+    expect(nativeHost.querySelector('[role="dialog"]')!.textContent, contains('Divisão por zero'));
+    expect(editor.state.doc.eq(original), isTrue);
+    field('formula').value = '=1+';
+    field('formula').setSelectionRange(3,3);
+    sortSelect('function','SUM');
+    expect(field('formula').value, '=1+SUM()');
+    expect(field('formula').selectionStart, 7);
+    expect(web.document.activeElement, field('formula'));
+    field('formula').select();
+    sortSelect('function', 'AVERAGE');
+    expect(field('formula').value, '=AVERAGE()');
+    expect(field('formula').selectionStart, 9);
+    key('Escape');
+    expect(editor.state.doc.eq(original), isTrue);
+  });
+  test('Fórmula F9 updates selected cache after input change and undo preserves field code', () {
+    mountFormula();
+    openFormula(); key('Enter');
+    final input = OfficeTableMap.of(editor.state.doc, 0).cellCovering(1,0)!;
+    editor.dispatch(editor.state.tr..insertText('15', input.pos+2, input.pos+4));
+    var f = officeFormulaFields(editor.state.doc).single;
+    expect(editor.state.doc.textBetween(f.resultFrom, f.resultTo), '30');
+    editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, f.resultFrom)));
+    editor.view.focus();
+    expect(key('F9').defaultPrevented, isTrue);
+    f = officeFormulaFields(editor.state.doc).single;
+    expect(editor.state.doc.textBetween(f.resultFrom, f.resultTo), '35');
+    expect(f.expression, '=SUM(ABOVE)');
+    editor.runCommand('undo');
+    f = officeFormulaFields(editor.state.doc).single;
+    expect(editor.state.doc.textBetween(f.resultFrom, f.resultTo), '30');
+    expect(OfficeTableMap.of(editor.state.doc, 0).cellCovering(1,0)!.node.textContent, '15');
+  });
+  test('Fórmula table selection F9 recalculates dependent fields and preserves formatting', () {
+    mountFormula();
+    editor.dispatch(editor.state.tr..setStoredMarks([schema.mark('bold')]));
+    applyOfficeFormula(editor, '=SUM(ABOVE)', '0,00');
+    final b4 = OfficeTableMap.of(editor.state.doc, 0).cellCovering(3,1)!;
+    editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, b4.pos+2)));
+    applyOfficeFormula(editor, '=A4*2', '0,00');
+    final a2 = OfficeTableMap.of(editor.state.doc, 0).cellCovering(1,0)!;
+    editor.dispatch(editor.state.tr..insertText('15', a2.pos+2, a2.pos+4));
+    final cells = OfficeTableMap.of(editor.state.doc, 0).cells;
+    editor.dispatch(editor.state.tr..setSelection(CellSelection.create(editor.state.doc,
+        cells.first.pos, cells.last.pos, cells.map((c)=>c.pos).toList())));
+    editor.view.focus();
+    expect(key('F9').defaultPrevented, isTrue);
+    final fields = officeFormulaFields(editor.state.doc);
+    expect(fields.map((f)=>editor.state.doc.textBetween(f.resultFrom,f.resultTo)), ['35,00','70,00']);
+    expect(editor.state.doc.nodeAt(fields.first.resultFrom)!.marks.any((m)=>m.type.name=='bold'), isTrue);
+  });
+
   test('Classificar table sorts complete numeric rows with header, formatting, undo and DOCX', () async {
     mount(paragraphs: 1);
     editor.openDocument(schema.node('doc', null, Fragment.from(sortTableFixture())));

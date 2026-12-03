@@ -4060,6 +4060,40 @@ Três novos testes VM cobrem células e atributos externos preservados, retângu
 
 “Usando” e separadores para classificar subcampos dentro das células continuam ausentes. As combinações de coluna intermediária/cabeçalho e os estados persistidos do diálogo do Word ainda precisam de comparação conclusiva; os testes do editor nesses casos provam a preservação do escopo e dos dados, não a identidade de todos os estados do diálogo nativo. A detecção automática de cabeçalho em listas numéricas, classificação de parágrafos dentro de uma única célula, datas por extenso, outros idiomas e objetos nas células continuam pendentes. Esta rodada não encerra a paridade de Classificar nem a auditoria geral.
 
+## Rodada 138 — Fórmulas em células de tabela (UX-269)
+
+### Referência no Word
+
+No Word para macOS, usei uma tabela com `Valor | Total`, `10 | 2`, `20 | 3` e uma última linha vazia. Na primeira célula dessa última linha, **Tabela → Fórmula** sugeriu `=SUM(ABOVE)`. Com **Formato do número** `0,00`, o resultado foi `30,00`. Reabrir o diálogo preservou expressão e formato. A expressão `=SUM(A2:A3)+B2*B3` produziu `36,00`. O arquivo `/Users/isaque/Downloads/dq138-formula-tabela.docx` contém os delimitadores de campo, a instrução `=SUM(A2:A3)+B2*B3 \# "0,00"` e o resultado em cache.
+
+O menu **Colar função** apresentou ABS, AND, AVERAGE, COUNT, DEFINED, FALSE, IF, INT, MAX, MIN, MOD, NOT, OR, PRODUCT, ROUND, SIGN, SUM e TRUE. A lista de formatos incluiu inteiro, decimal, agrupamento de milhares, porcentagem e moeda brasileira. Também consultei a documentação oficial sobre [fórmulas em tabelas e atualização por F9](https://support.microsoft.com/pt-br/word/use-a-formula-in-a-word-table) e a [sugestão inicial de Cell.Formula](https://learn.microsoft.com/en-us/office/vba/api/word.cell.formula).
+
+### Implementação
+
+Adicionado **Fórmula** ao grupo **Dados** da guia contextual **Tabela Layout**, usando o ícone vetorial existente de equação. O diálogo oferece expressão, formato numérico editável com sugestões e inserção de funções na posição do cursor. A inserção de função também substitui uma seleção e mantém o cursor dentro dos parênteses. Alterar a expressão de um campo existente substitui esse campo, sem duplicá-lo. Cancelar mantém o documento intacto; uma expressão inválida permanece no formulário com a mensagem de validação.
+
+O cálculo usa um analisador aritmético próprio, sem executar código. Inclui as 18 funções listadas, operações e comparações, referências A1 e RnCn, intervalos retangulares e ABOVE/BELOW/LEFT/RIGHT. IF avalia somente o ramo escolhido; referências a outras fórmulas são recalculadas com detecção de ciclos. Os formatos desta rodada são os sete modelos observados no Word, além do formato vazio. Há limites de tamanho e profundidade sintática e tratamento de divisão por zero e resultados não finitos.
+
+O resultado é gravado como **campo OOXML editável**, com instrução, formato e cache, preservando as marcas do texto. **F9** atualiza fórmulas sob a seleção, inclusive em uma seleção de células; o menu contextual oferece **Atualizar Campo** e **Editar Campo…**. Inserção, edição e atualização têm limites próprios no histórico de desfazer/refazer.
+
+### Validação de UX
+
+Importei no navegador o arquivo criado no Word. O diálogo reconheceu `=SUM(A2:A3)+B2*B3` e `0,00`; mudar para `=SUM(ABOVE)` produziu `30,00`. Editei `10` para `15` diretamente na célula: o resultado ficou em cache até pressionar F9, quando passou a `35,00`. Cmd+Z restaurou `30,00`, mantendo a entrada `15`. Em **420 × 760**, acessei Dados pela rolagem da faixa, abri Fórmula e testei `=1/0`: o diálogo continuou legível, mostrou o erro e não alterou a tabela. Escape cancelou a edição.
+
+Depois de atualizar novamente, exportei `/Users/isaque/Downloads/dq138-formula-tabela (1).docx`. O XML contém `=SUM(ABOVE) \# "0,00"` e `35,00`. O próprio Word abriu a exportação e identificou o resultado como **Campo = / Campo 35,00**. Fechei os documentos temporários, restaurei o original do Word, removi a substituição de viewport e fechei a aba temporária do editor.
+
+![Fórmula importada do Word](screenshots/ux-2026-12-02/editor-formula-word.png)
+
+![Validação de fórmula em 420 pixels](screenshots/ux-2026-12-02/editor-formula-420.png)
+
+### Regressões e pendências
+
+Cinco testes VM cobrem os resultados observados, as funções, referências, formatos, sintaxe inválida, resultados não finitos, campos e ciclos. Quatro testes Chrome cobrem o comando na faixa, edição de campo existente, inserção de função no cursor e sobre seleção, validação, cancelamento, marcas, F9, dependências, desfazer/refazer e exportação/reabertura DOCX.
+
+As suítes completas passaram: **1.532 testes distintos (1.210 VM e 322 Chrome)**. Análise estática sem problemas e verificação das 133 classes públicas de ícones aprovada. Logs: `/tmp/dq138_units.log`, `/tmp/dq138_browser.log`, `/tmp/dq138_analyze.log`.
+
+Ainda pendem referências a marcadores, referências abreviadas a linhas/colunas inteiras, formatos numéricos personalizados e outros idiomas, atualização automática ao abrir o documento e atualização conjunta com outros tipos de campo. Células mescladas, fórmulas aninhadas no mesmo parágrafo, campos divididos entre parágrafos e documentos com muitas dependências ainda precisam de comparação específica. A varredura direcional para em uma célula vazia e ignora texto não numérico; suas combinações com cabeçalhos e vazios precisam de comparação mais ampla com o Word. A apresentação dos erros e os detalhes nativos dos controles de lista também não têm paridade integral. **Colar marcador** ainda não foi implementado. Esta rodada não encerra a paridade de fórmulas nem a auditoria geral.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
