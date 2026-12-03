@@ -267,6 +267,15 @@ void openTablePropertiesDialog(
       currentColumn = (currentColumn + (key == 'nextColumn' ? 1 : -1)) % map.columns;
       dialog.setFieldValue('currentColumn', '${currentColumn + 1} de ${map.columns}');
       dialog.setFieldValue('columnWidth', draftColumnValues[currentColumn]!);
+      // Word navigation changes the actual column selection, even if the
+      // properties are later cancelled. Selection-only transactions do not
+      // dirty the document or add an undo step.
+      final first = map.cellCovering(0, currentColumn);
+      final last = map.cellCovering(map.rows - 1, currentColumn);
+      if (first != null && last != null) {
+        ops.selectCellRange(controller.activeView.state, controller.dispatch,
+            first.pos + 1, last.pos + 1);
+      }
       dialog.focusField('columnWidth');
     },
     validate: (values) {

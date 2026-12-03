@@ -2130,7 +2130,13 @@ void main() {
     editor.openDocument(doc);
     editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(doc, 4)));
     editor.view.focus();
-    final originalSelection = editor.state.selection.toJSON();
+    void expectColumn(int index) {
+      final selection = editor.state.selection;
+      expect(selection, isA<CellSelection>());
+      final map = OfficeTableMap.at(editor.state.doc, selection.from)!;
+      expect((selection as CellSelection).cellPositions,
+          [map.cellCovering(0, index)!.pos]);
+    }
     final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
     for (var i = 0; i < tabs.length; i++) {
       final tab = tabs.item(i)! as web.HTMLElement;
@@ -2165,7 +2171,7 @@ void main() {
     expect(field('columnWidth').value, '2');
     key('Escape');
     expect(editor.state.doc.eq(original), isTrue);
-    expect(editor.state.selection.toJSON(), originalSelection);
+    expectColumn(0);
     open();
     apply();
     expect(editor.state.doc.eq(original), isTrue);
@@ -2183,13 +2189,15 @@ void main() {
     field('columnWidth').value = '3';
     apply();
     expect(officeTableColumnWidths(editor.view.pageGraph, 0, columns: 3), [1512, 3024, 2268]);
-    expect(editor.state.selection.toJSON(), originalSelection);
+    expectColumn(2);
     final changed = editor.state.doc;
     key('z', ctrl: true);
     expect(editor.state.doc.eq(original), isTrue);
     key('y', ctrl: true);
     expect(editor.state.doc.eq(changed), isTrue);
     open();
+    expect(field('columnWidth').value, '3');
+    action('nextColumn').click();
     expect(field('columnWidth').value, '2');
     action('nextColumn').click();
     expect(field('columnWidth').value, '4');
@@ -2203,6 +2211,75 @@ void main() {
       expect(loaded.child(0).child(0).child(c).attrs['word']['width']['value'], [1134, 2268, 1701][c]);
     }
   });
+
+  for (final inHeader in [false, true]) {
+    for (final nested in [false, true]) {
+      test('Column dialog highlights ${nested ? 'nested' : 'top-level'} selection in ${inHeader ? 'header' : 'body'} without dirtying', () {
+        mount(paragraphs: 1);
+        PMNode cell(List<PMNode> children) => schema.node('tableCell', null, Fragment.from(children));
+        final table = schema.node('table', {'colWidths': [1500, 1500, 1500]}, Fragment.from([
+          for (var r = 0; r < 2; r++) schema.node('tableRow', null, Fragment.from([
+            for (var c = 0; c < 3; c++) cell([schema.node('paragraph', null, Fragment.from([schema.text('X$r$c')]))]),
+          ])),
+        ]));
+        final doc = schema.node('doc', null, Fragment.from([
+          if (nested) schema.node('table', {'colWidths': [7000]}, Fragment.from([
+            schema.node('tableRow', null, Fragment.from([cell([table])])),
+          ])) else table,
+        ]));
+        if (inHeader) {
+          editor.headerFooter.enter(header: true, pageIndex: 0);
+          final view = editor.activeView;
+          view.dispatch(view.state.tr..replaceWith(0, view.state.doc.content.size, doc.content));
+        } else {
+          editor.openDocument(doc);
+        }
+        final view = editor.activeView;
+        final original = view.state.doc;
+        final body = editor.state.doc;
+        var pos = 0;
+        original.descendants((node, at, parent, index) {
+          if (node.isText && node.text == 'X00') pos = at;
+          return true;
+        });
+        view.dispatch(view.state.tr..setSelection(TextSelection.create(original, pos)));
+        view.focus();
+        final depth = history.undoDepth(view.state);
+        final dirty = editor.isDirty;
+        final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+        for (var i = 0; i < tabs.length; i++) {
+          final tab = tabs.item(i)! as web.HTMLElement;
+          if (tab.textContent == 'Tabela Layout') tab.click();
+        }
+        (nativeHost.querySelector('[title="Propriedades da Tabela"]')! as web.HTMLElement).click();
+        (nativeHost.querySelector('[data-tab="Coluna"]')! as web.HTMLElement).click();
+        (nativeHost.querySelector('[data-field="nextColumn"]')! as web.HTMLElement).click();
+        final selection = view.state.selection as CellSelection;
+        final map = OfficeTableMap.at(original, pos)!;
+        expect(selection.cellPositions, [for (var r = 0; r < 2; r++) map.cellCovering(r, 1)!.pos]);
+        final marks = nativeHost.querySelectorAll('.dq-office-cellmark');
+        expect(marks.length, 2);
+        for (var i = 0; i < 2; i++) {
+          final marked = (marks.item(i)! as web.HTMLElement).getBoundingClientRect();
+          final cell = nativeHost.querySelector('.dq-office-table-cell[data-doc-from="${selection.cellPositions[i]}"]')! as web.HTMLElement;
+          final bounds = cell.getBoundingClientRect();
+          expect(marked.left, closeTo(bounds.left, 1));
+          expect(marked.top, closeTo(bounds.top, 1));
+          expect(marked.width, closeTo(bounds.width, 1));
+        }
+        expect(web.document.activeElement, field('columnWidth'));
+        expect(view.state.doc.eq(original), isTrue);
+        expect(editor.isDirty, dirty);
+        expect(history.undoDepth(view.state), depth);
+        key('Escape');
+        expect(view.state.selection, isA<CellSelection>());
+        expect((view.state.selection as CellSelection).cellPositions, selection.cellPositions);
+        expect(nativeHost.querySelectorAll('.dq-office-cellmark').length, 2);
+        expect(history.undoDepth(view.state), depth);
+        if (inHeader) expect(editor.state.doc.eq(body), isTrue);
+      });
+    }
+  }
 
   test('HTML minimum row grows with content while Word exact height stays fixed', () {
     mount(paragraphs: 1);

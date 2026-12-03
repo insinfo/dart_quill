@@ -3600,6 +3600,32 @@ Nove testes de unidade cobrem lotes completos e colunas não adjacentes, modos f
 
 A indicação numérica identifica a coluna em edição. O realce visual temporário da coluna por trás do diálogo, as unidades percentuais por coluna e as regras para preferências divergentes entre células mescladas continuam pendentes de equivalência com o Word.
 
+## Rodada 121 — seleção visível ao navegar pelas colunas
+
+### UX-249 — navegação do diálogo não selecionava a coluna — corrigido
+
+A rodada 120 alterava o número e a largura apresentados no diálogo, mas conservava a seleção anterior. Comparei novamente com o Word: Próxima Coluna muda a seleção real da tabela e Cancelar/Escape mantém a coluna escolhida. O cancelamento descarta as propriedades em rascunho, não a navegação. Essa observação substitui a regra de preservação da seleção original descrita na rodada anterior.
+
+Anterior/Próxima agora selecionam as células da coluna correspondente, utilizando o mesmo realce das demais seleções de tabela. A régua contextual acompanha a coluna e o foco retorna ao campo de largura. A transação altera somente a seleção: não modifica o documento, não o marca como alterado e não adiciona uma etapa ao histórico. Cancelar mantém o realce, sem aplicar as larguras em rascunho.
+
+### Teste real e evidências
+
+No Word, abri a amostra descartável de três colunas, avancei da primeira para a segunda em Propriedades da Tabela e pressionei Escape. A segunda coluna permaneceu selecionada. Repeti o fluxo no editor com a mesma amostra: o realce apareceu por trás do diálogo e permaneceu após Cancelar, com o conteúdo e a geometria da tabela intactos. Fechei a amostra e a aba temporária de teste.
+
+![Seleção mantida após Cancelar no Word](screenshots/ux-2026-12-02/word-coluna-selecionada-apos-cancelar.png)
+
+![Coluna realçada enquanto o diálogo está aberto](screenshots/ux-2026-12-02/editor-coluna-realce-dialogo.png)
+
+![Seleção mantida após Cancelar no editor](screenshots/ux-2026-12-02/editor-coluna-selecionada-apos-cancelar.png)
+
+### Validação e limites
+
+Quatro novas regressões Chrome cobrem tabelas simples e aninhadas, no corpo e no cabeçalho. Verificam as células selecionadas, a posição e a largura dos retângulos de realce, o foco no campo, a preservação do documento e do histórico, o estado de alteração e a seleção após Escape. A regressão de navegação circular também foi atualizada para verificar a seleção real e a reabertura na última coluna visitada.
+
+**1.424 testes distintos passaram: 1.167 VM e 257 Chrome**, com execução serial das suítes Chrome. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq121_units.log`, `/tmp/dq121_browser.log`, `/tmp/dq121_analyze.log`.
+
+A comparação manual usou uma tabela simples. Os casos de tabelas aninhadas e cabeçalho foram verificados automaticamente. Unidades percentuais por coluna, preferências divergentes em células mescladas e a reprodução visual exata do realce nativo continuam no backlog; esta rodada corrige a seleção e sua indicação com o realce já usado pelo editor.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
