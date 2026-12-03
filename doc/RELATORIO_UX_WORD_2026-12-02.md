@@ -3298,6 +3298,38 @@ Oito regressões de unidade exercitam AutoAjuste implícito, explícito ao conte
 
 Esta rodada não confirma todos os gestos modificados por Shift/Alt, nem o comportamento de distribuir colunas com todas as combinações de mesclagem. A comparação nativa do marcador usou seu controle de acessibilidade, após o arrasto por coordenadas não produzir alteração confiável. O teste visual no editor usou o campo de largura; os caminhos de régua e borda compartilham a operação corrigida e continuam cobertos pelas regressões existentes.
 
+## Rodada 112 — largura fixa e distribuição de tabelas Delta
+
+### UX-231 — largura fixa não era gravada para tabelas sem metadados Word — corrigido
+
+A comparação no Word mostrou uma distinção entre os comandos: alterar uma coluna mantém AutoAjuste (rodada 111), enquanto **Distribuir Colunas Uniformemente** ativa `tblLayout=fixed`. Na amostra com grade 2500/600/1800 twips, o Word gravou 1633/1633/1634 twips e permitiu a quebra de **CABECALHO** para manter as colunas iguais.
+
+No editor, a operação de largura fixa dependia da existência prévia de metadados Word. Uma tabela importada de Delta podia parecer fixa na tela por ter `colWidths`, mas sair no DOCX sem a declaração `fixed`; o Word poderia então recalcular as colunas pelo conteúdo. Os comandos explícitos **Largura Fixa da Coluna** e **Distribuir Colunas** agora gravam a configuração também nessas tabelas, preservando as margens internas originais do Delta.
+
+![Distribuição nativa no Word ativa largura fixa](screenshots/ux-2026-12-02/word-distribuir-colunas-fixas.png)
+
+### UX-232 — conversão para propriedades Word perdia a grade visível no DOCX — corrigido nos comandos de AutoAjuste
+
+Ao exportar a primeira amostra Delta corrigida, as larguras estavam certas, mas as bordas visíveis do editor não apareciam no Word. A inicialização das propriedades Word agora inclui a grade padrão de 0,75 pt e as margens de 60 twips que já eram usadas pelo compositor para tabelas Delta. Isso se aplica aos comandos que introduzem essas propriedades: AutoAjuste ao Conteúdo, à Janela, Largura Fixa e distribuição. Tabelas com propriedades Word existentes conservam suas próprias bordas e estilos.
+
+### Teste de experiência e exportação
+
+Importei `/tmp/dq112-delta.json` pela aba Arquivo. A tabela tinha colunas de 160, 40 e 100 px e os textos **CABECALHO**, **X** e **Y**. Usei **Tabela Layout → Distribuir Colunas**, exportei DOCX e abri no Word. Após a correção, as três colunas têm 100 px no editor (1500 twips), **CABECALHO** quebra na primeira e a grade continua visível no Word. As capturas abaixo são da versão final.
+
+![Tabela Delta distribuída no editor](screenshots/ux-2026-12-02/editor-delta-colunas-distribuidas.png)
+
+![Exportação com larguras fixas e bordas no Word](screenshots/ux-2026-12-02/word-delta-colunas-distribuidas.png)
+
+A primeira amostra de referência foi descartada antes da comparação porque a geração por ElementTree alterou namespaces do XML e o Word recusou sua abertura. A amostra válida preservou os namespaces originais. Não houve recuperação automática nem alteração dos documentos do usuário.
+
+### Validação e limites
+
+**1.367 testes distintos passaram: 1.121 VM e 246 Chrome**, com execução serial das suítes Chrome. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq112_units.log`, `/tmp/dq112_browser.log`, `/tmp/dq112_analyze.log`.
+
+Duas regressões de unidade cobrem os comandos fixo/distribuir sem metadados prévios, margens, bordas, XML, reimportação e digitação de palavra longa após reabrir. Duas regressões Chrome partem de Delta real, acionam os controles da faixa e verificam desfazer/refazer e DOCX.
+
+A distribuição em tabelas importadas com AutoAjuste foi confirmada como correta para a amostra simples. Ainda faltam combinações de seleção parcial, mesclagem e modificadores de arrasto. Esta rodada não comprova a preservação de toda formatação de tabelas Delta exportadas diretamente, sem passar por um desses comandos.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

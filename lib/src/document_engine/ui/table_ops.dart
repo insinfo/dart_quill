@@ -515,7 +515,7 @@ bool applyTableColumnWidths(
   tr.setNodeMarkup(map.tablePos, null, {
     ...map.table.attrs,
     'colWidths': widths,
-    ..._fixedAutoFitAttrs(map.table, widths),
+    ..._fixedAutoFitAttrs(map.table, widths, force: true),
   });
   dispatch(tr);
   return true;
@@ -551,11 +551,12 @@ Map<String, dynamic> _manualTableWidthAttrs(PMNode table, List<int> widths,
   };
 }
 
-Map<String, dynamic> _fixedAutoFitAttrs(PMNode table, List<int> widths) {
-  if (!_dynamicTableWidth(table)) return const {};
+Map<String, dynamic> _fixedAutoFitAttrs(PMNode table, List<int> widths,
+    {bool force = false}) {
+  if (!force && !_dynamicTableWidth(table)) return const {};
   return {
     'word': {
-      ...Map<String, dynamic>.from(table.attrs['word']),
+      ..._autoFitWord(table),
       'layout': 'fixed',
       'width': {
         'type': 'dxa',
@@ -637,8 +638,13 @@ bool setTableAutoFit(
 Map<String, dynamic> _autoFitWord(PMNode table) {
   final existing = table.attrs['word'];
   if (existing is Map) return Map<String, dynamic>.from(existing);
-  // Introducing Word properties must preserve the editor's cell padding.
+  // Introducing Word properties must preserve the Delta table appearance,
+  // including the visible default grid and cell padding.
   return {
+    'borders': {
+      for (final side in ['top', 'right', 'bottom', 'left', 'insideH', 'insideV'])
+        side: {'val': 'single', 'sizeEighths': 6, 'color': '000000'},
+    },
     'cellMargins': {
       for (final side in ['top', 'right', 'bottom', 'left'])
         side: {'type': 'dxa', 'value': 60},

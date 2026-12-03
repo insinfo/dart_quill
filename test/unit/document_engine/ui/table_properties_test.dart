@@ -282,6 +282,40 @@ void main() {
         declared);
   });
 
+  for (final distribute in [false, true]) {
+    test('explicit fixed geometry survives DOCX without prior Word metadata distribute=$distribute', () {
+      final doc = tableDoc(rows: 1, tableAttrs: {'colWidths': [2500, 600, 1800]});
+      final widths = officeTableColumnWidths(composeOf(doc), 0, columns: 3);
+      final state = run(caretIn(doc, 0, 0), (s, dispatch) => distribute
+          ? ops.distributeTableColumns(s, dispatch, projectedWidths: widths)
+          : ops.setTableAutoFit(s, dispatch, mode: ops.OfficeTableAutoFit.fixed,
+              currentWidths: widths, availableTwips: const PageSetupTwips().contentWidthTwips));
+      final expected = officeTableColumnWidths(composeOf(state.doc), 0, columns: 3);
+      expect(state.doc.child(0).attrs['word']['layout'], 'fixed');
+      final before = tableFragments(composeOf(doc)).first.rows.first.cells.first;
+      final after = tableFragments(composeOf(state.doc)).first.rows.first.cells.first;
+      expect(after.marginLeftTwips, before.marginLeftTwips);
+      expect(after.marginTopTwips, before.marginTopTwips);
+      expect(after.borders.top!.widthTwips, before.borders.top!.widthTwips);
+      final codec = OfficeDocxCodec(schema: schema);
+      final bytes = codec.exportDocument(state.doc);
+      final xml = utf8.decode(ZipArchive.decodeBytes(bytes).entries.firstWhere((entry) => entry.name == 'word/document.xml').content);
+      expect(xml, contains('<w:tblLayout w:type="fixed"/>'));
+      expect(xml, contains('<w:tblBorders>'));
+      expect(xml, contains('w:sz="6"'));
+      final imported = PMNode.fromJSON(schema, codec.import(bytes).snapshot.body);
+      expect(officeTableColumnWidths(composeOf(imported), 0, columns: 3), expected);
+      final exportedCell = tableFragments(composeOf(imported)).first.rows.first.cells.first;
+      expect(exportedCell.borders.top!.widthTwips, before.borders.top!.widthTwips);
+      expect(exportedCell.borders.right!.isVisible, isTrue);
+      if (distribute) expect(expected.last - expected.first, inInclusiveRange(0, 2));
+      else expect(expected, widths);
+      var edited = caretIn(imported, 0, 0);
+      edited = edited.apply(edited.tr..insertText('PALAVRACOMPRIDASEMESPACOS'));
+      expect(officeTableColumnWidths(composeOf(edited.doc), 0, columns: 3), expected);
+    });
+  }
+
   group('AutoAjuste', () {
     test('content fit shrinks, grows on edits and fixed mode stops resizing',
         () {

@@ -1747,6 +1747,54 @@ void main() {
     });
   }
 
+  for (final distribute in [false, true]) {
+    test('Delta table fixed command persists through DOCX distribute=$distribute', () {
+      mount(paragraphs: 1);
+      final doc = importQuillDelta([
+        for (final width in [160, 40, 100]) {'insert': '\n', 'attributes': {'table-col': {'width': '$width'}}},
+        for (var i = 0; i < 3; i++) ...[
+          {'insert': ['CABECALHO', 'X', 'Y'][i], 'attributes': {'font': 'Arial', 'size': '12pt'}},
+          {'insert': '\n', 'attributes': {'table-cell-block': 'c$i', 'table-cell': {'data-row': 'r0'}}},
+        ],
+      ], schema).doc;
+      expect(doc.child(0).attrs['word'], isNull);
+      editor.openDocument(doc);
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 4)));
+      editor.view.focus();
+      final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+      for (var i = 0; i < tabs.length; i++) {
+        final tab = tabs.item(i)! as web.HTMLElement;
+        if (tab.textContent == 'Tabela Layout') tab.click();
+      }
+      if (distribute) {
+        (nativeHost.querySelector('[title="Distribuir colunas uniformemente"]')! as web.HTMLElement).click();
+      } else {
+        (nativeHost.querySelector('[title="AutoAjuste"]')! as web.HTMLElement).click();
+        final labels = nativeHost.querySelectorAll('.dq-office-menu-label');
+        for (var i = 0; i < labels.length; i++) {
+          final label = labels.item(i)! as web.HTMLElement;
+          if (label.textContent == 'Largura Fixa da Coluna') {
+            (label.parentElement!.parentElement! as web.HTMLElement).click();
+            break;
+          }
+        }
+      }
+      final expected = officeTableColumnWidths(editor.view.pageGraph, 0, columns: 3);
+      expect(editor.state.doc.child(0).attrs['word']['layout'], 'fixed');
+      final edited = editor.state.doc;
+      editor.view.focus();
+      key('z', ctrl: true);
+      expect(editor.state.doc.eq(doc), isTrue);
+      key('y', ctrl: true);
+      expect(editor.state.doc.eq(edited), isTrue);
+      final imported = OfficeDocxCodec(schema: schema).import(editor.exportDocx());
+      editor.openDocument(PMNode.fromJSON(schema, imported.snapshot.body));
+      expect(editor.state.doc.child(0).attrs['word']['layout'], 'fixed');
+      expect(officeTableColumnWidths(editor.view.pageGraph, 0, columns: 3), expected);
+      expect(editor.state.doc.textContent, doc.textContent);
+    });
+  }
+
   test('HTML minimum row grows with content while Word exact height stays fixed', () {
     mount(paragraphs: 1);
     editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
