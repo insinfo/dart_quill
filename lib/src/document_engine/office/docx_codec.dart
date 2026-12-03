@@ -4284,6 +4284,15 @@ class OfficeDocxCodec {
     OfficeStyleCatalog? styleCatalog,
   }) {
     final empty = DocxReader.createEmpty(stylesXml: OfficeStyleCatalog.newDocumentStylesXml());
+    // New documents use current Word layout. Without compatibilityMode Word
+    // defaults to mode 12 and shifts top-level tables by a cell margin.
+    // Imported packages keep their own settings through exportEdited.
+    final settingsPart = _createRelatedPart(empty, 'settings', RelType.settings);
+    empty.package.setPartString(settingsPart,
+        '<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:compat><w:compatSetting w:name="compatibilityMode" '
+        'w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>'
+        '</w:compat></w:settings>');
     _applyStyleCatalog(empty, styleCatalog);
     _activeFile = empty;
     _prepareDrawingExport(empty);

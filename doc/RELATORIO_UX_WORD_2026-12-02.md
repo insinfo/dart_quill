@@ -3145,6 +3145,32 @@ Abri uma aba nova em `localhost:8080`, confirmei que a demonstração continha a
 
 O Delta continua sendo um formato de corpo, sem persistência de cabeçalhos, rodapés e configuração de página. Esta rodada elimina a contaminação na abertura; não acrescenta essas informações ao formato. Permanecem as pendências de estilos, temas e alinhamento de tabelas descritas na rodada 105.
 
+## Rodada 107 — modo de compatibilidade e alinhamento de tabelas exportadas
+
+### UX-224 — DOCX novos abriam em modo antigo e deslocavam tabelas — corrigido
+
+A diferença observada na rodada 105 tinha uma causa no pacote exportado: documentos novos não continham a declaração de `compatibilityMode`. A documentação [MS-DOCX da Microsoft](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-docx/90138c4d-eb18-4edc-aa6c-dfb799cb1d0d) define 12 como padrão e 15 para o conjunto atual de recursos. O arquivo de comparação criado pelo Word declarava 15; o exportado pelo editor não tinha parte de configurações e abria com **Modo de Compatibilidade** no título.
+
+Fiz uma comparação controlada no Word: copiei a exportação da rodada 105, acrescentando somente a parte de configurações, seu relacionamento e tipo de conteúdo, com modo 15. O texto externo continuou na mesma posição, mas a borda esquerda passou a acompanhar esse texto; anteriormente, a borda ficava aproximadamente uma margem de célula à esquerda. Não foi necessário introduzir recuo artificial nas tabelas.
+
+`OfficeDocxCodec.exportDocument` agora declara modo 15 em uma parte de configurações válida. As opções de cabeçalhos pares/ímpares compartilham essa parte sem apagar a compatibilidade. As rotas de edição de documentos importados preservam as configurações de origem, sem converter silenciosamente documentos antigos.
+
+### Verificação pelo fluxo real
+
+Em uma aba nova, abri o Delta de teste, inseri uma tabela 3 × 3 pela faixa e digitei **Nome**, **Quantidade** e **Valor**, navegando com Tab. Exportei pelo botão DOCX e abri o resultado no Word. A amostra abriu sem “Modo de Compatibilidade”, com a borda alinhada ao parágrafo externo e as três colunas preservadas. Reabri o DOCX no editor e confirmei o conteúdo. Fechei as amostras temporárias.
+
+![Tabela no editor antes de exportar](screenshots/ux-2026-12-02/editor-tabela-exportacao-moderna.png)
+
+![Tabela exportada aberta no Word](screenshots/ux-2026-12-02/word-tabela-exportacao-moderna.png)
+
+A comparação isolada de modo, usando o arquivo antigo da rodada 105, está em [word-tabela-modo15-comparacao.png](screenshots/ux-2026-12-02/word-tabela-modo15-comparacao.png). Ela mantém propositalmente o cabeçalho herdado daquele arquivo, já corrigido para novas aberturas de Delta na rodada 106.
+
+### Validação e limite
+
+**1.337 testes distintos passaram: 1.101 VM e 236 Chrome**, executando as suítes de navegador serialmente. Dois novos testes cobrem a parte relacionada, tipo de conteúdo, modo 15, combinação com cabeçalhos pares/ímpares e preservação dos modos 12, 14 e 15 nas três rotas de edição/exportação. Análise sem problemas. Logs: `/tmp/dq107_units.log`, `/tmp/dq107_browser.log`, `/tmp/dq107_analyze.log`.
+
+Esta correção resolve a divergência da exportação de documentos novos. O compositor ainda não diferencia o deslocamento legado das tabelas de documentos importados em modos anteriores a 15; essa pendência permanece aberta. Também continuam pendentes estilos de tabela adicionais e resolução completa de temas.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

@@ -27,6 +27,57 @@ void main() {
   // UMA instância: officeQuillSchema() devolve um Schema NOVO a cada
   // chamada, e nós de schemas diferentes não se misturam.
   final schema = officeQuillSchema();
+  test('new DOCX declares current Word layout and combines header settings', () {
+    final codec = OfficeDocxCodec(schema: schema);
+    final doc = schema.node('doc', null, Fragment.from([
+      schema.node('paragraph', null, Fragment.from([schema.text('Novo')])),
+    ]));
+    for (final evenAndOdd in [null, false, true]) {
+      final bytes = codec.exportDocument(doc, evenAndOddHeaders: evenAndOdd);
+      final file = DocxReader.read(bytes);
+      final rel = file.package.relationshipsFor(file.mainPartName)
+          .firstOfType(RelType.settings)!;
+      final part = file.package.resolveTarget(file.mainPartName, rel.target);
+      final xml = file.package.partString(part)!;
+      final root = XmlDocument.parse(xml).rootElement;
+      final mode = root.firstChild('w:compat')!.firstChild('w:compatSetting')!;
+      expect(mode.getAttribute('w:name'), 'compatibilityMode');
+      expect(mode.getAttribute('w:uri'), 'http://schemas.microsoft.com/office/word');
+      expect(mode.getAttribute('w:val'), '15');
+      expect(file.settings.evenAndOddHeaders, evenAndOdd ?? false);
+      expect(file.package.partString('[Content_Types].xml'), contains('/$part'));
+      expect(RegExp('<w:compatSetting\\b').allMatches(xml), hasLength(1));
+    }
+  });
+
+  test('editing existing DOCX does not upgrade its compatibility mode', () async {
+    final codec = OfficeDocxCodec(schema: schema);
+    final doc = schema.node('doc', null, Fragment.from([
+      schema.node('paragraph', null, Fragment.from([schema.text('Anterior')])),
+    ]));
+    final modern = codec.exportDocument(doc);
+    final file = DocxReader.read(modern);
+    final rel = file.package.relationshipsFor(file.mainPartName)
+        .firstOfType(RelType.settings)!;
+    final part = file.package.resolveTarget(file.mainPartName, rel.target);
+    for (final mode in ['12', '14', '15']) {
+      final archive = ZipArchive.decodeBytes(modern);
+      final settings = archive.readString(part)!.replaceFirst('w:val="15"', 'w:val="$mode"');
+      archive.setFile(part, utf8.encode(settings));
+      final source = archive.encode();
+      final snapshot = codec.import(source).snapshot;
+      final state = EditorState.create(EditorStateConfig(doc: PMNode.fromJSON(schema, snapshot.body)));
+      final edited = (state.tr..insertText('!', 2)).doc;
+      for (final output in [
+        codec.exportEdited(snapshot, edited),
+        codec.exportEditedFromDocx(source, snapshot.sourceMap, edited),
+        await codec.exportEditedFromDocxAsync(source, snapshot.sourceMap, edited),
+      ]) {
+        expect(ZipArchive.decodeBytes(output).readString(part), settings);
+      }
+    }
+  });
+
   for (final direction in ['lrTb', 'tbRl', 'btLr', 'lrTbV', 'tbRlV', 'tbLrV']) {
     test('cell text direction $direction survives reconstructed and edited DOCX', () async {
       final codec = OfficeDocxCodec(schema: schema);
