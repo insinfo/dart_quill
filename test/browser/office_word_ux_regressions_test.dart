@@ -5587,6 +5587,85 @@ void main() {
     expect(reopened.firstChild!.lastChild!.child(1).textContent, 'Exceção direta');
   });
 
+  for (final only in [true, false]) {
+    test('Classificar column-only=$only preserves scope, formatting, history and DOCX', () async {
+      mount(paragraphs: 1);
+      editor.openDocument(schema.node('doc', null, Fragment.from(sortTableFixture())));
+      final map = OfficeTableMap.of(editor.state.doc, 0);
+      editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc,
+          map.cells.firstWhere((cell) => cell.column == 1).pos + 2)));
+      selectTableColumn(editor.state, editor.dispatch);
+      final original = editor.state.doc;
+      openTableSort();
+      expect((nativeHost.querySelector('select[data-field="field0"]')! as web.HTMLSelectElement).value, 'Quantidade');
+      expect((nativeHost.querySelector('select[data-field="type0"]')! as web.HTMLSelectElement).value, 'Número');
+      if (only) sortSelect('field0', 'Nome'); // Outside the selected strip.
+      (nativeHost.querySelector('button[data-field="options"]')! as web.HTMLElement).click();
+      expect(field('onlyColumns').disabled, isFalse);
+      expect(field('onlyColumns').checked, isFalse);
+      if (only) field('onlyColumns').click();
+      key('Enter');
+      final options = nativeHost.querySelectorAll('select[data-field="field0"] option');
+      expect(options.length, only ? 1 : 2);
+      expect((nativeHost.querySelector('select[data-field="type0"]')! as web.HTMLSelectElement).value, 'Número');
+      key('Enter');
+      final sorted = editor.state.doc;
+      final texts = only ? ['NomeQuantidade', 'Banana2', 'Abacate3', 'Banana10']
+          : ['NomeQuantidade', 'Abacate2', 'Banana3', 'Banana10'];
+      expect(sorted.firstChild!.children.map((row) => row.textContent), texts);
+      expect(sorted.firstChild!.child(3).child(1).eq(original.firstChild!.child(1).child(1)), isTrue);
+      final selected = editor.state.selection as CellSelection;
+      expect(selected.cellPositions.length, 4);
+      final sortedMap = OfficeTableMap.of(sorted, 0);
+      expect(selected.cellPositions.every((pos) => sortedMap.cellAt(pos)!.column == 1), isTrue);
+      editor.runCommand('undo');
+      expect(editor.state.doc.eq(original), isTrue);
+      editor.runCommand('redo');
+      expect(editor.state.doc.eq(sorted), isTrue);
+      final reopened = PMNode.fromJSON(schema, OfficeDocxCodec(schema: schema).import(await editor.exportDocxAsync()).snapshot.body);
+      expect(reopened.firstChild!.children.map((row) => row.textContent), texts);
+      expect(reopened.firstChild!.child(3).child(1).firstChild!.firstChild!.marks.any((m) => m.type.name == 'bold'), isTrue);
+    });
+  }
+  test('Classificar column-only cancel discards option and leaves original selection intact', () {
+    mount(paragraphs: 1);
+    editor.openDocument(schema.node('doc', null, Fragment.from(sortTableFixture())));
+    final map = OfficeTableMap.of(editor.state.doc, 0);
+    final cells = map.cells.where((cell) => cell.column == 1).toList();
+    editor.dispatch(editor.state.tr..setSelection(CellSelection.create(editor.state.doc,
+        cells.first.pos, cells.last.pos, cells.map((cell) => cell.pos).toList())));
+    final original = editor.state.doc;
+    openTableSort();
+    (nativeHost.querySelector('button[data-field="options"]')! as web.HTMLElement).click();
+    field('onlyColumns').click();
+    key('Escape');
+    (nativeHost.querySelector('button[data-field="options"]')! as web.HTMLElement).click();
+    expect(field('onlyColumns').checked, isFalse);
+    key('Escape');
+    key('Escape');
+    expect(editor.state.doc.eq(original), isTrue);
+    expect((editor.state.selection as CellSelection).cellPositions, cells.map((cell) => cell.pos));
+  });
+  test('Classificar column-only is disabled with caret and enabled for partial column rectangle', () {
+    mount(paragraphs: 1);
+    editor.openDocument(schema.node('doc', null, Fragment.from(sortTableFixture())));
+    editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 4)));
+    openTableSort();
+    (nativeHost.querySelector('button[data-field="options"]')! as web.HTMLElement).click();
+    expect(field('onlyColumns').disabled, isTrue);
+    key('Escape'); key('Escape');
+    final map = OfficeTableMap.of(editor.state.doc, 0);
+    final cells = map.cells.where((cell) => cell.column == 1 && cell.row > 0 && cell.row < 3).toList();
+    editor.dispatch(editor.state.tr..setSelection(CellSelection.create(editor.state.doc,
+        cells.first.pos, cells.last.pos, cells.map((cell) => cell.pos).toList())));
+    openTableSort();
+    (nativeHost.querySelector('button[data-field="options"]')! as web.HTMLElement).click();
+    expect(field('onlyColumns').disabled, isFalse);
+    field('onlyColumns').click(); key('Enter'); key('Enter');
+    expect(editor.state.doc.firstChild!.children.map((row) => row.textContent), ['NomeQuantidade', 'Banana2', 'Abacate10', 'Banana3']);
+    expect((editor.state.selection as CellSelection).cellPositions.length, 2);
+  });
+
   test('Classificar merged table shows Word warning and leaves document untouched', () {
     mount(paragraphs: 1);
     editor.openDocument(schema.node('doc', null, Fragment.from(sortTableFixture(merged: true))));

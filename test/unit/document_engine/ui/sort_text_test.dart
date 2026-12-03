@@ -192,4 +192,68 @@ void main() {
           contains('células mescladas'));
     });
   }
+  OfficeSortRange columnRange(PMNode t,
+      {int left = 1, int right = 2, int first = 0}) {
+    final state = tableState(t);
+    final map = OfficeTableMap.of(state.doc, 0);
+    final cells = map.cells
+        .where((c) => c.column >= left && c.column < right && c.row >= first)
+        .toList();
+    return officeSortRange(state.apply(state.tr
+      ..setSelection(CellSelection.create(state.doc, cells.first.pos,
+          cells.last.pos, cells.map((c) => c.pos).toList()))));
+  }
+
+  test(
+      'column-only sort moves cells but preserves neighboring cells and row properties',
+      () {
+    final t = table(data);
+    final range = columnRange(t);
+    expect([range.columnFrom, range.columnTo], [1, 2]);
+    final rows = officeSortedRangeBlocks(
+        range,
+        const OfficeSortOptions(
+            header: true,
+            onlyColumns: true,
+            keys: [OfficeSortKey(field: 2, type: OfficeSortType.number)]));
+    expect(rows.map((row) => row.textContent),
+        ['NomeQuantidade', 'Banana2', 'Abacate3', 'Banana10']);
+    for (var r = 0; r < t.childCount; r++) {
+      expect(rows[r].attrs, t.child(r).attrs);
+      expect(rows[r].child(0), same(t.child(r).child(0)));
+    }
+    expect(rows[3].child(1), same(t.child(1).child(1)));
+  });
+  test(
+      'column-only rectangular strip keeps selected columns together and excludes surrounding rows',
+      () {
+    final t = table([
+      ['ID', 'Valor', 'Nome', 'Fixo'],
+      ['A', '30', 'Z', 'Um'],
+      ['B', '10', 'X', 'Dois'],
+      ['C', '20', 'Y', 'Três'],
+    ]);
+    final range = columnRange(t, right: 3, first: 1);
+    final rows = officeSortedRangeBlocks(
+        range,
+        const OfficeSortOptions(
+            onlyColumns: true,
+            keys: [OfficeSortKey(field: 2, type: OfficeSortType.number)]));
+    expect(
+        rows.map((row) => row.textContent), ['A10XUm', 'B20YDois', 'C30ZTrês']);
+    expect(range.firstRow, 1);
+    expect(rows[2].child(2), same(t.child(1).child(2)));
+    expect(rows[2].child(3), same(t.child(3).child(3)));
+  });
+  test('column-only is unavailable for a caret or full-width selection', () {
+    final t = table(data);
+    final caret = officeSortRange(tableState(t));
+    final whole = columnRange(t, left: 0);
+    expect(caret.canSortColumns, isFalse);
+    expect(whole.canSortColumns, isFalse);
+    expect(
+        officeSortedRangeBlocks(
+            caret, const OfficeSortOptions(onlyColumns: true)),
+        caret.blocks);
+  });
 }

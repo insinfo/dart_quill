@@ -22,9 +22,9 @@ void openSortDialog(OfficeWordController c) {
         .open();
     return;
   }
-  final tableColumns = [0, -1, -1];
+  final tableColumns = [range.columnFrom ?? 0, -1, -1];
   var separator = '\t', locale = 'pt-BR';
-  var caseSensitive = false;
+  var caseSensitive = false, onlyColumns = false;
   final values = <String, String>{
     'field0': 'Parágrafos',
     'field1': '(nenhum)',
@@ -36,11 +36,10 @@ void openSortDialog(OfficeWordController c) {
           ? _typeLabel(officeGuessSortType(
               table == null
                   ? range.blocks.first.textContent
-                  : range
-                      .blocks[range.firstRow == 0 && range.blocks.length > 1
+                  : range.blocks[range.firstRow == 0 && range.blocks.length > 1
                           ? 1
                           : 0]
-                      .firstChild!
+                      .child(tableColumns[0])
                       .textContent,
               locale))
           : 'Texto',
@@ -73,6 +72,13 @@ void openSortDialog(OfficeWordController c) {
                 kind: 'text',
                 value: separator == '\t' ? '-' : separator),
           ],
+          if (table != null)
+            OfficeDialogField(
+                key: 'onlyColumns',
+                label: 'Apenas coluna',
+                kind: 'check',
+                value: '$onlyColumns',
+                disabled: !range.canSortColumns),
           OfficeDialogField(
               key: 'case',
               label: 'Diferenciar maiúsculas de minúsculas',
@@ -102,6 +108,7 @@ void openSortDialog(OfficeWordController c) {
               'Vírgulas' => ',',
               _ => v['other']!
             };
+          onlyColumns = range.canSortColumns && v['onlyColumns'] == 'true';
           caseSensitive = v['case'] == 'true';
           locale = v['language'] == 'Português (Brasil)' ? 'pt-BR' : 'en-US';
           openMain();
@@ -116,9 +123,15 @@ void openSortDialog(OfficeWordController c) {
       if (count > maxFields) maxFields = count;
     }
     final fields = [for (var i = 1; i <= maxFields; i++) 'Campo $i'];
+    final columns = [
+      if (table != null)
+        for (var col = 0; col < table.columns; col++)
+          if (!onlyColumns || col >= range.columnFrom! && col < range.columnTo!)
+            col
+    ];
     final choices = table == null
         ? ['Parágrafos', if (maxFields > 1) ...fields]
-        : [for (var i = 0; i < table.columns; i++) 'Coluna ${i + 1}'];
+        : [for (final col in columns) 'Coluna ${col + 1}'];
     if (table != null) {
       if (values['header'] == 'true' && range.blocks.isNotEmpty) {
         final names = [
@@ -126,7 +139,7 @@ void openSortDialog(OfficeWordController c) {
             cell.textContent.trim()
         ];
         for (var i = 0; i < choices.length; i++) {
-          final name = names[i];
+          final name = names[columns[i]];
           if (name.isNotEmpty &&
               names.where((n) => n == name).length == 1 &&
               name != '(nenhum)' &&
@@ -134,8 +147,19 @@ void openSortDialog(OfficeWordController c) {
         }
       }
       for (var i = 0; i < 3; i++) {
-        values['field$i'] =
-            tableColumns[i] < 0 ? '(nenhum)' : choices[tableColumns[i]];
+        if (!columns.contains(tableColumns[i])) {
+          tableColumns[i] = i == 0 ? columns.first : -1;
+          if (i == 0) {
+            final sampleRow =
+                values['header'] == 'true' && range.blocks.length > 1 ? 1 : 0;
+            values['type0'] = _typeLabel(officeGuessSortType(
+                range.blocks[sampleRow].child(tableColumns[0]).textContent,
+                locale));
+          }
+        }
+        values['field$i'] = tableColumns[i] < 0
+            ? '(nenhum)'
+            : choices[columns.indexOf(tableColumns[i])];
       }
     }
     for (var i = 0; i < 3; i++) {
@@ -150,8 +174,10 @@ void openSortDialog(OfficeWordController c) {
         values[key] = dialog.fieldValue(key) ?? values[key]!;
       }
       if (table != null) {
-        for (var i = 0; i < 3; i++)
-          tableColumns[i] = choices.indexOf(values['field$i']!);
+        for (var i = 0; i < 3; i++) {
+          final index = choices.indexOf(values['field$i']!);
+          tableColumns[i] = index < 0 ? -1 : columns[index];
+        }
       }
     }
 
@@ -238,7 +264,8 @@ void openSortDialog(OfficeWordController c) {
               dialog.setFieldValue(
                   'type${key.substring(5)}',
                   _typeLabel(officeGuessSortType(
-                      range.blocks[row].child(column).textContent, locale)));
+                      range.blocks[row].child(columns[column]).textContent,
+                      locale)));
           }
           refresh();
         },
@@ -263,7 +290,7 @@ void openSortDialog(OfficeWordController c) {
             final field = v['field$i']!;
             keys.add(OfficeSortKey(
                 field: table != null
-                    ? choices.indexOf(field) + 1
+                    ? columns[choices.indexOf(field)] + 1
                     : field == 'Parágrafos'
                         ? 0
                         : int.parse(field.split(' ').last),
@@ -280,6 +307,7 @@ void openSortDialog(OfficeWordController c) {
               OfficeSortOptions(
                   keys: keys,
                   header: v['header'] == 'true',
+                  onlyColumns: onlyColumns,
                   separator: separator,
                   caseSensitive: caseSensitive,
                   locale: locale));

@@ -26,22 +26,31 @@ class OfficeSortOptions {
   const OfficeSortOptions(
       {this.keys = const [OfficeSortKey()],
       this.header = false,
+      this.onlyColumns = false,
       this.separator = '\t',
       this.caseSensitive = false,
       this.locale = 'pt-BR'});
   final List<OfficeSortKey> keys;
-  final bool header, caseSensitive;
+  final bool header, caseSensitive, onlyColumns;
   final String separator, locale;
 }
 
 class OfficeSortRange {
   const OfficeSortRange(this.from, this.to, this.blocks,
-      {this.error, this.table, this.firstRow = 0});
+      {this.error,
+      this.table,
+      this.firstRow = 0,
+      this.columnFrom,
+      this.columnTo});
   final int from, to;
   final List<PMNode> blocks;
   final String? error;
   final OfficeTableMap? table;
   final int firstRow;
+
+  /// Half-open column interval of a rectangular partial-width cell selection.
+  final int? columnFrom, columnTo;
+  bool get canSortColumns => columnFrom != null && columnTo != null;
 }
 
 /// A selection sorts its complete paragraphs. With a caret, Word sorts the
@@ -73,6 +82,19 @@ OfficeSortRange officeSortRange(EditorState state) {
       firstRow = cells.first.row;
       lastRow = cells.last.rowEnd.clamp(firstRow + 1, table.rows);
     }
+    int? columnFrom, columnTo;
+    if (selection is CellSelection && cells.length > 1) {
+      final left =
+          cells.map((cell) => cell.column).reduce((a, b) => a < b ? a : b);
+      final right =
+          cells.map((cell) => cell.columnEnd).reduce((a, b) => a > b ? a : b);
+      if (right - left < table.columns &&
+          cells.length == (lastRow - firstRow) * (right - left) &&
+          cells.every((cell) => cell.rowSpan == 1 && cell.columnSpan == 1)) {
+        columnFrom = left;
+        columnTo = right;
+      }
+    }
     var from = table.tablePos + 1;
     for (var i = 0; i < firstRow; i++) from += table.table.child(i).nodeSize;
     final rows = [
@@ -86,6 +108,8 @@ OfficeSortRange officeSortRange(EditorState state) {
         from, from + rows.fold<int>(0, (n, row) => n + row.nodeSize), rows,
         table: table,
         firstRow: firstRow,
+        columnFrom: columnFrom,
+        columnTo: columnTo,
         error: merged
             ? 'Não é possível classificar uma tabela que contém células mescladas.'
             : irregular
@@ -216,10 +240,33 @@ List<PMNode> officeSortedParagraphs(
   return [if (offset == 1) blocks.first, ...rows.map((row) => row.node)];
 }
 
+/// With "column only", reorder selected cells as a rectangular strip; row
+/// properties and every cell outside the strip remain at their original place.
+List<PMNode> officeSortedRangeBlocks(
+    OfficeSortRange range, OfficeSortOptions options) {
+  if (range.error != null || options.onlyColumns && !range.canSortColumns)
+    return range.blocks;
+  final ordered = officeSortedParagraphs(range.blocks, options);
+  if (!options.onlyColumns || !range.canSortColumns) return ordered;
+  return [
+    for (var i = 0; i < ordered.length; i++)
+      identical(ordered[i], range.blocks[i])
+          ? range.blocks[i]
+          : range.blocks[i].copy(Fragment.from([
+              for (var column = 0;
+                  column < range.blocks[i].childCount;
+                  column++)
+                column >= range.columnFrom! && column < range.columnTo!
+                    ? ordered[i].child(column)
+                    : range.blocks[i].child(column),
+            ])),
+  ];
+}
+
 void applyOfficeSort(
     OfficeWordController c, OfficeSortRange range, OfficeSortOptions options) {
   if (range.error != null || range.blocks.length < 2) return;
-  final ordered = officeSortedParagraphs(range.blocks, options);
+  final ordered = officeSortedRangeBlocks(range, options);
   if (List.generate(
           ordered.length, (i) => identical(ordered[i], range.blocks[i]))
       .every((same) => same)) return;
@@ -231,7 +278,10 @@ void applyOfficeSort(
     final cells = table.cells
         .where((cell) =>
             cell.row >= range.firstRow &&
-            cell.row < range.firstRow + range.blocks.length)
+            cell.row < range.firstRow + range.blocks.length &&
+            (!range.canSortColumns ||
+                cell.column >= range.columnFrom! &&
+                    cell.column < range.columnTo!))
         .toList();
     tr.setSelection(CellSelection.create(tr.doc, cells.first.pos,
         cells.last.pos, cells.map((cell) => cell.pos).toList()));

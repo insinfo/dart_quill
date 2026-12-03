@@ -4032,6 +4032,34 @@ Sete novos testes VM cobrem escopo, seleção textual/retangular, tabela aninhad
 
 A classificação de linhas retangulares está implementada; a paridade integral de Classificar continua pendente. “Apenas coluna” e o campo “Usando” para classificar por subcampos dentro de uma célula ainda não foram implementados. Por isso, o diálogo de opções de tabela oferece idioma e distinção de maiúsculas/minúsculas, mas não exibe separadores sem efeito. Os estados persistidos pelo Word entre documentos, sua detecção de cabeçalho em todas as combinações de dados e os casos de classificação de parágrafos selecionados dentro de uma única célula ainda precisam de comparação. Datas por extenso, demais idiomas, objetos dentro das células e seleções atravessando tabelas/seções não estão cobertos integralmente. A recusa de células mescladas é o comportamento observado no Word, não uma promessa de reordenar mesclagens.
 
+## Rodada 137 — Classificar somente as colunas selecionadas (UX-268)
+
+### Referência no Word
+
+No Word para macOS, selecionei uma coluna usando **Tabela → Selecionar → Coluna**. A opção **Apenas coluna**, em Opções de Classificação, ficou disponível; com apenas o cursor na tabela ela havia aparecido desabilitada na rodada anterior. Em uma tabela de três linhas, a primeira coluna continha `30, 10, 20` e a segunda `A, B, C`. Com Número, Crescente, Nenhuma linha de cabeçalho e Apenas coluna, o resultado foi `10 | A`, `20 | B`, `30 | C`. A tela e o XML do arquivo salvo `/Users/isaque/Downloads/dq137-apenas-coluna.docx` confirmam que só os valores da coluna selecionada mudaram de posição. O documento temporário foi fechado, restaurando o original.
+
+Uma comparação preliminar com uma coluna intermediária e cabeçalho produziu um comportamento ainda não esclarecido no Word: voltar de Opções mudou a chave de “Coluna 2” para “Coluna 1” ou “ID”, e a tabela não mudou. Essa tentativa não foi usada como prova de ordenação de coluna intermediária. A evidência conclusiva desta rodada é a tabela simples sem cabeçalho descrita acima; a interação entre estado persistido, rótulos e índice da chave no Word permanece pendente.
+
+### Correção
+
+Adicionado **Apenas coluna** ao diálogo de opções de tabela. O controle fica disponível quando existe uma seleção retangular de células que cobre parte das colunas. A chave inicial passa a corresponder à primeira coluna selecionada, com detecção do tipo; ativar a opção limita as chaves às colunas desse retângulo. A opção começa desmarcada, e Cancelar não a grava. Se a chave anterior estava fora da seleção, ativar Apenas coluna volta à primeira coluna selecionada e atualiza também seu tipo, evitando classificar números como texto por conservar uma configuração da coluna anterior.
+
+A ordenação independente mantém os atributos das linhas e todas as células externas ao retângulo no lugar. As células selecionadas são reordenadas juntas, preservando seu conteúdo e formatação. Seleções parciais respeitam também os limites de linha. Sem Apenas coluna, o comando continua movendo as linhas inteiras. Nos dois modos, a seleção final mantém as colunas originalmente selecionadas; antes ela passava a cobrir todas as colunas. Uma chamada inválida pedindo coluna isolada sem um retângulo válido não reordena o documento inteiro.
+
+### Validação de UX e regressões
+
+Importei no editor o DOCX criado no Word, selecionei a primeira coluna pela faixa e usei Classificar, Nenhuma linha de cabeçalho, Decrescente e Apenas coluna. O resultado foi `30 | A`, `20 | B`, `10 | C`, e Cmd+Z restaurou `10 | A`, `20 | B`, `30 | C`. Em **420 × 760**, acessei Dados pela rolagem da faixa, abri as opções, marquei Apenas coluna e cancelei os dois diálogos com Escape. A tabela permaneceu intacta. O viewport foi restaurado e a aba temporária fechada.
+
+![Opção Apenas coluna](screenshots/ux-2026-12-02/editor-classificar-apenas-coluna.png)
+
+![Opções em 420 px](screenshots/ux-2026-12-02/editor-apenas-coluna-420.png)
+
+Três novos testes VM cobrem células e atributos externos preservados, retângulo de duas colunas com linhas parciais e recusa de escopo inválido. Quatro regressões Chrome cobrem os dois modos, seleção final, marcas, cancelamento, disponibilidade do controle, seleção parcial, desfazer/refazer e exportação/reabertura DOCX. As suítes completas passaram: **1.523 testes distintos (1.205 VM e 318 Chrome)**. Análise estática sem problemas e verificação das 133 classes públicas de ícones aprovada. A suíte Chrome foi repetida após a correção final do tipo ao limitar a chave à seleção. Logs: `/tmp/dq137_units.log`, `/tmp/dq137_browser_verified.log`, `/tmp/dq137_analyze.log`.
+
+### Pendências
+
+“Usando” e separadores para classificar subcampos dentro das células continuam ausentes. As combinações de coluna intermediária/cabeçalho e os estados persistidos do diálogo do Word ainda precisam de comparação conclusiva; os testes do editor nesses casos provam a preservação do escopo e dos dados, não a identidade de todos os estados do diálogo nativo. A detecção automática de cabeçalho em listas numéricas, classificação de parágrafos dentro de uma única célula, datas por extenso, outros idiomas e objetos nas células continuam pendentes. Esta rodada não encerra a paridade de Classificar nem a auditoria geral.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
