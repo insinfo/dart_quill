@@ -1167,19 +1167,7 @@ class OfficeEditorView {
     final word = cell.attrs['word'];
     final direction = word is Map ? word['textDirection'] : null;
     if (direction != 'tbRl' && direction != 'btLr') return false;
-    final positions = <int>[];
-    cell.descendants((node, offset, parent, index) {
-      if (!node.isTextblock) return true;
-      final start = head.start(depth) + offset + 1;
-      positions.add(start);
-      var consumed = 0;
-      for (final character in node.textBetween(0, node.content.size,
-          leafText: (_) => '\uFFFC').characters) {
-        consumed += character.length;
-        positions.add(start + consumed);
-      }
-      return false;
-    });
+    final positions = _cellCaretPositions(cell, head.start(depth));
     int? destination;
     if (event.key == 'ArrowUp' || event.key == 'ArrowDown') {
       final forward = (event.key == 'ArrowDown') == (direction == 'tbRl');
@@ -1217,16 +1205,89 @@ class OfficeEditorView {
         }
       }
     }
-    if (destination == null &&
-        (event.key == 'ArrowUp' || event.key == 'ArrowDown')) {
-      return _leaveRotatedCellVertically(selection, event);
+    if (destination == null) {
+      return event.key == 'ArrowUp' || event.key == 'ArrowDown'
+          ? _leaveRotatedCellVertically(selection, event)
+          : _leaveRotatedCellHorizontally(selection, event);
     }
-    if (destination != null) {
-      dispatch(_state.tr..setSelection(TextSelection.create(_state.doc,
-          event.shiftKey ? selection.anchor : destination, destination)));
-      focus();
-      _revealSelectionHead();
+    dispatch(_state.tr..setSelection(TextSelection.create(_state.doc,
+        event.shiftKey ? selection.anchor : destination, destination)));
+    focus();
+    _revealSelectionHead();
+    return true;
+  }
+
+  List<int> _cellCaretPositions(PMNode cell, int contentStart) {
+    final positions = <int>[];
+    cell.descendants((node, offset, parent, index) {
+      if (!node.isTextblock) return true;
+      final start = contentStart + offset + 1;
+      positions.add(start);
+      var consumed = 0;
+      for (final character in node.textBetween(0, node.content.size,
+          leafText: (_) => '\uFFFC').characters) {
+        consumed += character.length;
+        positions.add(start + consumed);
+      }
+      return false;
+    });
+    return positions;
+  }
+
+  /// Word enters the next cell at its beginning on Right. On Left it enters
+  /// the closest visual text column in the previous cell at the caret's Y.
+  bool _leaveRotatedCellHorizontally(
+      TextSelection selection, DomKeyboardEvent event) {
+    final map = OfficeTableMap.at(_state.doc, selection.head);
+    final current = map?.cellAt(selection.head);
+    if (map == null || current == null) return false;
+    final right = event.key == 'ArrowRight';
+    final column = right ? current.columnEnd : current.column - 1;
+    OfficeTableCell? target;
+    for (final cell in map.cells) {
+      if (!cell.isMergeContinuation && cell.covers(current.row, column)) {
+        target = cell;
+        break;
+      }
     }
+    if (target == null) return true;
+    final positions = _cellCaretPositions(target.node, target.pos + 1);
+    if (positions.isEmpty) return true;
+    var destination = right ? positions.first : positions.last;
+    _composeThroughPosition(destination);
+    if (!right) {
+      Map<String, dynamic>? bounds(int pos) {
+        final location = _selectionDomPosition(pos);
+        return location == null ? null : _adapter.getRangeBounds(
+            location.node, location.offset, location.node, location.offset);
+      }
+      double center(Map<String, dynamic> rect, String start, String size) =>
+          (rect[start] as num).toDouble() + (rect[size] as num).toDouble() / 2;
+      final origin = bounds(selection.head);
+      if (origin != null) {
+        final y = center(origin, 'top', 'height');
+        double? rightmost;
+        var distance = double.infinity;
+        for (final pos in positions) {
+          final rect = bounds(pos);
+          if (rect == null) continue;
+          final x = center(rect, 'left', 'width');
+          final dy = (center(rect, 'top', 'height') - y).abs();
+          if (rightmost == null || x > rightmost + 2) {
+            rightmost = x;
+            distance = dy;
+            destination = pos;
+          } else if ((x - rightmost).abs() <= 2 && dy < distance) {
+            distance = dy;
+            destination = pos;
+          }
+        }
+      }
+    }
+    dispatch(_state.tr..setSelection(TextSelection.create(_state.doc,
+        event.shiftKey ? selection.anchor : destination, destination)));
+    focus();
+    _revealSelectionHead();
     return true;
   }
 

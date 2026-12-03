@@ -1061,6 +1061,23 @@ class HtmlDomAdapter
       };
     }
 
+    // A quarter-turn transform makes the caret horizontal. Deriving it
+    // from a glyph's left/right edge would invent a vertical caret and move
+    // the end-of-run position to another visual column.
+    range.setStart(nativeStart, startOffset);
+    range.setEnd(nativeEnd, endOffset);
+    final caret = range.getBoundingClientRect();
+    if (caret.width > 1 && caret.height <= 1) {
+      return {
+        'left': caret.left,
+        'right': caret.right,
+        'top': caret.top,
+        'bottom': caret.bottom,
+        'width': caret.width,
+        'height': caret.height,
+      };
+    }
+
     var side = 'left';
     web.DOMRect rect;
     if (nativeStart.isA<web.Text>()) {

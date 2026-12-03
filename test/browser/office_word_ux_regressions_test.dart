@@ -1398,6 +1398,61 @@ void main() {
     expect(editor.state.doc.eq(doc), isTrue);
   });
 
+  test('horizontal arrows cross rotated cells and preserve selection anchors', () async {
+    mount(paragraphs: 1);
+    final doc = schema.node('doc', null, Fragment.from(schema.node('table',
+        {'colWidths': [1200, 1200, 1800, 2400], 'word': {'layout': 'fixed'}},
+        Fragment.from(schema.node('tableRow', {'word': {'heightTwips': 2400}},
+            Fragment.from([
+      for (final direction in ['tbRl', 'btLr', 'lrTb'])
+        schema.node('tableCell', {'cell': {'colspan': direction == 'tbRl' ? 2 : 1},
+          'word': {'textDirection': direction, 'vAlign': 'center'}},
+            Fragment.from(schema.node('paragraph', {'align': 'center'},
+                Fragment.from(schema.text('ABCDEF'))))),
+    ]))))));
+    editor.openDocument(doc);
+    final map = OfficeTableMap.of(doc, 0);
+    final first = map.cells[0].pos + 2;
+    final second = map.cells[1].pos + 2;
+    final third = map.cells[2].pos + 2;
+    for (final zoom in [0.75, 1.25]) {
+      editor.setZoom(zoom);
+      for (final start in [first, second]) {
+        double? x;
+        for (final offset in [0, 3, 6]) {
+          final point = const OfficeDomPositionMap().domPositionFor(editor.view.host, start + offset)!;
+          final rect = adapter.getRangeBounds(point.node, point.offset, point.node, point.offset)!;
+          expect(rect['width'] as num, greaterThan(1));
+          expect(rect['height'] as num, lessThanOrEqualTo(1));
+          final left = (rect['left'] as num).toDouble();
+          if (x != null) expect(left, closeTo(x, 1), reason: 'end caret stays in its visual column');
+          x = left;
+        }
+      }
+    }
+    editor.setZoom(1);
+    void caret(int position) {
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, position)));
+      editor.view.focus();
+    }
+    caret(first + 3);
+    key('ArrowRight');
+    expect(editor.state.selection.head, second);
+    caret(second + 3);
+    key('ArrowLeft');
+    expect(editor.state.selection.head, first + 3);
+    caret(first + 3);
+    key('ArrowLeft');
+    expect(editor.state.selection.head, first + 3, reason: 'no cell to the left');
+    key('ArrowRight', shift: true);
+    expect(editor.state.selection.anchor, first + 3);
+    expect(editor.state.selection.head, second);
+    caret(second + 3);
+    key('ArrowRight');
+    expect(editor.state.selection.head, third);
+    expect(editor.state.doc.eq(doc), isTrue);
+  });
+
   test('nine cell positions project both axes and undo together', () async {
     mount(paragraphs: 1);
     final p = schema.node('paragraph', {'style': {'align': 'justify'}},

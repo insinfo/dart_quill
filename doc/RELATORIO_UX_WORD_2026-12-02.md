@@ -2696,6 +2696,35 @@ As duas novas regressões Chrome falharam antes da correção (`/tmp/dq90_before
 
 A navegação horizontal entre células giradas continua divergente: no Word, → saiu da primeira para a segunda célula, e ← retornou da segunda para a primeira; o editor ainda limita essa busca às colunas de texto dentro da célula atual. Permanecem pendentes a posição horizontal preferida em sucessivas trocas de linha, os modificadores de teclado e os casos de mesclagem/navegação aninhada listados anteriormente. A correção desta rodada não declara a navegação inteira equivalente ao Word.
 
+## Rodada 91 — navegação horizontal entre células giradas
+
+### UX-203 — setas laterais ficavam presas e o fim do trecho tinha geometria errada
+
+A comparação foi repetida no Word instalado, usando `/tmp/dq88-direcao-preservada.docx`. Ao clicar no meio da primeira célula a 90°, pressionar → e digitar `R`, o Word produziu `RSentido 270 graus` na segunda célula. Na segunda, ← retornou à coluna de texto da primeira na altura do cursor: a inserção de `L` perto de 310 pixels resultou em `!SentidoL 90 graus`, e o teste anterior perto de 340 pixels resultou em `!Sentido 90 gLraus`. Da segunda célula, → entrou no início do texto horizontal da terceira. Na primeira coluna, ← manteve o cursor no lugar. Todas as inserções de teste foram desfeitas; a amostra foi fechada sem salvar.
+
+O editor agora consulta a grade quando não existe outra coluna de texto na direção horizontal dentro da própria célula. → entra no início da célula seguinte. ← entra na coluna visual mais à direita da célula anterior, escolhendo a posição mais próxima da altura do cursor. O cálculo respeita o fim de uma célula com `colspan`, sem confundir o próximo slot com a próxima célula. Se não há vizinha, o cursor permanece no lugar.
+
+O primeiro teste da correção ainda falhou porque o adaptador calculava todo cursor colapsado pela borda esquerda/direita de um glifo. Em texto girado, isso inventava um cursor vertical; no fim do trecho, sua coordenada X saltava para o outro lado do glifo e parecia outra coluna. O adaptador agora utiliza o retângulo nativo quando ele representa um cursor horizontal decorrente da rotação. A medição horizontal convencional conserva o comportamento anterior.
+
+### Teste manual e regressão
+
+Na interface atualizada, → seguido de `R` produziu `RSentido 270 graus`, como no Word. Depois de desfazer, clicar no meio da segunda célula, pressionar ← e digitar `L` produziu `!Sentido 90 gLraus` na primeira, sem alterar as vizinhas. O documento de teste e a aba temporária foram encerrados.
+
+![Editor: retorno à célula anterior](screenshots/ux-2026-12-02/texto-girado-seta-horizontal.png)
+
+A nova regressão Chrome verifica passagem direita/esquerda entre 90°/270°/horizontal, limite esquerdo, célula com duas colunas, âncora da seleção, documento intacto e geometria do cursor no início/meio/fim em zoom 75% e 125%. Falha anterior: `/tmp/dq91_before.log`; validação focada após corrigir o adaptador: `/tmp/dq91_after.log`.
+
+**1.246 testes passaram: 1.033 VM e 213 Chrome.** Análise estática sem problemas. Logs: `/tmp/dq91_units.log`, `/tmp/dq91_browser.log`, `/tmp/dq91_analyze.log`.
+
+### Diferença de seleção ainda reproduzida
+
+**Shift+→ entre células giradas ainda não foi igualado ao Word.** O editor estende uma seleção textual contínua até o início da próxima célula e preserva a âncora no modelo. A captura do Word mostrou outra cobertura visual, incluindo texto na segunda célula; a captura do editor marcou apenas o trecho final da primeira. O teste automatizado da âncora não prova equivalência visual nem a semântica de copiar/excluir essa seleção. Esse caso continua aberto e requer comparação do conteúdo selecionado e das operações posteriores, além da pintura.
+
+![Word: seleção após Shift e seta direita](screenshots/ux-2026-12-02/word-texto-girado-seta-horizontal.png)
+![Editor: diferença de seleção pendente](screenshots/ux-2026-12-02/texto-girado-selecao-horizontal-pendente.png)
+
+Também permanecem abertas as combinações de células mescladas verticalmente, linhas com fontes de alturas diferentes, afinidade nas quebras automáticas, direção RTL e manutenção da altura preferida após atravessar várias colunas de texto. A referência manual desta rodada certifica os casos descritos, não todas essas combinações.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
