@@ -12,6 +12,8 @@ library office_example_flow_test;
 import 'dart:convert';
 
 import 'package:dart_quill/dart_quill_office.dart';
+import 'package:dart_quill/src/document_engine/office/run_formatting.dart'
+    show officeRunFlag;
 import 'package:dart_quill/src/platform/dom.dart';
 import 'package:dart_quill/src/platform/platform.dart';
 import 'package:test/test.dart';
@@ -91,15 +93,29 @@ void main() {
   test('a barra de ferramentas usa os comandos nomeados', () {
     final view = mount(sample(20), virtualize: false);
     const map = OfficeDomPositionMap();
-    final from = map.domPositionFor(host, 1)!;
-    final to = map.domPositionFor(host, 1 + 6)!;
-    adapter.setSelectionByNodes(from.node, from.offset, to.node, to.offset);
+    void select(int from, int to) {
+      final a = map.domPositionFor(host, from)!;
+      final b = map.domPositionFor(host, to)!;
+      adapter.setSelectionByNodes(a.node, a.offset, b.node, b.offset);
+    }
 
+    // Parágrafo comum: Negrito aplica a marca; desfazer tira.
+    final paragraphStart = view.state.doc.child(0).nodeSize + 1;
+    select(paragraphStart, paragraphStart + 6);
     expect(view.runCommand('bold'), isTrue);
-    expect(view.state.doc.child(0).firstChild?.marks.map((m) => m.type.name),
+    expect(view.state.doc.child(1).firstChild?.marks.map((m) => m.type.name),
         contains('bold'));
     expect(view.runCommand('undo'), isTrue);
-    expect(view.state.doc.child(0).firstChild?.marks, isEmpty);
+    expect(view.state.doc.child(1).firstChild?.marks, isEmpty);
+
+    // Título já é negrito pelo estilo: Negrito DESLIGA (o "bold: false"
+    // direto do Word), em vez de duplicar a marca.
+    select(1, 1 + 6);
+    expect(view.runCommand('bold'), isTrue);
+    expect(
+        officeRunFlag('bold', view.state.doc.child(0).firstChild!.marks,
+            inherited: true),
+        isFalse);
   });
 
   test('o PDF do botão tem as MESMAS páginas da tela', () {

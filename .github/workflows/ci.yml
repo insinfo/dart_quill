@@ -38,16 +38,8 @@ jobs:
 
       - run: dart pub get
 
-      # The ngdart example is its own package: without its deps and the
-      # generated .template.dart files, the root `dart analyze` fails on it.
-      - name: Example deps (ngdart)
-        run: dart pub get
-        working-directory: example/ngdart
-
-      - name: Example codegen + compile (ngdart)
-        run: dart run build_runner build --delete-conflicting-outputs
-        working-directory: example/ngdart
-
+      # example/ngdart is excluded in analysis_options.yaml: it is analyzed by
+      # its own job below, on the SDK its dependencies still resolve on.
       - name: Analyze
         run: dart analyze
 
@@ -58,6 +50,41 @@ jobs:
       # fails when someone edited them by hand or forgot to re-run the generator.
       - name: Generated icons are up to date
         run: dart run tool/gen_icons.dart --check
+
+  # ---------------------------------------------------------------------------
+  # The AngularDart example. ngdart stopped at 8.0.0-dev.4, which needs an
+  # analyzer < 8; the build_web_compilers that still accepts that analyzer
+  # requires an SDK < 3.14, so this job pins the last SDK that resolves.
+  # ---------------------------------------------------------------------------
+  ngdart-example:
+    name: ngdart example (Dart 3.13)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 3.13.7
+
+      - name: Cache pub
+        uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: pub-ngdart-${{ runner.os }}-${{ hashFiles('pubspec.yaml', 'example/ngdart/pubspec.yaml') }}
+          restore-keys: pub-ngdart-${{ runner.os }}-
+
+      - name: Example deps (ngdart)
+        run: dart pub get
+        working-directory: example/ngdart
+
+      - name: Example codegen + compile (ngdart)
+        run: dart run build_runner build --delete-conflicting-outputs
+        working-directory: example/ngdart
+
+      - name: Analyze the example
+        run: dart analyze
+        working-directory: example/ngdart
 
   # ---------------------------------------------------------------------------
   # Real-browser tests (dart test -p chrome).
@@ -146,6 +173,16 @@ jobs:
         with:
           name: e2e-build
           path: build/e2e
+          retention-days: 5
+
+      # Screenshots and downloads the office E2E harness writes per test: the
+      # only way to see what a headless runner actually rendered.
+      - name: Upload the office E2E screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-office-artifacts
+          path: build/e2e-office-artifacts
           retention-days: 5
 
   # ---------------------------------------------------------------------------

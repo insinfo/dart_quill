@@ -60,9 +60,11 @@ void main() {
     // Há vários resumos de filhos neste fixture. Compor seus fatores exige
     // multiplicação uint32; o golden da VM detecta perda de bits no Number
     // do JavaScript e também cobre UTF-16, marcas e strings > 1024 unidades.
-    final signature = OfficeDocxCodec.nodeSignature(
-      _signatureFixture(officeQuillSchema()),
-    );
+    final current = _signatureFixture(officeQuillSchema());
+    // O documento histórico, de antes de o `doc` ganhar `compatibilityMode`
+    // padrão: o golden continua testando a MESMA entrada (como o teste VM).
+    final fixture = PMNode(current.type, const {}, current.content);
+    final signature = OfficeDocxCodec.nodeSignature(fixture);
 
     expect(signature, '32b06e2289132492:1537');
   });

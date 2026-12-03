@@ -12,6 +12,9 @@ analyzer:
     # Harness Windows-only com pacote próprio (ffi/win32): sem o `pub get`
     # dele o analisador da raiz falha no CI (ver tool/word_reference/pubspec.yaml).
     - tool/word_reference/**
+    # Exemplo AngularDart com pacote próprio: o ngdart (8.0.0-dev.4) só resolve
+    # até o Dart 3.13, então ele tem job de CI próprio com o SDK fixado.
+    - example/ngdart/**
   errors:
     # Permanent inclusions: These are optional hints that are not default on.
     # unused_element: warning
