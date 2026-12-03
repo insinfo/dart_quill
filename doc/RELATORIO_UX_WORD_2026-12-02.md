@@ -2614,6 +2614,36 @@ O teste manual no navegador usou 800 e 420 pixels. Em 420, a seta à direita rev
 
 A sequência de recolhimento usa as dimensões e os grupos atualmente disponíveis no editor; não foi certificada uma correspondência pixel a pixel com todos os estados do Word. Direção do Texto permanece pendente, assim como as demais diferenças de conteúdo e apresentação da faixa registradas no relatório.
 
+## Rodada 88 — direção do texto: comparação e preservação no DOCX
+
+### UX-200 — direção da célula se perdia ao reconstruir o documento
+
+A investigação começou pela opção Direção do Texto, ainda desabilitada no editor. No Word para macOS, clicar no comando do grupo Alinhamento girou o texto da célula selecionada e recalculou sua geometria. O painel permaneceu aberto após essa ação. A implementação futura precisa considerar esse comportamento, as medidas da célula e os ícones de alinhamento orientados conforme o texto.
+
+![Word: direção do texto aplicada à primeira célula](screenshots/ux-2026-12-02/word-tabela-texto-vertical.png)
+
+Foi encontrada uma falha independente da renderização: `WpTableCellProperties` não lia `w:textDirection`; portanto, o atributo não entrava no snapshot do editor. A reconstrução de um DOCX a partir desse modelo podia perder a direção original. O caminho que preservava XML bruto podia manter o atributo, mas isso não garantia os caminhos que regeneram a célula.
+
+O modelo DOCX, a conversão para/de snapshot e o writer agora preservam `textDirection`. O atributo é emitido com escape XML e não é acrescentado ao mapa quando ausente. O teste antes da correção retornou `null` em vez de `tbRl`; depois, os seis valores testados sobreviveram à reconstrução e às exportações após editar o conteúdo. Os valores correspondem às direções documentadas pela Microsoft em [TextDirectionValues](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.textdirectionvalues?view=openxml-3.0.1).
+
+Uma amostra foi gerada, importada para o modelo, editada e exportada de novo sem aproveitar o pacote original. O arquivo reconstruído foi aberto no Word: a primeira célula manteve o texto a 90°, a segunda a 270° e a terceira horizontal. O caractere `!` inserido após a importação também permaneceu.
+
+![Word: direções preservadas no DOCX reconstruído](screenshots/ux-2026-12-02/word-direcao-docx-reconstruido.png)
+
+### Validação e implementação restante
+
+**1.236 testes passaram: 1.027 VM e 209 Chrome.** Análise estática sem problemas. Logs: `/tmp/dq88_before.log` (falha reproduzida), `/tmp/dq88_directions.log`, `/tmp/dq88_units.log`, `/tmp/dq88_browser.log` e `/tmp/dq88_analyze.log`.
+
+Seis regressões cobrem `lrTb`, `tbRl`, `btLr`, `lrTbV`, `tbRlV` e `tbLrV`, verificando importação, reconstrução, exportação editada síncrona/assíncrona, texto preservado e uma única ocorrência do atributo no XML final. A amostra manual é `/tmp/dq88-direcao-preservada.docx`, gerada pelo script temporário `.dart_tool/dq88_direction_fixture.dart`. `Documento24` foi descartado; o arquivo reconstruído foi fechado sem edição. O documento recuperado do usuário permaneceu intacto.
+
+**A funcionalidade Direção do Texto ainda não está implementada na tela.** Esta rodada corrige a perda do dado; não habilita o comando nem afirma que o editor renderiza texto vertical. A conclusão dessa funcionalidade exige:
+
+- Representar orientação e dimensões locais no `TableCellBox`, preservando-as em deslocamentos e fragmentação entre páginas.
+- Compor linhas no eixo correto, resolver altura/largura, margens, alinhamento e células mescladas.
+- Usar a mesma transformação no DOM e no PDF, incluindo recorte e tabelas aninhadas.
+- Validar cursor, seleção, clique, edição, IME e navegação dentro do conteúdo girado.
+- Só então habilitar o comando contextual, com histórico, estado e comportamento comparados ao Word.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

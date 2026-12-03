@@ -854,6 +854,8 @@ class WpTableCellProperties {
   final WpBorders? borders; // w:tcBorders
   final WpShading? shading;
   final String? vAlign; // top | center | bottom
+  /// OOXML cell flow direction, preserved independently of renderer support.
+  final String? textDirection;
   final WpCellMargins? margins;
   final bool? noWrap;
   final bool? hideMark;
@@ -865,6 +867,7 @@ class WpTableCellProperties {
       this.borders,
       this.shading,
       this.vAlign,
+      this.textDirection,
       this.margins,
       this.noWrap,
       this.hideMark});
@@ -879,6 +882,7 @@ class WpTableCellProperties {
       borders: WpBorders.fromXml(el.firstChild('w:tcBorders')),
       shading: WpShading.fromXml(el.firstChild('w:shd')),
       vAlign: _val(el.firstChild('w:vAlign')),
+      textDirection: _val(el.firstChild('w:textDirection')),
       margins: WpCellMargins.fromXml(el.firstChild('w:tcMar')),
       noWrap: _onOff(el.firstChild('w:noWrap')),
       hideMark: _onOff(el.firstChild('w:hideMark')),

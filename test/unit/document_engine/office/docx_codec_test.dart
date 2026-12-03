@@ -27,6 +27,45 @@ void main() {
   // UMA instância: officeQuillSchema() devolve um Schema NOVO a cada
   // chamada, e nós de schemas diferentes não se misturam.
   final schema = officeQuillSchema();
+  for (final direction in ['lrTb', 'tbRl', 'btLr', 'lrTbV', 'tbRlV', 'tbLrV']) {
+    test('cell text direction $direction survives reconstructed and edited DOCX', () async {
+      final codec = OfficeDocxCodec(schema: schema);
+      final base = codec.exportDocument(schema.node('doc', null, Fragment.from([
+        schema.node('table', {'colWidths': [1800]}, Fragment.from([
+          schema.node('tableRow', {'word': {'heightTwips': 1800}}, Fragment.from([
+            schema.node('tableCell', {'word': {'vAlign': 'center'}}, Fragment.from([
+              schema.node('paragraph', null, Fragment.from([schema.text('Texto vertical')])),
+            ])),
+          ])),
+        ])),
+      ])));
+      final archive = ZipArchive.decodeBytes(base);
+      final xml = archive.readString('word/document.xml')!;
+      archive.setFile('word/document.xml', utf8.encode(xml.replaceFirst(
+          '<w:vAlign', '<w:textDirection w:val="$direction"/><w:vAlign')));
+      final bytes = archive.encode();
+      final snapshot = codec.import(bytes).snapshot;
+      final doc = PMNode.fromJSON(schema, snapshot.body);
+      expect(doc.child(0).child(0).child(0).attrs['word']['textDirection'], direction);
+      final state = EditorState.create(EditorStateConfig(doc: doc));
+      final edited = (state.tr..insertText('!', 4)).doc;
+      final outputs = [
+        codec.exportDocument(doc),
+        codec.exportEdited(snapshot, edited),
+        codec.exportEditedFromDocx(bytes, snapshot.sourceMap, edited),
+        await codec.exportEditedFromDocxAsync(bytes, snapshot.sourceMap, edited),
+      ];
+      for (var i = 0; i < outputs.length; i++) {
+        final restored = PMNode.fromJSON(schema, codec.import(outputs[i]).snapshot.body);
+        expect(restored.child(0).child(0).child(0).attrs['word']['textDirection'], direction);
+        expect(restored.textContent, i == 0 ? doc.textContent : edited.textContent);
+        final savedXml = ZipArchive.decodeBytes(outputs[i]).readString('word/document.xml')!;
+        expect(RegExp('<w:textDirection\\b').allMatches(savedXml), hasLength(1));
+        expect(savedXml, contains('w:val="$direction"'));
+      }
+    });
+  }
+
   test('flags explicitamente desligadas sobrevivem ao DOCX e vencem título herdado', () async {
     final codec = OfficeDocxCodec(schema: schema);
     final doc = schema.node('doc', null, Fragment.from([

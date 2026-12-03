@@ -645,6 +645,9 @@ class DocxWriter {
         buffer.write(_cellMargins('w:tcMar', tcPr.margins!));
       }
       _writeOnOff(buffer, 'w:noWrap', tcPr.noWrap);
+      if (tcPr.textDirection != null) {
+        buffer.write('<w:textDirection w:val="${XmlEscape.attribute(tcPr.textDirection!)}"/>');
+      }
       if (tcPr.vAlign != null) {
         buffer.write('<w:vAlign w:val="${tcPr.vAlign}"/>');
       }
