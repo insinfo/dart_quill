@@ -1263,6 +1263,82 @@ void main() {
     expect(loaded.textContent, pasted.textContent);
   });
 
+  test('cell direction cycles, edits on rotated axes and survives undo and DOCX', () async {
+    mount(paragraphs: 1);
+    final doc = schema.node('doc', null, Fragment.from(schema.node('table',
+        {'colWidths': [1800, 1800]}, Fragment.from(schema.node('tableRow',
+            {'word': {'heightTwips': 2400}}, Fragment.from([
+      for (final text in ['Ab😀cd', 'Outra célula']) schema.node('tableCell', null,
+          Fragment.from(schema.node('paragraph', null, Fragment.from(schema.text(text)))))
+    ]))))));
+    editor.openDocument(doc);
+    final map = OfficeTableMap.of(doc, 0);
+    editor.view.dispatch(editor.state.tr..setSelection(CellSelection.create(doc,
+        map.cells.first.pos, map.cells.last.pos, map.cells.map((c) => c.pos).toList())));
+    editor.view.focus();
+    final selection = editor.state.selection;
+    final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+    for (var i = 0; i < tabs.length; i++) {
+      final tab = tabs.item(i)! as web.HTMLElement;
+      if (tab.textContent == 'Tabela Layout') tab.click();
+    }
+    for (final direction in ['tbRl', 'btLr', 'lrTb']) {
+      final before = editor.state.doc;
+      (nativeHost.querySelector('[title="Direção do Texto"]')! as web.HTMLElement).click();
+      final after = editor.state.doc;
+      expect(editor.state.selection.eq(selection), isTrue);
+      for (var i = 0; i < 2; i++) {
+        expect(after.child(0).child(0).child(i).attrs['word']['textDirection'], direction);
+        final cell = nativeHost.querySelectorAll('[role="cell"]').item(i)! as web.Element;
+        final run = cell.querySelector('.dq-office-run')!.getBoundingClientRect();
+        expect(direction == 'lrTb' ? run.width > run.height : run.height > run.width, isTrue);
+      }
+      key('z', ctrl: true);
+      expect(editor.state.doc.eq(before), isTrue);
+      key('y', ctrl: true);
+      expect(editor.state.doc.eq(after), isTrue);
+      if (direction != 'lrTb') {
+        final corners = <String, (double, double)>{};
+        for (final label in ['Alinhar à Parte Superior Esquerda',
+            'Alinhar à Parte Superior Direita', 'Alinhar à Parte Inferior Esquerda',
+            'Alinhar à Parte Inferior Direita']) {
+          (nativeHost.querySelector('[title="$label"]')! as web.HTMLElement).click();
+          final run = nativeHost.querySelector('[role="cell"] .dq-office-run')!.getBoundingClientRect();
+          corners[label] = (run.left, run.top);
+          expect(nativeHost.querySelector('[title="$label"]')!.getAttribute('aria-pressed'), 'true');
+        }
+        expect(corners['Alinhar à Parte Superior Esquerda']!.$1,
+            lessThan(corners['Alinhar à Parte Superior Direita']!.$1));
+        expect(corners['Alinhar à Parte Superior Esquerda']!.$2,
+            lessThan(corners['Alinhar à Parte Inferior Esquerda']!.$2));
+      }
+    }
+    (nativeHost.querySelector('[title="Direção do Texto"]')! as web.HTMLElement).click();
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 4)));
+    editor.view.focus();
+    key('ArrowDown');
+    expect(editor.state.selection.head, 5);
+    key('ArrowDown');
+    expect(editor.state.selection.head, 6);
+    key('ArrowDown', shift: true);
+    expect(editor.state.doc.textBetween(editor.state.selection.from, editor.state.selection.to), '😀');
+    web.document.activeElement!.dispatchEvent(web.InputEvent('beforeinput',
+        web.InputEventInit(bubbles: true, cancelable: true, inputType: 'insertText', data: 'X')));
+    expect(editor.state.doc.child(0).child(0).child(0).textContent, 'AbXcd');
+    expect(editor.state.doc.child(0).child(0).child(1).textContent, 'Outra célula');
+    (nativeHost.querySelector('[title="Direção do Texto"]')! as web.HTMLElement).click();
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 4)));
+    editor.view.focus();
+    key('ArrowUp');
+    expect(editor.state.selection.head, 5);
+    key('ArrowDown');
+    expect(editor.state.selection.head, 4);
+    final loaded = PMNode.fromJSON(schema, OfficeDocxCodec(schema: schema)
+        .import(await editor.exportDocxAsync()).snapshot.body);
+    expect(loaded.child(0).child(0).child(0).attrs['word']['textDirection'], 'btLr');
+    expect(loaded.textContent, editor.state.doc.textContent);
+  });
+
   test('nine cell positions project both axes and undo together', () async {
     mount(paragraphs: 1);
     final p = schema.node('paragraph', {'style': {'align': 'justify'}},

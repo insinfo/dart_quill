@@ -468,25 +468,38 @@ class PageGraphPdfRenderer {
           builder.fillRect(x, y, width, height, cell.backgroundColor!);
         }
         _renderCellBorders(builder, cell.borders, x, y, width, height);
+        void paintContent(double textX, double textY) {
         for (final nested in cell.tables) {
           _renderTable(
               writer, images, xObjects, floatingTextBoxes, builder, nested,
-              contentX: x + _twipsToPt(cell.marginLeftTwips),
-              top: y + _twipsToPt(nested.yTwips + cell.contentOffsetTwips));
+              contentX: textX + _twipsToPt(cell.textMarginLeftTwips),
+              top: textY + _twipsToPt(nested.yTwips + cell.contentOffsetTwips));
         }
         for (final block in cell.blocks) {
           _renderBlock(
             writer,
             builder,
             block,
-            x: x + _twipsToPt(block.indentTwips),
-            top: y + _twipsToPt(block.yTwips + cell.contentOffsetTwips),
-            available: width - _twipsToPt(block.indentTwips),
+            x: textX + _twipsToPt(block.indentTwips),
+            top: textY + _twipsToPt(block.yTwips + cell.contentOffsetTwips),
+            available: _twipsToPt(cell.textLayoutWidthTwips) - _twipsToPt(block.indentTwips),
             withMarker: true,
             images: images,
             xObjects: xObjects,
             floatingTextBoxes: floatingTextBoxes,
           );
+        }
+        }
+        if (cell.textDirection == TableCellTextDirection.horizontal) {
+          paintContent(x, y);
+        } else {
+          final clockwise = cell.textDirection == TableCellTextDirection.clockwise;
+          builder.transformed(a: 0, b: clockwise ? 1 : -1,
+              c: clockwise ? -1 : 1, d: 0,
+              e: x + (clockwise ? width : 0),
+              f: y + (clockwise ? 0 : height),
+              clip: (x: x, y: y, width: width, height: height),
+              paint: () => paintContent(0, 0));
         }
       }
       y += rowHeight;

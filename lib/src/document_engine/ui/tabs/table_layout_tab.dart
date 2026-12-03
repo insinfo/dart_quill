@@ -176,37 +176,6 @@ List<OfficeMenuEntry> _autoFitEntries(OfficeWordController c) => [
       ),
     ];
 
-/// O menu Direção do Texto — inteiro desabilitado, de propósito.
-///
-/// `w:textDirection` não é lido em lugar nenhum de
-/// `lib/src/document_engine/layout/`: o compositor mede e posiciona todo run
-/// na horizontal (o `LineBox` só tem largura e altura, sem eixo), e o
-/// renderer desenha a célula sem transformação. Gravar o atributo giraria o
-/// texto no Word e não giraria nada aqui — o pior defeito possível, porque o
-/// arquivo passaria a discordar da tela.
-List<OfficeMenuEntry> _textDirectionEntries() {
-  const pending = 'O compositor escreve todo run na horizontal '
-      '(w:textDirection não é lido em layout/)';
-  return const [
-    OfficeMenuEntry(
-      label: 'Horizontal',
-      description: 'O layout atual do editor',
-      checked: true,
-      enabled: false,
-    ),
-    OfficeMenuEntry(
-      label: 'Girar todo o texto em 90°',
-      description: pending,
-      enabled: false,
-    ),
-    OfficeMenuEntry(
-      label: 'Girar todo o texto em 270°',
-      description: pending,
-      enabled: false,
-    ),
-  ];
-}
-
 void _autoFit(OfficeWordController c, ops.OfficeTableAutoFit mode) {
   final state = c.activeView.state;
   final map = OfficeTableMap.at(state.doc, state.selection.from);
@@ -471,12 +440,14 @@ DomElement _cellAlignmentGroup(RibbonContext ctx) {
           final word = cell.node.attrs['word'];
           final v = (presentation is Map ? presentation['verticalAlign'] : null) ??
               (word is Map ? word['vAlign'] : null) ?? 'top';
-          if ((v == 'middle' ? 'center' : v) != vertical) selected = false;
+          final (expectedVertical, expectedHorizontal) = ops.cellLogicalAlignment(
+              vertical, horizontal, word is Map ? word['textDirection'] : null);
+          if ((v == 'middle' ? 'center' : v) != expectedVertical) selected = false;
           cell.node.descendants((node, pos, parent, index) {
             if (!node.isTextblock) return true;
             final style = node.attrs['style'];
             final h = (style is Map ? style['align'] : null) ?? node.attrs['align'] ?? 'left';
-            if (h != horizontal) selected = false;
+            if (h != expectedHorizontal) selected = false;
             return false;
           });
         }
@@ -489,8 +460,18 @@ DomElement _cellAlignmentGroup(RibbonContext ctx) {
     grid.append(button);
   }
   final extras = kit.el('div', 'dq-office-cell-align-extras');
-  extras.append(menuButton(c, 'Direção do Texto', 'Direção do Texto',
-      'table:textdirection', _textDirectionEntries));
+  extras.append(kit.button('Direção do Texto', 'Direção do Texto', () {
+    c.syncSelection();
+    final scope = ops.tableFormatScope(c.activeView.state);
+    if (scope == null || scope.cells.isEmpty) return;
+    final word = scope.cells.first.node.attrs['word'];
+    final current = word is Map ? word['textDirection'] : null;
+    final next = switch (current) { 'tbRl' => 'btLr', 'btLr' => 'lrTb', _ => 'tbRl' };
+    if (ops.setCellTextDirection(c.activeView.state, c.dispatch, next)) {
+      c.dispatch(closeHistory(c.activeView.state.tr));
+      c.activeView.focus();
+    }
+  }, extraClass: 'dq-office-btn-labeled'));
   extras.append(kit.button('Margens da Célula', 'Margens internas da célula (w:tcMar)', () {
     c.syncSelection();
     openTablePropertiesDialog(c, initialGroup: officeCellTab);

@@ -736,6 +736,9 @@ class TableCellBorders {
 /// tabela e de parágrafo divergem em silêncio.
 typedef BlockBorders = TableCellBorders;
 
+/// Orientation of the local text coordinate system inside a physical cell.
+enum TableCellTextDirection { horizontal, clockwise, counterclockwise }
+
 /// Célula composta: blocos internos com posição relativa ao topo da célula.
 class TableCellBox {
   const TableCellBox({
@@ -760,6 +763,8 @@ class TableCellBox {
     this.backgroundColor,
     this.verticalAlign = TableCellVerticalAlign.top,
     this.contentOffsetTwips = 0,
+    this.textDirection = TableCellTextDirection.horizontal,
+    this.textFlowWidthTwips = 0,
     this.borders = const TableCellBorders(),
     this.marginTopTwips = 60,
     this.marginRightTwips = 60,
@@ -817,6 +822,16 @@ class TableCellBox {
   /// Deslocamento adicional do conteúdo depois de conhecida a altura final
   /// da linha/mesclagem (0/top, metade/center, total/bottom).
   final int contentOffsetTwips;
+  final TableCellTextDirection textDirection;
+  /// Width in local text coordinates (physical height for rotated cells).
+  final int textFlowWidthTwips;
+  int get textLayoutWidthTwips => textDirection == TableCellTextDirection.horizontal
+      ? widthTwips : textFlowWidthTwips;
+  int get textMarginLeftTwips => switch (textDirection) {
+    TableCellTextDirection.clockwise => marginTopTwips,
+    TableCellTextDirection.counterclockwise => marginBottomTwips,
+    TableCellTextDirection.horizontal => marginLeftTwips,
+  };
   final TableCellBorders borders;
 
   /// Margens internas Word (`tblCellMar`, sobrescritas por `tcMar`).
@@ -847,6 +862,8 @@ class TableCellBox {
         backgroundColor: backgroundColor,
         verticalAlign: verticalAlign,
         contentOffsetTwips: contentOffsetTwips,
+        textDirection: textDirection,
+        textFlowWidthTwips: textFlowWidthTwips,
         borders: borders,
         marginTopTwips: marginTopTwips,
         marginRightTwips: marginRightTwips,

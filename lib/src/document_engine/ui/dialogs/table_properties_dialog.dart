@@ -1,16 +1,9 @@
 /// O diálogo "Propriedades da Tabela" do Word, nas quatro abas dele:
 /// Tabela, Linha, Coluna e Célula.
 ///
-/// **O que NÃO está aqui e por quê.** O Word oferece, nas mesmas abas,
-/// alinhamento da tabela na página, recuo à esquerda, quebra automática de
-/// texto ao redor e direção do texto na célula. Nenhum dos quatro é lido em
-/// `lib/src/document_engine/layout/`: o compositor posiciona toda tabela na
-/// borda esquerda da área útil (`layout_composer.dart:3639-3660`, onde o x da
-/// primeira coluna vem só de `gridBefore`/`widthBefore`), não tem fluxo de
-/// texto ao redor de bloco, e escreve todo run na horizontal. Um campo que
-/// gravasse `w:jc`, `w:tblInd` ou `w:textDirection` seria uma caixinha que
-/// não muda um pixel — e mentiria também no DOCX, porque o arquivo passaria
-/// a dizer algo que a tela nunca mostrou.
+/// Quebra automática de texto ao redor da tabela ainda não é exposta neste
+/// diálogo. A direção do texto é controlada pelo grupo Alinhamento da faixa;
+/// a geometria local girada é compartilhada pelo compositor, DOM e PDF.
 ///
 /// O que está aqui é honrado ponta a ponta; a lista com o `arquivo:linha` de
 /// cada leitura está em `table_ops.applyTableProperties`.

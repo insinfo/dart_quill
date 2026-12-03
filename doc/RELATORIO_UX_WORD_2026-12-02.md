@@ -2644,6 +2644,38 @@ Seis regressões cobrem `lrTb`, `tbRl`, `btLr`, `lrTbV`, `tbRlV` e `tbLrV`, veri
 - Validar cursor, seleção, clique, edição, IME e navegação dentro do conteúdo girado.
 - Só então habilitar o comando contextual, com histórico, estado e comportamento comparados ao Word.
 
+## Rodada 89 — texto girado nas células, edição e PDF
+
+### UX-201 — Direção do Texto não desenhava nem editava o conteúdo vertical
+
+A preservação do DOCX da rodada 88 foi ligada ao compositor, à tela e ao PDF. O comando **Tabela Layout → Alinhamento → Direção do Texto** agora alterna horizontal, 90° e 270° nas células selecionadas. A alteração pertence ao histórico e preserva o texto e a seleção. O painel recolhido da faixa permanece aberto após girar, conforme observado no Word.
+
+O grafo de páginas passa a representar a orientação e a extensão local do texto. A composição troca os eixos das margens, mede as linhas pela altura disponível e considera a espessura do texto no AutoAjuste. Tela e PDF aplicam a mesma transformação, com recorte físico da célula; bordas e fundo permanecem no lugar. Os nove comandos de alinhamento são convertidos para os eixos locais: superior direito, por exemplo, continua indicando a posição física superior direita, inclusive com conteúdo girado.
+
+O teste manual encontrou outro defeito: apenas girar o DOM deixava as setas do navegador nos eixos horizontais. Na primeira versão, pressionar ↓ no texto a 90° saltou para a próxima célula. No Word, a mesma sequência avançou dentro do texto vertical. O editor agora move por grafemas no eixo vertical e procura a coluna visual adjacente no eixo horizontal. Shift estende a seleção; um emoji não é dividido ao avançar.
+
+### Verificações executadas
+
+- Importei a amostra reconstruída da rodada 88 no editor atualizado: uma célula a 90°, outra a 270° e outra horizontal.
+- Cliquei na primeira, pressionei ↓ e digitei `Z`: a inserção ficou na primeira célula (`!Sentido 9Z0 graus`). Desfiz; na segunda, ↑ e `Y` produziram `Sentido 27Y0 graus`, sem modificar a vizinha. Desfiz novamente.
+- Abri o grupo Alinhamento recolhido e percorri horizontal → 90° → 270° na segunda célula. O texto permaneceu editável e a opção de alinhamento ativo acompanhou a orientação.
+- Exportei o PDF pela própria interface, renderizei com Poppler e inspecionei a imagem. As orientações e posições corresponderam à tela. O sinal `!` encostado à borda da primeira célula decorre da margem superior zero da amostra; não houve perda de caracteres.
+- A regressão Chrome verifica seleção de várias células, ciclo completo, quatro alinhamentos físicos em ambas as rotações, desfazer/refazer, setas, seleção de emoji, digitação e exportação/reimportação DOCX.
+- Quatro regressões de layout verificam dimensões locais, AutoAjuste, altura natural, deslocamento de fragmentos e transformação/recorte do PDF.
+
+![Editor: texto a 90° e 270° com comando contextual](screenshots/ux-2026-12-02/texto-girado-celulas.png)
+![PDF exportado pela interface](screenshots/ux-2026-12-02/texto-girado-pdf.png)
+
+**1.243 testes passaram: 1.033 VM e 210 Chrome.** A seleção VM desta rodada também inclui os dois testes existentes de `pdf_writer_test.dart`; por isso, dois do aumento de contagem não são novos testes. Análise estática sem problemas. Logs: `/tmp/dq89_units.log`, `/tmp/dq89_browser.log`, `/tmp/dq89_analyze.log`. O teste de layout foi repetido após remover um campo intermediário não utilizado e acrescentar a asserção de recorte do PDF.
+
+A comparação do teclado foi realizada no Word instalado, com a amostra temporária; a inserção de teste foi desfeita antes de fechar. O documento recuperado do usuário não foi editado.
+
+### Diferenças que continuam abertas
+
+Esta rodada habilita os modos latinos horizontal/90°/270°; não conclui a paridade completa do comando. Os modos verticais asiáticos continuam preservados no DOCX, mas sem renderização específica. Os ícones dos nove alinhamentos ainda não giram como os do Word, e Direção do Texto ainda usa um botão textual.
+
+Linhas contendo células giradas ficam inteiras na paginação; divisão entre páginas, linhas maiores que uma página e quebras manuais dentro delas precisam de tratamento específico. A largura de composição é calculada antes de outras células ampliarem a altura final da linha, sem recomposição posterior. AutoAjuste com tabelas aninhadas dentro de células giradas também permanece incompleto. Não foram certificados IME, texto bidirecional, navegação com modificadores, transição nas extremidades, todas as combinações de mesclagem ou cópia de direção por HTML externo. Esses itens permanecem bugs/pendências de compatibilidade, não recursos concluídos.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

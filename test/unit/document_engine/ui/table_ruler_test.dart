@@ -320,20 +320,18 @@ void main() {
       expect(button.classes.contains('dq-office-btn-active'), isFalse);
     });
 
-    test('o menu Direção do Texto existe e está inteiro desabilitado', () {
+    test('Direção do Texto alterna 90, 270 e horizontal apenas na célula ativa', () {
       final target = mount(tableDoc(colWidths: [1500, 2500, 2000]));
       caretIn(target, 0, 0);
       openTableLayoutTab();
-
-      click(buttonTitled('Direção do Texto'));
-      final items = host.querySelectorAll('.dq-office-menu-item').toList();
-      expect(items, hasLength(3));
-      expect(
-          items.every(
-              (item) => item.classes.contains('dq-office-menu-item-disabled')),
-          isTrue,
-          reason: 'w:textDirection não é lido em layout/ — o item explica o '
-              'motivo em vez de gravar um atributo invisível');
+      final before = target.state.doc.textContent;
+      for (final direction in ['tbRl', 'btLr', 'lrTb']) {
+        click(buttonTitled('Direção do Texto'));
+        final map = OfficeTableMap.of(target.state.doc, tablePositionOf(target.state.doc));
+        expect(map.cellCovering(0, 0)!.node.attrs['word']['textDirection'], direction);
+        expect(map.cellCovering(0, 1)!.node.attrs['word'], isNull);
+        expect(target.state.doc.textContent, before);
+      }
     });
 
     test('AutoAjuste à Janela estica a tabela até a margem', () {

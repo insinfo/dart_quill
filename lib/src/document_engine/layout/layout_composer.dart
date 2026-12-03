@@ -3989,6 +3989,23 @@ extension _TableComposition on LayoutComposer {
       var minContent = 20;
       var maxContent = 20;
       final numbering = OfficeListCounter();
+      if (cell.textDirection != TableCellTextDirection.horizontal) {
+        final requested = rows[cell.rowIndex].heightTwips;
+        final inlineWidth = requested == null ? 1 << 26 :
+            math.max(400, requested - cell.marginTopTwips - cell.marginBottomTwips);
+        var cross = 0;
+        cell.node.content.forEach((block, offset, index) {
+          if (!block.isTextblock) return;
+          final style = _blockStyleOf(block, numbering.next(block));
+          final lines = _breakTableLines(block, inlineWidth, style, diagnostics,
+              honorRenderedPageBreaks: false);
+          cross += lines.fold<int>(0, (sum, line) => sum + line.heightTwips) +
+              style.spaceBeforeTwips + style.spaceAfterTwips;
+        });
+        require(minimum, cell.columnIndex, cell.columnSpan, cross + padding);
+        require(preferred, cell.columnIndex, cell.columnSpan, cross + padding);
+        continue;
+      }
       cell.node.content.forEach((block, offset, index) {
         if (block.type.name == 'table') {
           final nested = _composeTableRows(block, diagnostics,
@@ -4141,6 +4158,11 @@ extension _TableComposition on LayoutComposer {
               cellMap?['vertical-align'] ??
               word?['vAlign'] ??
               _cssValue(cellMap?['style'], 'vertical-align')),
+          textDirection: switch (word?['textDirection']) {
+            'tbRl' => TableCellTextDirection.clockwise,
+            'btLr' => TableCellTextDirection.counterclockwise,
+            _ => TableCellTextDirection.horizontal,
+          },
           borderMap: _map(word?['borders']),
           marginTopTwips: _wordMarginTwips(cellMargins?['top'], tableMarginTop),
           marginRightTwips:
@@ -4259,9 +4281,40 @@ extension _TableComposition on LayoutComposer {
             endColumn < columnX.length ? endColumn : columnX.length - 1;
         cell.xTwips = columnX[cell.columnIndex];
         cell.widthTwips = columnX[safeEnd] - cell.xTwips;
-        final innerWidth =
-            cell.widthTwips - cell.marginLeftTwips - cell.marginRightTwips;
-        var y = cell.marginTopTwips;
+        final rotated = cell.textDirection != TableCellTextDirection.horizontal;
+        final clockwise = cell.textDirection == TableCellTextDirection.clockwise;
+        final marginLeft = rotated
+            ? (clockwise ? cell.marginTopTwips : cell.marginBottomTwips) : cell.marginLeftTwips;
+        final marginRight = rotated
+            ? (clockwise ? cell.marginBottomTwips : cell.marginTopTwips) : cell.marginRightTwips;
+        final marginTop = rotated
+            ? (clockwise ? cell.marginRightTwips : cell.marginLeftTwips) : cell.marginTopTwips;
+        final marginBottom = rotated
+            ? (clockwise ? cell.marginLeftTwips : cell.marginRightTwips) : cell.marginBottomTwips;
+        var flowWidth = cell.widthTwips;
+        if (rotated) {
+          var requested = 0;
+          for (var r = row.rowIndex;
+              r < _boundedRowEnd(rowSpecs, row.rowIndex, cell.rowSpan); r++) {
+            requested += rowSpecs[r].heightTwips ?? 0;
+          }
+          // An unconstrained vertical cell grows along the text's inline axis.
+          var natural = _lineHeightTwips(baseFontFamily, baseFontSizePt);
+          final numbering = OfficeListCounter();
+          cell.node.content.forEach((block, _, __) {
+            if (!block.isTextblock) return;
+            final style = _blockStyleOf(block, numbering.next(block));
+            for (final line in _breakTableLines(block, 1 << 26, style, diagnostics,
+                honorRenderedPageBreaks: false)) {
+              natural = math.max(natural, line.widthTwips +
+                  math.max(0, style.indentTwips + style.rightIndentTwips));
+            }
+          });
+          flowWidth = requested > 0 ? requested :
+              math.min(availableTwips, natural + marginLeft + marginRight);
+        }
+        final innerWidth = flowWidth - marginLeft - marginRight;
+        var y = marginTop;
         int? previousAfterTwips;
         final cellListCounter = OfficeListCounter();
         cell.node.content.forEach((inner, innerOffset, innerIndex) {
@@ -4348,12 +4401,12 @@ extension _TableComposition on LayoutComposer {
             lines: lines,
             yTwips: y,
             heightTwips: blockHeight,
-            indentTwips: cell.marginLeftTwips + flow.textIndentTwips,
-            rightIndentTwips: cell.marginRightTwips + style.rightIndentTwips,
+            indentTwips: marginLeft + flow.textIndentTwips,
+            rightIndentTwips: marginRight + style.rightIndentTwips,
             align: style.align,
             marker: style.marker,
             markerPositionTwips:
-                cell.marginLeftTwips + flow.markerPositionTwips,
+                marginLeft + flow.markerPositionTwips,
             markerStyle: style.marker == null ? null : _markerStyleOf(style),
             widowControl: style.widowControl,
             spaceBeforeTwips: before,
@@ -4364,7 +4417,8 @@ extension _TableComposition on LayoutComposer {
           y += blockHeight;
           previousAfterTwips = style.spaceAfterTwips;
         });
-        cell.contentHeightTwips = y + cell.marginBottomTwips;
+        cell.localContentHeightTwips = y + marginBottom;
+        cell.contentHeightTwips = rotated ? flowWidth : cell.localContentHeightTwips;
         if (!cell.isMergeContinuation &&
             cell.rowSpan == 1 &&
             cell.contentHeightTwips > contentRowHeight) {
@@ -4423,9 +4477,9 @@ extension _TableComposition on LayoutComposer {
         if (cell.isMergeContinuation) {
           cellHeight = row.resolvedHeightTwips;
         }
-        final free = cellHeight > cell.contentHeightTwips
-            ? cellHeight - cell.contentHeightTwips
-            : 0;
+        final rotated = cell.textDirection != TableCellTextDirection.horizontal;
+        final crossExtent = rotated ? cell.widthTwips : cellHeight;
+        final free = math.max(0, crossExtent - cell.localContentHeightTwips);
         final contentOffset = switch (cell.verticalAlign) {
           TableCellVerticalAlign.center => free ~/ 2,
           TableCellVerticalAlign.bottom => free,
@@ -4453,6 +4507,8 @@ extension _TableComposition on LayoutComposer {
           backgroundColor: cell.backgroundColor,
           verticalAlign: cell.verticalAlign,
           contentOffsetTwips: contentOffset,
+          textDirection: cell.textDirection,
+          textFlowWidthTwips: rotated ? cellHeight : 0,
           marginTopTwips: cell.marginTopTwips,
           marginRightTwips: cell.marginRightTwips,
           marginBottomTwips: cell.marginBottomTwips,
@@ -4496,7 +4552,8 @@ extension _TableComposition on LayoutComposer {
         availableTwips <= 0 ||
         availableTwips >= row.heightTwips ||
         row.cells
-            .any((cell) => cell.rowSpan != 1 || cell.isMergeContinuation)) {
+            .any((cell) => cell.rowSpan != 1 || cell.isMergeContinuation ||
+                cell.textDirection != TableCellTextDirection.horizontal)) {
       return null;
     }
 
@@ -4926,6 +4983,8 @@ extension _TableComposition on LayoutComposer {
         backgroundColor: cell.backgroundColor,
         verticalAlign: cell.verticalAlign,
         contentOffsetTwips: 0,
+        textDirection: cell.textDirection,
+        textFlowWidthTwips: cell.textFlowWidthTwips,
         borders: cell.borders,
         marginTopTwips: marginTopTwips,
         marginRightTwips: cell.marginRightTwips,
@@ -5311,6 +5370,7 @@ class _TableCellSpec {
     required this.vMerge,
     required this.backgroundColor,
     required this.verticalAlign,
+    required this.textDirection,
     required this.borderMap,
     required this.marginTopTwips,
     required this.marginRightTwips,
@@ -5329,6 +5389,8 @@ class _TableCellSpec {
   final String? vMerge;
   final String? backgroundColor;
   final TableCellVerticalAlign verticalAlign;
+  final TableCellTextDirection textDirection;
+  int localContentHeightTwips = 0;
   final Map? borderMap;
   late TableCellBorders borders;
   int marginTopTwips;

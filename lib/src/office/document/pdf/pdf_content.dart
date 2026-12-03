@@ -79,6 +79,34 @@ class PdfContentBuilder {
     }
   }
 
+  /// Paint a local top-left coordinate system through an affine transform.
+  /// Conjugating with the PDF Y flip keeps text, images and borders together.
+  void transformed({required double a, required double b, required double c,
+      required double d, required double e, required double f,
+      ({double x, double y, double width, double height})? clip,
+      required void Function() paint}) {
+    _ops.writeln('q');
+    if (clip != null) {
+      _ops.writeln('${_n(_x(clip.x))} ${_n(_y(clip.y + clip.height))} '
+          '${_n(clip.width * k)} ${_n(clip.height * k)} re W n');
+    }
+    _ops.writeln('${_n(a)} ${_n(-b)} ${_n(-c)} ${_n(d)} '
+        '${_n(c * pageHeightPt + e * k)} '
+        '${_n(pageHeightPt * (1 - d) - f * k)} cm');
+    try {
+      paint();
+    } finally {
+      _ops.writeln('Q');
+      // Q restored the graphics state from before paint, not its cached tail.
+      _fillColor = null;
+      _strokeColor = null;
+      _lineWidth = null;
+      _dashed = true;
+      _characterSpacingPt = double.nan;
+      _wordSpacingPt = double.nan;
+    }
+  }
+
   /// Texto na baseline ([x],[baselineY]) em px do canvas. [fontResource] é o
   /// nome do recurso (`/F1`), [sizePx] o tamanho em px sem zoom já aplicado ao
   /// k... isto é: o tamanho em px do canvas (com zoom), convertido aqui.

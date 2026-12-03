@@ -467,16 +467,33 @@ class PageGraphDomRenderer {
             'height:${_n(_px(cell.heightTwips) + top + bottom)}px;'
             'box-sizing:border-box;${_bordersCss(cell.borders)}');
         cellElement.append(borderLayer);
+        var textLayer = cellElement;
+        if (cell.textDirection != TableCellTextDirection.horizontal) {
+          textLayer = document.createElement('div');
+          textLayer.classes.add('$officeCssPrefix-cell-text-rotated');
+          final clockwise = cell.textDirection == TableCellTextDirection.clockwise;
+          final matrix = clockwise
+              ? 'matrix(0,1,-1,0,${_n(_px(cell.widthTwips))},0)'
+              : 'matrix(0,-1,1,0,0,${_n(_px(cell.heightTwips))})';
+          textLayer.setAttribute('style', 'position:absolute;left:0;top:0;'
+              'width:${_n(_px(cell.textLayoutWidthTwips))}px;'
+              'height:${_n(_px(cell.widthTwips))}px;'
+              'transform-origin:0 0;transform:$matrix;');
+          final clip = document.createElement('div');
+          clip.setAttribute('style', 'position:absolute;inset:0;overflow:hidden;');
+          clip.append(textLayer);
+          cellElement.append(clip);
+        }
         for (final content in cell.fragments) {
           if (content is TableFragment) {
-            cellElement.append(_renderTable(content,
-                leftOffsetTwips: cell.marginLeftTwips,
+            textLayer.append(_renderTable(content,
+                leftOffsetTwips: cell.textMarginLeftTwips,
                 topOffsetTwips: cell.contentOffsetTwips,
                 projectedCopy: projectedCopy || row.isRepeatedHeader));
             continue;
           }
-          cellElement.append(_renderBlock(content as BlockFragment,
-              availableTwips: cell.widthTwips,
+          textLayer.append(_renderBlock(content as BlockFragment,
+              availableTwips: cell.textLayoutWidthTwips,
               withMarker: true,
               topOffsetTwips: cell.contentOffsetTwips,
               projectedCopy: projectedCopy || row.isRepeatedHeader));

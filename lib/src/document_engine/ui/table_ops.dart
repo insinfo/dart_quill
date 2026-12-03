@@ -1094,6 +1094,30 @@ bool setCellVerticalAlign(
   return applyTableProperties(state, dispatch, cellVerticalAlign: value);
 }
 
+/// Apply the cell flow direction as one undoable formatting operation.
+bool setCellTextDirection(EditorState state,
+    void Function(Transaction) dispatch, String direction) {
+  if (!const ['lrTb', 'tbRl', 'btLr'].contains(direction)) return false;
+  final scope = tableFormatScope(state);
+  if (scope == null) return false;
+  final patch = _TablePatch();
+  for (final cell in scope.cells) {
+    patch.mapOf(cell.pos, cell.node, 'word')['textDirection'] = direction;
+  }
+  return patch.commit(state, (tr) => dispatch(closeHistory(tr)));
+}
+
+/// Translate physical cell positions into the local axes of rotated text.
+(String, String) cellLogicalAlignment(String vertical, String horizontal, dynamic direction) {
+  if (direction == 'tbRl') return (
+    {'left': 'bottom', 'center': 'center', 'right': 'top'}[horizontal]!,
+    {'top': 'left', 'center': 'center', 'bottom': 'right'}[vertical]!);
+  if (direction == 'btLr') return (
+    {'left': 'top', 'center': 'center', 'right': 'bottom'}[horizontal]!,
+    {'top': 'right', 'center': 'center', 'bottom': 'left'}[vertical]!);
+  return (vertical, horizontal);
+}
+
 /// Word's nine cell positions set vertical cell alignment and paragraph
 /// alignment together. Patch all selected cells in one history event, retaining
 /// paragraph styles/marks and the structural selection for repeated commands.
@@ -1105,12 +1129,15 @@ bool setCellContentAlignment(EditorState state,
   if (scope == null) return false;
   final patch = _TablePatch();
   for (final cell in scope.cells) {
-    _patchCellVerticalAlign(patch, cell, vertical);
+    final word = cell.node.attrs['word'];
+    final (localVertical, localHorizontal) = cellLogicalAlignment(vertical, horizontal,
+        word is Map ? word['textDirection'] : null);
+    _patchCellVerticalAlign(patch, cell, localVertical);
     cell.node.descendants((node, offset, parent, index) {
       if (!node.isTextblock) return true;
       final pos = cell.pos + 1 + offset;
-      patch.attrsOf(pos, node)['align'] = horizontal;
-      patch.mapOf(pos, node, 'style')['align'] = horizontal;
+      patch.attrsOf(pos, node)['align'] = localHorizontal;
+      patch.mapOf(pos, node, 'style')['align'] = localHorizontal;
       return false;
     });
   }

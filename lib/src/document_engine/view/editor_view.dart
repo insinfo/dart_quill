@@ -1006,7 +1006,8 @@ class OfficeEditorView {
       return;
     }
     syncSelectionFromDom();
-    if (_handleDocumentBoundaryKey(event) || _handleParagraphKey(event) ||
+    if (_handleRotatedCellArrow(event) ||
+        _handleDocumentBoundaryKey(event) || _handleParagraphKey(event) ||
         _handlePageArrow(event) || _handlePageKey(event) ||
         _handleWordArrow(event)) {
       event.preventDefault();
@@ -1146,6 +1147,81 @@ class OfficeEditorView {
     dispatch(_state.tr..setSelection(next));
     focus();
     _revealSelectionHead();
+    return true;
+  }
+
+  /// CSS transforms do not rotate the browser's keyboard navigation axes.
+  /// Along the rotated inline axis, move by graphemes in model order. Across
+  /// it, choose a caret on the nearest visual column at the same screen Y.
+  bool _handleRotatedCellArrow(DomKeyboardEvent event) {
+    if (event.ctrlKey || event.metaKey || event.altKey ||
+        !const {'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'}.contains(event.key)) return false;
+    final selection = _state.selection;
+    if (selection is! TextSelection) return false;
+    final head = selection.headRes;
+    var depth = head.depth;
+    while (depth > 0 && head.node(depth).type.name != 'tableCell') depth--;
+    if (depth == 0) return false;
+    final cell = head.node(depth);
+    final word = cell.attrs['word'];
+    final direction = word is Map ? word['textDirection'] : null;
+    if (direction != 'tbRl' && direction != 'btLr') return false;
+    final positions = <int>[];
+    cell.descendants((node, offset, parent, index) {
+      if (!node.isTextblock) return true;
+      final start = head.start(depth) + offset + 1;
+      positions.add(start);
+      var consumed = 0;
+      for (final character in node.textBetween(0, node.content.size,
+          leafText: (_) => '\uFFFC').characters) {
+        consumed += character.length;
+        positions.add(start + consumed);
+      }
+      return false;
+    });
+    int? destination;
+    if (event.key == 'ArrowUp' || event.key == 'ArrowDown') {
+      final forward = (event.key == 'ArrowDown') == (direction == 'tbRl');
+      if (!selection.empty && !event.shiftKey) {
+        destination = forward ? selection.to : selection.from;
+      } else {
+        for (final pos in forward ? positions : positions.reversed) {
+          if (forward ? pos > selection.head : pos < selection.head) {
+            destination = pos;
+            break;
+          }
+        }
+      }
+    } else {
+      Map<String, dynamic>? bounds(int pos) {
+        final location = _selectionDomPosition(pos);
+        return location == null ? null : _adapter.getRangeBounds(
+            location.node, location.offset, location.node, location.offset);
+      }
+      final origin = bounds(selection.head);
+      if (origin != null) {
+        double center(Map<String, dynamic> rect, String start, String size) =>
+            (rect[start] as num).toDouble() + (rect[size] as num).toDouble() / 2;
+        final x = center(origin, 'left', 'width');
+        final y = center(origin, 'top', 'height');
+        var best = double.infinity;
+        for (final pos in positions) {
+          final rect = bounds(pos);
+          if (rect == null) continue;
+          final delta = (center(rect, 'left', 'width') - x) *
+              (event.key == 'ArrowRight' ? 1 : -1);
+          if (delta < 2) continue;
+          final score = delta * 10000 + (center(rect, 'top', 'height') - y).abs();
+          if (score < best) { best = score; destination = pos; }
+        }
+      }
+    }
+    if (destination != null) {
+      dispatch(_state.tr..setSelection(TextSelection.create(_state.doc,
+          event.shiftKey ? selection.anchor : destination, destination)));
+      focus();
+      _revealSelectionHead();
+    }
     return true;
   }
 
