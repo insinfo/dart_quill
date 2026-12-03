@@ -629,6 +629,85 @@ void main() {
     expect(firstStyle().fontSize, '24px');
   });
 
+  test('opções de estilo da tabela atualizam aparência, histórico e DOCX', () async {
+    mount();
+    nativeHost.style.width = '1400px';
+    final codec = OfficeDocxCodec(schema:schema);
+    final bytes = conditionalTableTextFixture();
+    final snapshot = codec.import(bytes).snapshot;
+    editor.openDocument(PMNode.fromJSON(schema,snapshot.body),sourceDocxBytes:bytes,sourceMap:snapshot.sourceMap);
+    editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc,4)));
+    web.HTMLInputElement check(String option) => nativeHost.querySelector('[data-table-style-option="$option"]')! as web.HTMLInputElement;
+    final defaults = {'headerRow':true,'totalRow':false,'firstColumn':true,'lastColumn':false,'bandedRows':true,'bandedColumns':false};
+    for(final entry in defaults.entries) expect(check(entry.key).checked,entry.value);
+    web.Element cell(int index) => nativeHost.querySelectorAll('.dq-office-table-cell').item(index)! as web.Element;
+    check('headerRow').click();
+    expect(check('headerRow').checked,false);
+    expect(web.window.getComputedStyle(cell(0).querySelector('.dq-office-run')!).fontSize,'18.67px');
+    expect(web.window.getComputedStyle(cell(1)).backgroundColor,'rgb(217, 226, 243)');
+    check('bandedRows').click();
+    expect(web.window.getComputedStyle(cell(1)).backgroundColor,'rgb(255, 255, 255)');
+    expect(web.window.getComputedStyle(cell(11)).backgroundColor,'rgb(255, 255, 0)');
+    editor.runCommand('undo');
+    expect(check('bandedRows').checked,true);
+    expect(check('headerRow').checked,false);
+    editor.runCommand('undo');
+    expect(check('headerRow').checked,true);
+    editor.runCommand('redo');
+    for(final entry in defaults.entries) {
+      if(check(entry.key).checked) check(entry.key).click();
+    }
+    final saved=await editor.exportDocxAsync();
+    final reopened=codec.import(saved).snapshot;
+    editor.openDocument(PMNode.fromJSON(schema,reopened.body),sourceDocxBytes:saved,sourceMap:reopened.sourceMap);
+    editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc,4)));
+    for(final option in defaults.keys) expect(check(option).checked,false);
+  });
+
+  for(final box in [false,true]) {
+    test('opções de estilo da tabela atuam no ${box ? 'texto da caixa' : 'cabeçalho'}', () {
+      mount(paragraphs:1);
+      nativeHost.style.width='1400px';
+      final codec=OfficeDocxCodec(schema:schema);
+      final content=PMNode.fromJSON(schema,codec.import(conditionalTableTextFixture()).snapshot.body);
+      if(box) { insertTextBox(editor); } else { editor.headerFooter.enter(header:true,pageIndex:0); }
+      final view=editor.activeView;
+      view.dispatch(view.state.tr..replaceWith(0,view.state.doc.content.size,content.content));
+      view.dispatch(view.state.tr..setSelection(TextSelection.create(view.state.doc,4)));
+      final check=nativeHost.querySelector('[data-table-style-option="headerRow"]')! as web.HTMLInputElement;
+      expect(check.checked,true);
+      check.click();
+      expect(view.state.doc.firstChild!.firstChild!.firstChild!.firstChild!.attrs['style']['sizePt'],14);
+      expect(check.checked,false);
+      expect(editor.state.doc.textContent,contains('alfa beta'));
+    });
+  }
+
+  test('opções de estilo continuam acessíveis na faixa compacta e de uma linha', () async {
+    mount();
+    final codec=OfficeDocxCodec(schema:schema);
+    editor.openDocument(PMNode.fromJSON(schema,codec.import(conditionalTableTextFixture()).snapshot.body));
+    editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc,4)));
+    for(final single in [false,true]) {
+      nativeHost.style.width=single ? '1400px' : '560px';
+      if(single) ribbonOption('Faixa de uma linha');
+      await Future<void>.delayed(const Duration(milliseconds:80));
+      final trigger=nativeHost.querySelector('[title="Expandir Opções de Estilo da Tabela"]')! as web.HTMLElement;
+      expect(trigger.getBoundingClientRect().height,greaterThan(0));
+      trigger.click();
+      final panel=nativeHost.querySelector('.dq-office-ribbon-group-panel')!;
+      expect(panel.querySelectorAll('input[type="checkbox"]').length,6);
+      final check=panel.querySelector('[data-table-style-option="headerRow"]')! as web.HTMLInputElement;
+      final before=check.checked;
+      check.click();
+      expect(check.checked,!before);
+      check.focus();
+      expect(key('Escape').defaultPrevented,true);
+      expect(nativeHost.querySelector('.dq-office-ribbon-group-panel'),isNull);
+      expect(web.document.activeElement,trigger);
+    }
+  });
+
   test('inserir linha atualiza tipografia herdada, digitação e histórico', () async {
     mount();
     final codec = OfficeDocxCodec(schema: schema);

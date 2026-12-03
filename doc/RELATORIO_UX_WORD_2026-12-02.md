@@ -3025,6 +3025,32 @@ O novo teste VM cobre altura mínima/exata, largura, identidades novas, cursor, 
 
 A cópia de formatação direta de parágrafos ao acrescentar linhas ainda precisa de comparação própria com o Word. Também permanecem as pendências de inserção sobre mesclagens/seleção de várias linhas e da galeria de estilos. Esta rodada fecha a pendência de altura por Tab registrada na rodada 101, sem declarar esses outros fluxos concluídos.
 
+## Rodada 103 — seis opções de estilo na aba Design da Tabela
+
+### UX-215 — opções de aparência ausentes da faixa contextual
+
+A aba do editor oferecia sombreamento e bordas, mas faltavam as seis opções presentes no Word: **Linha de Cabeçalho, Linha de Totais, Primeira Coluna, Última Coluna, Linhas em Tiras e Colunas em Tiras**. Implementei as seis caixas de seleção em duas colunas e três linhas, com estado ligado à tabela ativa. Os controles atuam também em tabelas no cabeçalho e no texto de uma caixa.
+
+No Word para macOS, desmarquei Linha de Cabeçalho e depois Linhas em Tiras no DOCX de referência. O primeiro comando retirou a aparência de cabeçalho e mudou a tipografia; o segundo retirou as faixas alternadas. A primeira coluna verde e a célula amarela com formatação direta permaneceram. Repeti as mesmas ações no navegador e conferi esses resultados. Linha de Totais controla a aparência da última linha; não insere uma linha nem calcula valores. Linha de Cabeçalho controla a aparência da primeira linha e permanece independente da opção de repetir o cabeçalho na impressão.
+
+As opções alteram `tblLook` da tabela inteira, sincronizando máscara e booleanos explícitos e preservando atributos/bits desconhecidos. A mudança não grava a aparência herdada como formatação direta. Cada alternância tem sua própria etapa de desfazer e preserva a seleção. Os controles refletem desfazer/refazer e o estado após reabrir o DOCX.
+
+### Responsividade e teclado
+
+O grupo se recolhe quando falta largura e permanece recolhido na faixa de uma linha. O painel oferece as mesmas seis caixas, sem cortar as linhas inferiores. No navegador, Espaço alternou o cabeçalho na faixa normal e no painel; Escape fechou o painel e devolveu o foco ao botão do grupo. O teste automático cobre largura de 560 px e faixa de uma linha em 1.400 px.
+
+- [Word com Linha de Cabeçalho desmarcada](screenshots/ux-2026-12-02/word-opcoes-estilo-sem-cabecalho.png).
+- [Mesmo estado no editor](screenshots/ux-2026-12-02/editor-opcoes-estilo-sem-cabecalho.png).
+- [Opções no painel da faixa de uma linha](screenshots/ux-2026-12-02/editor-opcoes-estilo-faixa-unica.png).
+
+### Validação e limites
+
+Três testes VM novos cobrem as seis flags, inversão das flags de faixas, precedência dos booleanos explícitos, XML opcional inválido, seleção de células, preservação da configuração de repetição de cabeçalho, efeitos visuais/textuais, formatação direta, histórico e exportação sem alterar `styles.xml`. Quatro testes Chrome novos cobrem os controles no corpo, no cabeçalho e na caixa de texto, aparência computada, reabertura, estados de checkbox e painel responsivo com Escape.
+
+**1.321 testes distintos passaram: 1.093 VM (`layout`, `office`, `ui` e `view/editor_view_test.dart`) e 228 Chrome nas três suítes do editor, executadas serialmente.** Análise estática de `lib`, `test` e `example/office_editor` sem problemas. A verificação de ícones confirmou 131 classes e os assets de fonte/CSS/atribuição. Logs: `/tmp/dq103_units.log`, `/tmp/dq103_browser.log`, `/tmp/dq103_chrome_focused.log`, `/tmp/dq103_regions.log` e `/tmp/dq103_analyze.log`.
+
+Esta rodada entrega as opções de aparência do estilo já associado à tabela. A **galeria para escolher/trocar estilos de tabela continua pendente**, assim como a validação completa de temas e dos contextos de estilos copiados entre tabelas. Em uma tabela cujo estilo não define determinada região, ligar a opção pode não alterar sua aparência, como ocorre com uma opção sem propriedades aplicáveis. A paridade completa não está demonstrada. A amostra do Word foi fechada sem salvar; a faixa do navegador voltou ao modo clássico antes de encerrar a aba de teste.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

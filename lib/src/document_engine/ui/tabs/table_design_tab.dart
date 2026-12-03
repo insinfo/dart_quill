@@ -1,10 +1,8 @@
 /// Aba contextual "Design da Tabela" — a APARÊNCIA das células: bordas e
 /// sombreamento.
 ///
-/// A galeria depende ainda do catálogo e da cascata de texto dos estilos.
-/// O compositor já resolve sombreamento, bordas e propriedades de célula
-/// dos estilos importados, inclusive regiões condicionais; ainda não resolve
-/// `pPr`/`rPr` de `tblStylePr`. Não oferecer estilos parcialmente aplicados.
+/// As opções controlam as regiões do estilo importado, inclusive a tipografia.
+/// A galeria de escolha de estilos ainda depende do catálogo de tabelas.
 ///
 /// O que está aqui é honrado ponta a ponta: as bordas viram `w:tcBorders`
 /// e o sombreamento vira `w:shd` na exportação, e os dois são lidos pelo
@@ -12,6 +10,8 @@
 library;
 
 import '../../../platform/dom.dart';
+import '../../office/table_style.dart';
+import '../table_map.dart';
 import '../ribbon.dart';
 import '../menu.dart';
 import '../table_border_pen.dart';
@@ -33,6 +33,7 @@ List<DomElement> buildTableDesignTab(RibbonContext ctx) {
   final pen = officeTableBorderPen(c);
 
   return [
+    buildTableStyleOptions(ctx),
     kit.group('Sombreamento', [
       kit.row([
         buildCellShadingButton(ctx),
@@ -70,6 +71,63 @@ List<DomElement> buildTableDesignTab(RibbonContext ctx) {
       ]),
     ]),
   ];
+}
+
+/// The six appearance flags are independent from repeating a print header.
+DomElement buildTableStyleOptions(RibbonContext ctx) {
+  final c = ctx.controller;
+  final kit = ctx.kit;
+  DomElement check(String label, OfficeTableStyleOption option) {
+    final wrap =
+        kit.el('label', 'dq-office-view-check dq-office-table-style-check');
+    final input = kit.el('input', '');
+    input.setAttribute('type', 'checkbox');
+    input.setAttribute('data-table-style-option', option.name);
+    input.setAttribute('aria-label', label);
+    void refresh() {
+      final table = OfficeTableMap.at(
+              c.activeView.state.doc, c.activeView.state.selection.from)
+          ?.table;
+      final word = table?.attrs['word'];
+      input.checked = OfficeTableStyle(
+              const {}, word is Map ? word['tableLookXml'] as String? : null)
+          .optionEnabled(option);
+      if (table == null) {
+        input.setAttribute('disabled', 'disabled');
+      } else {
+        input.removeAttribute('disabled');
+      }
+    }
+
+    input.addEventListener('change', (_) {
+      final enabled = input.checked;
+      c.syncSelection();
+      ops.setTableStyleOption(c.activeView.state, c.dispatch, option, enabled);
+      refresh();
+    });
+    wrap.append(input);
+    wrap.appendText(label);
+    ctx.registerRefresh(refresh);
+    refresh();
+    return wrap;
+  }
+
+  final group = kit.group('Opções de Estilo da Tabela', [
+    kit.row([
+      check('Linha de Cabeçalho', OfficeTableStyleOption.headerRow),
+      check('Primeira Coluna', OfficeTableStyleOption.firstColumn)
+    ]),
+    kit.row([
+      check('Linha de Totais', OfficeTableStyleOption.totalRow),
+      check('Última Coluna', OfficeTableStyleOption.lastColumn)
+    ]),
+    kit.row([
+      check('Linhas em Tiras', OfficeTableStyleOption.bandedRows),
+      check('Colunas em Tiras', OfficeTableStyleOption.bandedColumns)
+    ]),
+  ]);
+  group.setAttribute('data-single-line-collapse', 'true');
+  return group;
 }
 
 /// Botão de sombreamento com paleta.
@@ -227,6 +285,7 @@ DomElement buildBorderPenControls(RibbonContext ctx) {
     painter.setAttribute('aria-pressed', '${pen.painting}');
     painter.classes.toggle('dq-office-btn-active', pen.painting);
   }
+
   ctx.registerRefresh(refreshPainter);
   refreshPainter();
   return kit.group('Desenhar Bordas', [

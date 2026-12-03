@@ -8,6 +8,7 @@ library;
 import '../history/history.dart' show closeHistory;
 
 import '../model/index.dart';
+import '../office/table_style.dart';
 import '../state/index.dart';
 import 'table_map.dart';
 import 'table_cell_split.dart';
@@ -1360,6 +1361,25 @@ Map<String, dynamic> _cellAttrsWithWidth(PMNode cell, int widthTwips) {
 Map<String, dynamic> _mapOf(Object? value) => value is Map
     ? Map<String, dynamic>.from(value.cast<String, dynamic>())
     : <String, dynamic>{};
+
+/// Apply a table-wide appearance option without changing direct cell/row
+/// formatting or the print-header setting. One toggle is one undo event.
+bool setTableStyleOption(EditorState state, void Function(Transaction) dispatch,
+    OfficeTableStyleOption option, bool enabled) {
+  final map = OfficeTableMap.at(state.doc, state.selection.from);
+  if (map == null) return false;
+  final word = _mapOf(map.table.attrs['word']);
+  final xml = word['tableLookXml'] as String?;
+  if (OfficeTableStyle(const {}, xml).optionEnabled(option) == enabled) return false;
+  final tr = closeHistory(state.tr)
+    ..setNodeAttribute(map.tablePos, 'word', {
+      ...word,
+      'tableLookXml': OfficeTableStyle.withOption(xml, option, enabled),
+    });
+  _preserveCellSelection(state, tr);
+  dispatch(tr);
+  return true;
+}
 
 PMNode _emptyCell(Schema schema) =>
     schema.node('tableCell', null, Fragment.from([schema.node('paragraph')]));

@@ -2099,6 +2099,7 @@
   align-items: center;
 }
 .dq-office-view-check { display: flex; align-items: center; gap: 5px; font-size: 12px; }
+.dq-office-table-style-check { width: 137px; white-space: nowrap; }
 .dq-office-hide-rulers .dq-office-ruler-wrap,
 .dq-office-hide-rulers .dq-office-vruler-slot { display: none; }
 .dq-office-show-grid .dq-office-pages .dq-office-page-content {

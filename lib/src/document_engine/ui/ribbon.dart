@@ -554,6 +554,7 @@ class OfficeRibbon {
   Map<String, String> get _collapsibleGroupIcons => switch (_activeTabKey) {
         'home' => const {'Parágrafo': 'align-left', 'Fonte': 'fontcolor'},
         'insert' => const {'Cabeçalho e Rodapé': 'editheader'},
+        'tableDesign' => const {'Opções de Estilo da Tabela': 'inserttable'},
         'tableLayout' => const {
           'Dados': 'table-to-text',
           'Alinhamento': 'align-center',

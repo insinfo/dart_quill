@@ -1,5 +1,28 @@
 import '../../office/ce_xml.dart';
 
+/// Appearance flags in tblLook; these do not repeat a row on later pages.
+enum OfficeTableStyleOption {
+  headerRow('firstRow'),
+  totalRow('lastRow'),
+  firstColumn('firstColumn'),
+  lastColumn('lastColumn'),
+  bandedRows('noHBand', inverted: true),
+  bandedColumns('noVBand', inverted: true);
+
+  const OfficeTableStyleOption(this.flag, {this.inverted = false});
+  final String flag;
+  final bool inverted;
+}
+
+const _lookBits = {
+  'firstRow': 0x20,
+  'lastRow': 0x40,
+  'firstColumn': 0x80,
+  'lastColumn': 0x100,
+  'noHBand': 0x200,
+  'noVBand': 0x400,
+};
+
 /// Merge property sets without promoting inherited values to direct formatting.
 /// Borders/margins cascade per side; paragraph/run properties per field.
 /// Shading remains one complete property.
@@ -47,6 +70,38 @@ class OfficeTableStyle {
 
   OfficeTableStyle(this.data, String? lookXml) : look = _readLook(lookXml);
 
+  bool optionEnabled(OfficeTableStyleOption option) =>
+      look[option.flag]! != option.inverted;
+
+  /// Keep unknown attributes/bits, and synchronize the bit mask with explicit
+  /// booleans (which override the mask in imported documents).
+  static String withOption(
+      String? xml, OfficeTableStyleOption option, bool enabled) {
+    var element = XmlElement('w:tblLook');
+    if (xml != null && xml.trim().isNotEmpty) {
+      try {
+        final parsed = XmlDocument.parse(xml).rootElement;
+        if (parsed.localName == 'tblLook') element = parsed;
+      } on FormatException {
+        // Replace invalid optional metadata with a valid look element.
+      } on StateError {
+        // A fragment containing only a comment has no root element.
+      }
+    }
+    final flags = _readLook(xml);
+    flags[option.flag] = enabled != option.inverted;
+    var bits =
+        int.tryParse(element.getAttribute('w:val') ?? '', radix: 16) ?? 0;
+    for (final entry in _lookBits.entries) {
+      final active = flags[entry.key]!;
+      bits = active ? bits | entry.value : bits & ~entry.value;
+      element.setAttribute('w:${entry.key}', active ? '1' : '0');
+    }
+    element.setAttribute(
+        'w:val', bits.toRadixString(16).padLeft(4, '0').toUpperCase());
+    return element.toXmlString();
+  }
+
   Map? get table => data['table'] is Map ? data['table'] as Map : null;
 
   bool get hasTextFormatting {
@@ -65,17 +120,12 @@ class OfficeTableStyle {
         el = XmlDocument.parse(xml).rootElement;
       } on FormatException {
         // Invalid optional metadata must not prevent rendering the document.
+      } on StateError {
+        // An empty XML fragment has no root element.
       }
     }
     final bits = int.tryParse(el?.getAttribute('w:val') ?? '', radix: 16) ?? 0;
-    for (final entry in const {
-      'firstRow': 0x20,
-      'lastRow': 0x40,
-      'firstColumn': 0x80,
-      'lastColumn': 0x100,
-      'noHBand': 0x200,
-      'noVBand': 0x400,
-    }.entries) {
+    for (final entry in _lookBits.entries) {
       final value = el?.getAttribute('w:${entry.key}');
       flags[entry.key] = value == null
           ? bits & entry.value != 0
