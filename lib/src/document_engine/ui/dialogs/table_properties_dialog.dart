@@ -60,16 +60,47 @@ void openTablePropertiesDialog(
 
   final columnWidths =
       officeTableColumnWidths(graph, map.tablePos, columns: map.columns);
-  final projectedColumnWidth = cell.column < columnWidths.length
-      ? columnWidths[cell.column] : (box?.widthTwips ?? 0);
-  final columnWidth = _preferredColumnWidth(map, cell.column) ?? projectedColumnWidth;
+  final tableWidth = columnWidths.fold<int>(0, (sum, width) => sum + width);
   var currentColumn = cell.column;
-  final initialColumnValues = <int, String>{
+  final initialColumnPreferences = <int, Map<String, dynamic>>{
     for (var column = 0; column < map.columns; column++)
-      column: _cm(_preferredColumnWidth(map, column) ??
-          (column < columnWidths.length ? columnWidths[column] : 0)),
+      column: _preferredColumnPreference(map, column) ?? {
+        'type': 'dxa',
+        'value': column < columnWidths.length ? columnWidths[column] : 0,
+      },
+  };
+  var columnUnit = initialColumnPreferences[currentColumn]!['type'] == 'pct'
+      ? 'Percentual' : 'Centímetros';
+  final initialColumnUnit = columnUnit;
+  int convertColumn(int value, String from, String to) {
+    if (from == to || tableWidth <= 0) return value;
+    return to == 'pct' ? (value * 5000 / tableWidth).round()
+        : (value * tableWidth / 5000).round();
+  }
+  String columnText(int value) => columnUnit == 'Percentual'
+      ? (value / 50).toStringAsFixed(1) : _cm(value);
+  final draftColumnNumbers = <int, int>{
+    for (final entry in initialColumnPreferences.entries)
+      entry.key: convertColumn(entry.value['value'] as int,
+          entry.value['type'] as String, columnUnit == 'Percentual' ? 'pct' : 'dxa'),
+  };
+  final initialColumnValues = <int, String>{
+    for (final entry in draftColumnNumbers.entries) entry.key: columnText(entry.value),
   };
   final draftColumnValues = Map<int, String>.from(initialColumnValues);
+  final editedColumns = <int>{};
+  var convertedColumns = false;
+  void storeColumn(String text) {
+    if (text != draftColumnValues[currentColumn]) {
+      editedColumns.add(currentColumn);
+      final number = double.tryParse(text.replaceAll(',', '.'));
+      if (number != null && number.isFinite) {
+        draftColumnNumbers[currentColumn] =
+            (number * (columnUnit == 'Percentual' ? 50 : 567)).round();
+      }
+    }
+    draftColumnValues[currentColumn] = text;
+  }
 
   // A aba Linha mostra a PRIMEIRA linha da seleção; o OK aplica a todas
   // elas, como o Word faz com várias linhas selecionadas.
@@ -206,8 +237,15 @@ void openTablePropertiesDialog(
       step: '0.1',
       min: '0',
       group: officeColumnTab,
-      value: columnWidth > 0 ? _cm(columnWidth) : '',
-      hint: 'cm — largura preferencial',
+      value: draftColumnValues[currentColumn]!,
+    ),
+    OfficeDialogField(
+      key: 'columnWidthUnit',
+      label: 'Medida em',
+      kind: 'select',
+      group: officeColumnTab,
+      options: const ['Centímetros', 'Percentual'],
+      value: columnUnit,
     ),
     const OfficeDialogField(
       key: 'previousColumn', label: 'Coluna Anterior', kind: 'button', group: officeColumnTab,
@@ -263,7 +301,7 @@ void openTablePropertiesDialog(
     fields: fields,
     onAction: (key) {
       if (key != 'previousColumn' && key != 'nextColumn') return;
-      draftColumnValues[currentColumn] = dialog.fieldValue('columnWidth') ?? '';
+      storeColumn(dialog.fieldValue('columnWidth') ?? '');
       currentColumn = (currentColumn + (key == 'nextColumn' ? 1 : -1)) % map.columns;
       dialog.setFieldValue('currentColumn', '${currentColumn + 1} de ${map.columns}');
       dialog.setFieldValue('columnWidth', draftColumnValues[currentColumn]!);
@@ -279,12 +317,19 @@ void openTablePropertiesDialog(
       dialog.focusField('columnWidth');
     },
     validate: (values) {
-      draftColumnValues[currentColumn] = values['columnWidth'] ?? '';
+      storeColumn(values['columnWidth'] ?? '');
       for (final entry in draftColumnValues.entries) {
-        if (entry.value == initialColumnValues[entry.key]) continue;
+        if (!convertedColumns && entry.value == initialColumnValues[entry.key]) continue;
         final width = double.tryParse(entry.value.replaceAll(',', '.'));
         if (width == null || !width.isFinite || width <= 0) {
           return 'Informe uma largura maior que zero para a coluna ${entry.key + 1}.';
+        }
+      }
+      if (columnUnit == 'Percentual' && (convertedColumns || editedColumns.isNotEmpty)) {
+        final changes = {for (final entry in draftColumnNumbers.entries)
+          if (convertedColumns || editedColumns.contains(entry.key)) entry.key: entry.value};
+        if (ops.tableColumnWidthsWithPercentages(columnWidths, changes) == null) {
+          return 'As larguras percentuais não deixam espaço para todas as colunas.';
         }
       }
       if (values['tablePreferredWidthEnabled'] != 'true') return null;
@@ -296,6 +341,27 @@ void openTablePropertiesDialog(
       return null;
     },
     onFieldChanged: (key) {
+      if (key == 'columnWidthUnit') {
+        storeColumn(dialog.fieldValue('columnWidth') ?? '');
+        final next = dialog.fieldValue(key) ?? columnUnit;
+        if (next != columnUnit && tableWidth > 0) {
+          final from = columnUnit == 'Percentual' ? 'pct' : 'dxa';
+          final to = next == 'Percentual' ? 'pct' : 'dxa';
+          for (var column = 0; column < map.columns; column++) {
+            // Word converts the active preference; untouched other columns
+            // use their actual share of the rendered table.
+            draftColumnNumbers[column] = column == currentColumn || editedColumns.contains(column)
+                ? convertColumn(draftColumnNumbers[column]!, from, to)
+                : convertColumn(columnWidths[column], 'dxa', to);
+          }
+          columnUnit = next;
+          convertedColumns = true;
+          for (var column = 0; column < map.columns; column++) {
+            draftColumnValues[column] = columnText(draftColumnNumbers[column]!);
+          }
+          dialog.setFieldValue('columnWidth', draftColumnValues[currentColumn]!);
+        }
+      }
       if (key == 'tablePreferredWidthEnabled') {
         final disabled = dialog.fieldValue(key) != 'true';
         dialog.setFieldDisabled('tablePreferredWidth', disabled);
@@ -388,11 +454,15 @@ void openTablePropertiesDialog(
         // não alcança a primeira linha e não há cabeçalho a decidir.
         repeatHeaderRows:
             changed('repeatHeader') ? values['repeatHeader'] == 'true' : null,
-        columnWidthsTwips: {
-          for (final entry in draftColumnValues.entries)
-            if (double.tryParse(entry.value.replaceAll(',', '.')) !=
-                double.tryParse(initialColumnValues[entry.key]!.replaceAll(',', '.')))
-              entry.key: (double.parse(entry.value.replaceAll(',', '.')) * 567).round(),
+        columnWidthsTwips: columnUnit == 'Percentual' ? null : {
+          for (final entry in draftColumnNumbers.entries)
+            if (convertedColumns || columnUnit != initialColumnUnit || editedColumns.contains(entry.key))
+              entry.key: entry.value,
+        },
+        columnWidthPercentages: columnUnit != 'Percentual' ? null : {
+          for (final entry in draftColumnNumbers.entries)
+            if (convertedColumns || columnUnit != initialColumnUnit || editedColumns.contains(entry.key))
+              entry.key: entry.value,
         },
         cellWidthTwips: changed('cellWidth') ? twips('cellWidth') : null,
         cellVerticalAlign: !changed('cellVerticalAlign')
@@ -458,14 +528,14 @@ String _decimal(double value) => value == value.roundToDouble()
 
 /// Word keeps the declared column preference even when the table's total width
 /// scales the displayed grid. Use the projection only when no preference exists.
-int? _preferredColumnWidth(OfficeTableMap map, int column) {
+Map<String, dynamic>? _preferredColumnPreference(OfficeTableMap map, int column) {
   for (final cell in map.cells) {
     if (cell.column != column || cell.columnSpan != 1) continue;
     final word = cell.node.attrs['word'];
     final width = word is Map ? word['width'] : null;
-    if (width is Map && width['type'] == 'dxa') {
+    if (width is Map && const ['dxa', 'pct'].contains(width['type'])) {
       final value = width['value'];
-      if (value is num && value > 0) return value.round();
+      if (value is num && value > 0) return {'type': width['type'], 'value': value.round()};
     }
   }
   return null;

@@ -904,6 +904,26 @@ void _patchCellMargins(
   _nested(word, 'margins').addAll(_marginSides(sides));
 }
 
+/// Resolves column percentages against the table width while preserving its
+/// total. Returns null if the preferences leave no space for another column.
+List<int>? tableColumnWidthsWithPercentages(
+    List<int> current, Map<int, int> percentages, {int? tableWidth}) {
+  if (current.isEmpty || current.any((width) => width <= 0) ||
+      percentages.entries.any((entry) => entry.key < 0 ||
+          entry.key >= current.length || entry.value <= 0)) return null;
+  final widths = List<int>.from(current);
+  final total = tableWidth ?? widths.fold<int>(0, (sum, width) => sum + width);
+  for (final entry in percentages.entries) {
+    widths[entry.key] = (total * entry.value / 5000).round();
+  }
+  var balanceColumn = widths.length - 1;
+  if (percentages.containsKey(balanceColumn) && percentages.length < widths.length) {
+    while (balanceColumn > 0 && percentages.containsKey(balanceColumn)) balanceColumn--;
+  }
+  widths[balanceColumn] += total - widths.fold<int>(0, (sum, width) => sum + width);
+  return widths.any((width) => width <= 0) ? null : widths;
+}
+
 /// Aplica de uma vez tudo que o diálogo Propriedades da Tabela oferece.
 ///
 /// Cada parâmetro nulo é "não opinei" e o nó correspondente nem é tocado.
@@ -924,6 +944,8 @@ void _patchCellMargins(
 /// completar a grade das colunas que a tabela não declara.
 /// [columnWidthsTwips] aplica um lote indexado por coluna, preservando uma
 /// largura total preferencial já definida, como a navegação do diálogo Word.
+/// [columnWidthPercentages] usa unidades de 1/50% (OOXML), relativas à tabela,
+/// e mantém essa preferência independente da largura renderizada.
 bool applyTableProperties(
   EditorState state,
   void Function(Transaction) dispatch, {
@@ -937,6 +959,7 @@ bool applyTableProperties(
   bool? repeatHeaderRows,
   int? columnWidthTwips,
   Map<int, int>? columnWidthsTwips,
+  Map<int, int>? columnWidthPercentages,
   int? cellWidthTwips,
   String? cellVerticalAlign,
   Map<String, int>? cellMargins,
@@ -954,11 +977,22 @@ bool applyTableProperties(
   };
   final originalWord = map.table.attrs['word'];
   final originalWidth = originalWord is Map ? originalWord['width'] : null;
-  final retainedWidth = columnWidthsTwips != null && columnChanges.isNotEmpty &&
+  final percentChanges = columnWidthPercentages ?? const <int, int>{};
+  if (percentChanges.entries.any((entry) => entry.key < 0 ||
+      entry.key >= map.columns || entry.value <= 0)) return false;
+  final retainedWidth = ((columnWidthsTwips != null && columnChanges.isNotEmpty) ||
+          percentChanges.isNotEmpty) &&
       originalWidth is Map && const ['dxa', 'pct'].contains(originalWidth['type']) &&
       originalWidth['value'] is int && originalWidth['value'] > 0;
   final preferredWidth = tablePreferredWidth ??
       (retainedWidth ? Map<String, dynamic>.from(originalWidth) : null);
+  if (preferredWidth != null) {
+    final type = preferredWidth['type'];
+    final value = preferredWidth['value'];
+    if (!const ['auto', 'dxa', 'pct'].contains(type) || value is! int ||
+        (type != 'auto' && value <= 0)) return false;
+    if (type == 'pct' && (availableTwips == null || availableTwips <= 0)) return false;
+  }
   List<int>? changedWidths;
 
   if (tableAlignment != null) {
@@ -1013,17 +1047,36 @@ bool applyTableProperties(
     }
   }
 
+  if (percentChanges.isNotEmpty) {
+    // Column percentages refer to the table, not its containing page/cell.
+    // Word keeps the total and takes the difference from the rightmost column.
+    final widths = changedWidths ?? _declaredColumnWidths(map, projectedColumnWidths);
+    if (widths.any((width) => width <= 0)) return false;
+    var total = widths.fold<int>(0, (sum, width) => sum + width);
+    if (preferredWidth?['type'] == 'dxa') total = preferredWidth!['value'] as int;
+    if (preferredWidth?['type'] == 'pct' && availableTwips != null) {
+      total = (availableTwips * (preferredWidth!['value'] as num) / 5000).round();
+    }
+    final resolved = tableColumnWidthsWithPercentages(widths, percentChanges, tableWidth: total);
+    if (resolved == null) return false;
+    changedWidths = resolved;
+    patch.attrsOf(map.tablePos, map.table)['colWidths'] = resolved;
+    for (final cell in map.cells) {
+      final value = percentChanges[cell.column];
+      if (cell.columnSpan != 1 || value == null) continue;
+      patch.mapOf(cell.pos, cell.node, 'cell').remove('width');
+      patch.mapOf(cell.pos, cell.node, 'word')['width'] = {'type': 'pct', 'value': value};
+    }
+  }
+
   if (preferredWidth != null) {
     final type = preferredWidth['type'];
-    final value = preferredWidth['value'];
-    if (!const ['auto', 'dxa', 'pct'].contains(type) || value is! int ||
-        (type != 'auto' && value <= 0)) return false;
+    final value = preferredWidth['value'] as int;
     final current = changedWidths ?? (projectedColumnWidths.length == map.columns &&
             projectedColumnWidths.every((width) => width > 0)
         ? projectedColumnWidths : _declaredColumnWidths(map, projectedColumnWidths));
     if (current.isEmpty || current.any((width) => width <= 0)) return false;
     final total = current.fold<int>(0, (sum, width) => sum + width);
-    if (type == 'pct' && (availableTwips == null || availableTwips <= 0)) return false;
     final target = type == 'auto' ? total : type == 'pct'
         ? (availableTwips! * value / 5000).round() : value;
     final widths = [for (final width in current) (width * target / total).round()];

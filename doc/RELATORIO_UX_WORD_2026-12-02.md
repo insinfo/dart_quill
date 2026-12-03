@@ -3626,6 +3626,36 @@ Quatro novas regressões Chrome cobrem tabelas simples e aninhadas, no corpo e n
 
 A comparação manual usou uma tabela simples. Os casos de tabelas aninhadas e cabeçalho foram verificados automaticamente. Unidades percentuais por coluna, preferências divergentes em células mescladas e a reprodução visual exata do realce nativo continuam no backlog; esta rodada corrige a seleção e sua indicação com o realce já usado pelo editor.
 
+## Rodada 122 — unidades percentuais nas propriedades das colunas
+
+### UX-250 — faltava Medida em e percentuais importados apareciam em centímetros — corrigido no fluxo verificado
+
+O Word oferece Centímetros/Percentual na aba Coluna. O editor só apresentava centímetros, inclusive ao reabrir uma célula com preferência percentual importada. Acrescentei o seletor e a leitura da unidade declarada. A navegação conserva a unidade e os valores em rascunho; Cancelar não aplica a conversão.
+
+Na referência nativa, uma tabela de 12 cm com grade 1.512/3.024/2.268 twips e preferências de 2/4/3 cm exibiu 16,7% ao converter a primeira coluna. As outras colunas passaram a mostrar suas participações renderizadas, 44,4% e 33,3%. A conversão usa a largura da tabela, não a largura útil da página. O editor agora segue esse comportamento no fluxo comparado, preservando os valores de colunas já editadas no diálogo.
+
+Os valores completos ficam separados da apresentação arredondada: uma preferência OOXML de 1.667 unidades de 1/50% aparece como 33,3%, mas simplesmente abrir, navegar e confirmar não a reescreve como 1.665. A alteração explícita grava `tcW` percentual e ajusta a grade mantendo a largura total. As transações continuam permitindo desfazer/refazer a confirmação inteira.
+
+### Teste real no navegador, exportação e Word
+
+Na amostra descartável, defini 25% na primeira coluna e, depois, 50% na segunda. O Word salvou a grade **1.701/3.402/1.701 twips** (3/6/3 cm), manteve `tblW=6804 dxa` e preferências `tcW=1250/2500/1667 pct`. Repeti o fluxo no editor pela interface, exportei pelo botão DOCX e abri o resultado no Word. A grade, a largura total e as três preferências no XML foram idênticas à referência. O texto CABECALHO passou a caber em uma linha em ambos. Fechei a aba temporária e os arquivos de teste.
+
+![Largura percentual no Word](screenshots/ux-2026-12-02/word-coluna-percentual.png)
+
+![Unidade percentual e navegação no editor](screenshots/ux-2026-12-02/editor-coluna-percentual.png)
+
+![Resultado percentual aplicado no editor](screenshots/ux-2026-12-02/editor-coluna-percentual-aplicada.png)
+
+![DOCX percentual exportado aberto no Word](screenshots/ux-2026-12-02/word-coluna-percentual-exportada.png)
+
+### Validação e limites
+
+Cinco novos testes VM cobrem preferências de tabela absolutas/percentuais, modos fixo/AutoAjuste, duas linhas, duas rotas DOCX, reimportação, desfazer/refazer e rejeição atômica de entradas inválidas. A nova regressão Chrome cobre conversão, navegação, cancelamento, aplicação, unidade na reabertura, preservação da precisão e desfazer/refazer.
+
+**1.430 testes distintos passaram: 1.172 VM e 258 Chrome**, com execução serial das suítes Chrome. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq122_units.log`, `/tmp/dq122_browser.log`, `/tmp/dq122_analyze.log`.
+
+A referência manual foi uma tabela simples de três colunas em modo fixo. Mesclas complexas, preferências divergentes entre linhas, mudanças simultâneas da largura total e das unidades, e a regra nativa para percentuais que excedem o espaço disponível ainda precisam de comparação. O editor rejeita um lote que deixaria uma coluna sem largura, com mensagem no diálogo. Ainda falta a caixa para retirar a preferência de largura da coluna; ela não foi simulada por um controle sem efeito.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

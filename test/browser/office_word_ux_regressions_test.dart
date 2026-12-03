@@ -2281,6 +2281,86 @@ void main() {
     }
   }
 
+  test('Column percentage unit preserves raw preferences, navigation, cancellation and undo', () {
+    mount(paragraphs: 1);
+    final doc = schema.node('doc', null, Fragment.from([
+      schema.node('table', {'colWidths': [1512, 3024, 2268],
+        'word': {'layout': 'fixed', 'width': {'type': 'dxa', 'value': 6804}}}, Fragment.from([
+        schema.node('tableRow', null, Fragment.from([
+          for (final width in [1134, 2268, 1701]) schema.node('tableCell', {
+            'word': {'width': {'type': 'dxa', 'value': width}}}, Fragment.from([
+            schema.node('paragraph', null, Fragment.from([schema.text('X')]))])),
+        ])),
+      ])),
+    ]));
+    editor.openDocument(doc);
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(doc, 4)));
+    editor.view.focus();
+    final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+    for (var i = 0; i < tabs.length; i++) {
+      final tab = tabs.item(i)! as web.HTMLElement;
+      if (tab.textContent == 'Tabela Layout') tab.click();
+    }
+    void open() {
+      (nativeHost.querySelector('[title="Propriedades da Tabela"]')! as web.HTMLElement).click();
+      (nativeHost.querySelector('[data-tab="Coluna"]')! as web.HTMLElement).click();
+    }
+    void apply() => (nativeHost.querySelector('.dq-office-dialog-primary')! as web.HTMLElement).click();
+    void next() => (nativeHost.querySelector('[data-field="nextColumn"]')! as web.HTMLElement).click();
+    web.HTMLSelectElement unit() => nativeHost.querySelector('[data-field="columnWidthUnit"]')! as web.HTMLSelectElement;
+    void changeUnit(String value) {
+      unit().value = value;
+      unit().dispatchEvent(web.Event('change', web.EventInit(bubbles: true)));
+    }
+    open();
+    expect(field('columnWidth').value, '2');
+    changeUnit('Percentual');
+    expect(field('columnWidth').value, '16.7');
+    field('columnWidth').value = '25';
+    next();
+    expect(field('columnWidth').value, '44.4');
+    next();
+    expect(field('columnWidth').value, '33.3');
+    next();
+    expect(field('columnWidth').value, '25');
+    key('Escape');
+    expect(editor.state.doc.eq(doc), isTrue);
+    open();
+    expect(unit().value, 'Centímetros');
+    changeUnit('Percentual');
+    field('columnWidth').value = '25';
+    next();
+    field('columnWidth').value = '50';
+    apply();
+    final result = editor.state.doc;
+    expect(officeTableColumnWidths(editor.view.pageGraph, 0, columns: 3), [1701, 3402, 1701]);
+    for (var c = 0; c < 3; c++) {
+      expect(result.child(0).child(0).child(c).attrs['word']['width'],
+          {'type': 'pct', 'value': [1250, 2500, 1667][c]});
+    }
+    open();
+    expect(unit().value, 'Percentual');
+    expect(field('columnWidth').value, '50.0');
+    next();
+    expect(field('columnWidth').value, '33.3');
+    apply();
+    expect(editor.state.doc.eq(result), isTrue, reason: 'Rounded display must not rewrite 1667 as 1665');
+    open();
+    field('columnWidth').value = '0';
+    apply();
+    expect(nativeHost.querySelector('.dq-office-dialog'), isNotNull);
+    expect(editor.state.doc.eq(result), isTrue);
+    field('columnWidth').value = '33.3';
+    changeUnit('Centímetros');
+    expect(double.parse(field('columnWidth').value), closeTo(4, .01));
+    key('Escape');
+    expect(editor.state.doc.eq(result), isTrue);
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(doc), isTrue);
+    key('y', ctrl: true);
+    expect(editor.state.doc.eq(result), isTrue);
+  });
+
   test('HTML minimum row grows with content while Word exact height stays fixed', () {
     mount(paragraphs: 1);
     editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
