@@ -1625,6 +1625,30 @@ Na demonstração isolada, selecionei o título “Estudo Técnico Preliminar”
 
 A cobertura desta rodada é de formatação textual. Pincel de bordas/estilo de tabelas, formatação de formas, seleção retangular de células e gestos de toque/caneta continuam pendentes de implementação ou comparação específica. Não representa equivalência completa com o Word.
 
+## Rodada 54 — navegação até as extremidades do documento (03/12/2026)
+
+### UX-134 — Ctrl/Cmd+Home/End não atravessava o documento: corrigido
+
+Na demonstração de 34 páginas, posicionei o cursor no título e pressionei Cmd+End e Ctrl+End. O cursor continuou no título e o canvas permaneceu no início. Não havia comando de navegação correspondente no modelo; cada página é uma superfície editável separada. A referência oficial documenta Ctrl+Home/End no Windows e Cmd+Home/End no Mac, com Shift para estender a seleção: [atalhos do Word](https://support.microsoft.com/en-us/accessibility/word/keyboard-shortcuts-in-word).
+
+A view agora trata esses atalhos na raiz ativa. Sem Shift, move o caret ao começo/fim; com Shift, conserva a âncora e move a extremidade da seleção. A página de destino é projetada e o canvas mostra o caret. O salto ao fim durante a paginação progressiva conclui a cauda ainda não composta antes de posicionar a seleção, sem confundir o fim da primeira fatia com o fim do documento. A geração anterior de paginação é cancelada para não reintroduzir um grafo parcial depois do salto.
+
+A ação não modifica conteúdo nem formatação. Dentro do cabeçalho/rodapé ou da caixa de texto, opera apenas naquela raiz. Campos de fonte e outros controles da interface conservam seus próprios atalhos. A guarda existente de composição IME permanece anterior ao tratamento da navegação.
+
+### Experiência no navegador
+
+Após a correção, Cmd+End levou o caret ao último parágrafo da página 34 e a barra de status mostrou “Página 34 de 34”. Cmd+Shift+Home voltou ao início com seleção; colar uma frase substituiu o documento inteiro e reduziu-o a uma página. Desfazer restaurou o documento de 34 páginas, e os saltos para fim/início continuaram funcionando. O teste foi feito em uma aba isolada, fechada ao terminar; o viewport temporário foi restaurado.
+
+![Caret e status na última página após Cmd+End](screenshots/ux-2026-12-02/navegacao-fim-documento.png)
+
+A suspeita de rolagem incorreta depois de substituir todo o conteúdo não foi reproduzida nos dois cenários desta rodada: a frase substituta permaneceu visível tanto partindo do início quanto depois de rolar até páginas intermediárias. Isso não certifica todos os cenários de zoom, layout e seleção.
+
+### Validação e limites
+
+**811 testes passaram: 670 VM e 141 Chrome**, em execução serial das suítes de navegador. As duas novas regressões verificam documento com 350 parágrafos e paginação inicialmente parcial, seleção com âncora preservada, geometria visível do destino, retorno ao início, atalhos Ctrl/Cmd, ausência de alterações no documento, respeito ao campo Fonte e isolamento da navegação nas raízes de cabeçalho/caixa. Análise estática sem problemas. Logs: `/tmp/dq54_focus.log`, `/tmp/dq54_browser.log`, `/tmp/dq54_units.log`, `/tmp/dq54_analyze.log`.
+
+Esta correção cobre as extremidades da raiz editável, não todos os atalhos de movimento do Word. Navegação por palavra/parágrafo, PageUp/PageDown, deslocamento entre linhas/páginas e seleção por teclado em tabelas ainda precisam de auditoria sistemática. O salto explícito ao fim conclui a paginação restante de forma síncrona; o custo em documentos muito grandes precisa de medição e eventual progresso/cancelamento, sem reduzir a navegação a uma página já carregada.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

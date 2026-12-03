@@ -694,6 +694,69 @@ void main() {
     expect(editor.state.doc.toJSON(), before);
   });
 
+  test('document boundary shortcuts reveal the real tail and preserve selection anchor', () async {
+    mount(paragraphs: 350, progressive: const OfficeProgressivePagination(initialPages: 1, pagesPerSlice: 1));
+    nativeHost.style.height = '600px';
+    final initial = editor.state.doc;
+    expect(editor.pageGraph.isPartial, isTrue);
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 6)));
+    editor.view.focus();
+    expect(key('End', ctrl: true, shift: true).defaultPrevented, isTrue);
+    expect(editor.state.selection.anchor, 6);
+    expect(editor.state.selection.head, Selection.atEnd(initial).head);
+    expect(editor.pageGraph.isPartial, isFalse);
+    final canvas = nativeHost.querySelector('.dq-office-canvas')! as web.HTMLElement;
+    expect(canvas.scrollTop, greaterThan(600));
+    final end = const OfficeDomPositionMap().domPositionFor(editor.view.host, editor.state.selection.head)!;
+    final bounds = adapter.getRangeBounds(end.node, end.offset, end.node, end.offset)!;
+    final viewport = canvas.getBoundingClientRect();
+    expect((bounds['top'] as num).toDouble(), greaterThanOrEqualTo(viewport.top));
+    expect((bounds['bottom'] as num).toDouble(), lessThanOrEqualTo(viewport.bottom));
+    expect(key('Home', ctrl: true, shift: true).defaultPrevented, isTrue);
+    expect(editor.state.selection.anchor, 6);
+    expect(editor.state.selection.head, 1);
+    expect(canvas.scrollTop, lessThan(200));
+    expect(key('End', ctrl: true).defaultPrevented, isTrue);
+    expect(editor.state.selection.empty, isTrue);
+    expect(editor.state.selection.head, Selection.atEnd(initial).head);
+    final macHome = web.KeyboardEvent('keydown', web.KeyboardEventInit(
+        key: 'Home', metaKey: true, bubbles: true, cancelable: true));
+    web.document.activeElement!.dispatchEvent(macHome);
+    expect(macHome.defaultPrevented, isTrue);
+    expect(editor.state.selection.head, 1);
+    await Future<void>.delayed(Duration.zero);
+    expect(editor.state.doc.eq(initial), isTrue);
+    expect(editor.state.selection.head, 1);
+    // A toolbar field retains its own caret shortcuts.
+    (nativeHost.querySelector('input[aria-label="Fonte"]')! as web.HTMLElement).focus();
+    expect(key('End', ctrl: true).defaultPrevented, isFalse);
+    expect(editor.state.selection.head, 1);
+  });
+
+  test('document boundary shortcuts stay in header and text box roots', () {
+    mount(paragraphs: 10);
+    final body = editor.state.doc;
+    void endAndStart() {
+      final view = editor.activeView;
+      view.dispatch(view.state.tr..setSelection(TextSelection.create(view.state.doc, 3)));
+      view.focus();
+      expect(key('End', ctrl: true).defaultPrevented, isTrue);
+      expect(view.state.selection.head, Selection.atEnd(view.state.doc).head);
+      expect(key('Home', ctrl: true, shift: true).defaultPrevented, isTrue);
+      expect(view.state.selection.head, 1);
+      expect(view.state.selection.anchor, Selection.atEnd(view.state.doc).head);
+    }
+    editor.headerFooter.enter(header: true, pageIndex: 0);
+    editor.activeView.dispatch(editor.activeView.state.tr..insertText('cabeçalho de teste'));
+    endAndStart();
+    expect(editor.state.doc.eq(body), isTrue);
+    editor.headerFooter.exit();
+    insertTextBox(editor);
+    editor.activeView.dispatch(editor.activeView.state.tr..insertText('texto dentro da caixa'));
+    endAndStart();
+    expect(editor.textBoxSession.isActive, isTrue);
+  });
+
   test('format painter copies effective formatting, preserves links and repeats until Escape', () {
     mount(paragraphs: 1);
     editor.openDocument(schema.node('doc', null, Fragment.from([

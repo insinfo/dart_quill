@@ -961,6 +961,10 @@ class OfficeEditorView {
       return;
     }
     syncSelectionFromDom();
+    if (_handleDocumentBoundaryKey(event)) {
+      event.preventDefault();
+      return;
+    }
     // Cada página é um contenteditable separado. Nas bordas desses
     // elementos o browser pode não emitir beforeinput para Backspace/Delete.
     // A junção pertence ao modelo, inclusive entre páginas diferentes.
@@ -1016,6 +1020,56 @@ class OfficeEditorView {
       dispatch: dispatch,
     );
     if (handled) event.preventDefault();
+  }
+
+  /// Each page is a separate editable surface; native Home/End cannot
+  /// navigate the document as a whole. The active view also scopes this to
+  /// the header/footer or text box currently being edited.
+  bool _handleDocumentBoundaryKey(DomKeyboardEvent event) {
+    if ((!event.ctrlKey && !event.metaKey) ||
+        event.altKey ||
+        (event.key != 'Home' && event.key != 'End')) return false;
+    final end = event.key == 'End';
+    final boundary =
+        end ? Selection.atEnd(_state.doc) : Selection.atStart(_state.doc);
+    final next = event.shiftKey
+        ? TextSelection.between(_state.doc.resolve(_state.selection.anchor),
+            _state.doc.resolve(boundary.head))
+        : boundary;
+    // An explicit jump to the end needs the still uncomposed tail, rather
+    // than treating the last page of the initial pagination slice as EOF.
+    if (end && _pageGraph.isPartial) {
+      _paginationGeneration++;
+      _pageGraph = _composer.composeContinue(_state.doc, _pageGraph);
+      _project();
+      onPaginationProgress?.call(
+          _pageGraph.pages.length, !_pageGraph.isPartial);
+    }
+    dispatch(_state.tr..setSelection(next));
+    focus();
+    _revealSelectionHead();
+    return true;
+  }
+
+  void _revealSelectionHead() {
+    final position = _positions.domPositionFor(host, _state.selection.head);
+    if (position == null) return;
+    final container = _scrollContainer ?? host;
+    if (container.clientHeight <= 0) return;
+    final bounds = _adapter.getRangeBounds(
+        position.node, position.offset, position.node, position.offset);
+    final viewport = _adapter.getElementBounds(container);
+    if (bounds == null || viewport == null) return;
+    double number(Map<String, dynamic> rect, String key) =>
+        (rect[key] as num?)?.toDouble() ?? 0;
+    final top = number(bounds, 'top') - number(viewport, 'top');
+    final bottom = top + number(bounds, 'height');
+    const margin = 24.0;
+    if (top < margin) {
+      container.scrollBy(0, top - margin);
+    } else if (bottom > container.clientHeight - margin) {
+      container.scrollBy(0, bottom - container.clientHeight + margin);
+    }
   }
 
   /// Teclas que agem sobre o OBJETO selecionado. Devolve true quando tratou.
