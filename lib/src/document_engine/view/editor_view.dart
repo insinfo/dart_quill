@@ -35,6 +35,7 @@ import '../layout/layout_composer.dart';
 import '../layout/page_graph.dart';
 import '../model/index.dart';
 import '../state/index.dart';
+import '../ui/table_map.dart';
 import '../ui/table_ops.dart' show tableAppendRow, selectedCellsSlice, cutSelectionTransaction, pasteSelectedTableCells;
 import 'clipboard.dart';
 import 'extension.dart';
@@ -1216,7 +1217,64 @@ class OfficeEditorView {
         }
       }
     }
+    if (destination == null &&
+        (event.key == 'ArrowUp' || event.key == 'ArrowDown')) {
+      return _leaveRotatedCellVertically(selection, event);
+    }
     if (destination != null) {
+      dispatch(_state.tr..setSelection(TextSelection.create(_state.doc,
+          event.shiftKey ? selection.anchor : destination, destination)));
+      focus();
+      _revealSelectionHead();
+    }
+    return true;
+  }
+
+  /// At the physical top/bottom, leave the row instead of trapping the
+  /// caret or allowing the browser to jump to a cell in the same row.
+  bool _leaveRotatedCellVertically(
+      TextSelection selection, DomKeyboardEvent event) {
+    final map = OfficeTableMap.at(_state.doc, selection.head);
+    final current = map?.cellAt(selection.head);
+    if (map == null || current == null) return false;
+    final down = event.key == 'ArrowDown';
+    final row = down ? current.rowEnd : current.row - 1;
+    OfficeTableCell? target;
+    for (final cell in map.cells) {
+      if (!cell.isMergeContinuation && cell.covers(row, current.column)) {
+        target = cell;
+        break;
+      }
+    }
+    int? destination;
+    if (target != null) {
+      final word = target.node.attrs['word'];
+      final direction = word is Map ? word['textDirection'] : null;
+      // Enter the physical edge nearest the source row. Counterclockwise
+      // text starts at the bottom, so its logical direction is reversed.
+      final forward = direction == 'btLr' ? !down : down;
+      destination = Selection.findFrom(_state.doc.resolve(forward
+          ? target.pos + 1 : target.pos + target.node.nodeSize - 1),
+          forward ? 1 : -1, true)?.head;
+    } else {
+      final edge = down ? map.tablePos + map.table.nodeSize : map.tablePos;
+      destination = Selection.findFrom(_state.doc.resolve(edge), down ? 1 : -1, true)?.head;
+      if (destination == null && down && edge == _state.doc.content.size) {
+        // Word exposes a body paragraph after a terminal table. Some imported
+        // snapshots omit it; create it only when the user navigates there.
+        final paragraph = _state.schema.nodes['paragraph']?.createAndFill();
+        if (paragraph == null) return true;
+        final tr = _state.tr..insert(edge, paragraph);
+        tr.setSelection(TextSelection.create(tr.doc,
+            event.shiftKey ? selection.anchor : edge + 1, edge + 1));
+        dispatch(closeHistory(tr));
+        focus();
+        _revealSelectionHead();
+        return true;
+      }
+    }
+    if (destination != null) {
+      _composeThroughPosition(destination);
       dispatch(_state.tr..setSelection(TextSelection.create(_state.doc,
           event.shiftKey ? selection.anchor : destination, destination)));
       focus();

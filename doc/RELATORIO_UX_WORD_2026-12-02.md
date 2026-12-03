@@ -2676,6 +2676,26 @@ Esta rodada habilita os modos latinos horizontal/90°/270°; não conclui a pari
 
 Linhas contendo células giradas ficam inteiras na paginação; divisão entre páginas, linhas maiores que uma página e quebras manuais dentro delas precisam de tratamento específico. A largura de composição é calculada antes de outras células ampliarem a altura final da linha, sem recomposição posterior. AutoAjuste com tabelas aninhadas dentro de células giradas também permanece incompleto. Não foram certificados IME, texto bidirecional, navegação com modificadores, transição nas extremidades, todas as combinações de mesclagem ou cópia de direção por HTML externo. Esses itens permanecem bugs/pendências de compatibilidade, não recursos concluídos.
 
+## Rodada 90 — saída vertical de células giradas pelo teclado
+
+### UX-202 — cursor preso nas extremidades do texto vertical
+
+No Word instalado, usei a mesma amostra de três células da rodada 88. Clicar no fim do texto a 90°, pressionar ↓ e digitar `Z` colocou o caractere no parágrafo abaixo da tabela, não na célula vizinha. Desfiz a inserção e fechei a amostra sem salvar alterações. O editor consumia a seta mesmo sem encontrar outro grafema e deixava o cursor preso na célula.
+
+A navegação vertical agora consulta a grade da tabela ao atingir o limite do texto girado. Havendo uma célula na linha adjacente, entra pela extremidade correspondente à orientação: o início lógico de texto a 270° fica na parte inferior. Ao sair da tabela, encontra o texto do corpo antes/depois dela. Se um snapshot importado terminar diretamente na tabela, ↓ cria um parágrafo de saída editável, com operação no histórico. Shift conserva a âncora da seleção.
+
+Na interface do editor, importei a amostra e percorri a primeira célula até o último caractere. A seta seguinte levou ao corpo; digitar `Saída pelo teclado` criou o texto abaixo da tabela. As três células conservaram o conteúdo original e a faixa deixou o contexto de tabela. A aba temporária foi encerrada depois de capturar a evidência.
+
+![Saída vertical da tabela para texto no corpo](screenshots/ux-2026-12-02/texto-girado-saida-teclado.png)
+
+### Validação e diferenças restantes
+
+**1.245 testes passaram: 1.033 VM e 212 Chrome.** Análise estática sem problemas. Logs da seleção completa: `/tmp/dq90_units.log`, `/tmp/dq90_browser.log`, `/tmp/dq90_analyze.log`.
+
+As duas novas regressões Chrome falharam antes da correção (`/tmp/dq90_before.log`) e passaram depois (`/tmp/dq90_after.log`). Cobrem 90°/270°, entrada na linha acima/abaixo, retorno ao corpo, seleção com Shift e desfazer a criação do parágrafo terminal. A comparação manual com o Word certificou a saída inferior da amostra; a matriz de duas linhas foi validada por testes do editor, sem uma comparação visual equivalente nesta rodada.
+
+A navegação horizontal entre células giradas continua divergente: no Word, → saiu da primeira para a segunda célula, e ← retornou da segunda para a primeira; o editor ainda limita essa busca às colunas de texto dentro da célula atual. Permanecem pendentes a posição horizontal preferida em sucessivas trocas de linha, os modificadores de teclado e os casos de mesclagem/navegação aninhada listados anteriormente. A correção desta rodada não declara a navegação inteira equivalente ao Word.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

@@ -1339,6 +1339,65 @@ void main() {
     expect(loaded.textContent, editor.state.doc.textContent);
   });
 
+  test('vertical arrows leave rotated cells for the next row or body', () async {
+    mount(paragraphs: 1);
+    PMNode paragraph(String text) => schema.node('paragraph', null,
+        Fragment.from(schema.text(text)));
+    for (final direction in ['tbRl', 'btLr']) {
+      final doc = schema.node('doc', null, Fragment.from([
+        paragraph('Antes'),
+        schema.node('table', {'colWidths': [1800]}, Fragment.from([
+          for (final text in ['Primeira', 'Segunda'])
+            schema.node('tableRow', {'word': {'heightTwips': 2400}},
+                Fragment.from(schema.node('tableCell', {'word': {
+                  'textDirection': direction,
+                }}, Fragment.from(paragraph(text)))))
+        ])),
+        paragraph('Depois'),
+      ]));
+      editor.openDocument(doc);
+      final map = OfficeTableMap.of(doc, doc.child(0).nodeSize);
+      int edge(OfficeTableCell cell, bool bottom) => cell.pos + 2 +
+          ((bottom == (direction == 'tbRl')) ? cell.node.child(0).content.size : 0);
+      void caret(int pos) {
+        editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, pos)));
+        editor.view.focus();
+      }
+      caret(edge(map.cells.first, true));
+      key('ArrowDown');
+      expect(editor.state.selection.head, edge(map.cells.last, false));
+      caret(edge(map.cells.last, false));
+      key('ArrowUp');
+      expect(editor.state.selection.head, edge(map.cells.first, true));
+      caret(edge(map.cells.first, false));
+      key('ArrowUp');
+      expect(editor.state.selection.headRes.parent.textContent, 'Antes');
+      caret(edge(map.cells.last, true));
+      key('ArrowDown', shift: true);
+      expect(editor.state.selection.anchor, edge(map.cells.last, true));
+      expect(editor.state.selection.headRes.parent.textContent, 'Depois');
+      expect(editor.state.doc.eq(doc), isTrue);
+    }
+  });
+
+  test('down from a terminal rotated table creates an editable body exit', () async {
+    mount(paragraphs: 1);
+    final doc = schema.node('doc', null, Fragment.from(schema.node('table',
+        {'colWidths': [1800]}, Fragment.from(schema.node('tableRow', null,
+          Fragment.from(schema.node('tableCell', {'word': {'textDirection': 'tbRl'}},
+            Fragment.from(schema.node('paragraph', null, Fragment.from(schema.text('Fim')))))))))));
+    editor.openDocument(doc);
+    final cell = OfficeTableMap.of(doc, 0).cells.single;
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(doc, cell.pos + 5)));
+    editor.view.focus();
+    key('ArrowDown');
+    expect(editor.state.doc.childCount, 2);
+    expect(editor.state.doc.lastChild!.type.name, 'paragraph');
+    expect(editor.state.selection.head, doc.content.size + 1);
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(doc), isTrue);
+  });
+
   test('nine cell positions project both axes and undo together', () async {
     mount(paragraphs: 1);
     final p = schema.node('paragraph', {'style': {'align': 'justify'}},
