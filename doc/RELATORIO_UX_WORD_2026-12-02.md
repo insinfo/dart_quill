@@ -3362,6 +3362,40 @@ Seis regressões cobrem pixels em texto, pixels decimais, números em twips, `wi
 
 Esta correção cobre grades com larguras declaradas válidas. Ainda é necessário ampliar a comparação para grades incompletas, larguras relativas em CSS, tabelas maiores que a área útil, mesclagens e toda a formatação CSS de células Delta. Não representa uma declaração de paridade completa da conversão Delta/DOCX.
 
+## Rodada 114 — mesclagens, cores e alinhamento de células Delta no DOCX
+
+### UX-235 — exportação direta perdia colspan/rowspan — corrigido
+
+Importei `/tmp/dq114-mesclas.json` pela interface. A tabela tem três colunas de 100 px; **MESCLADA** ocupa duas colunas e duas linhas, com **A** e **B** à direita, e **C/D/E** na terceira linha. No editor, a grade estava correta. O DOCX exportado antes da correção abriu no Word com todas as células independentes: **B** caiu na primeira coluna e as duas primeiras linhas ficaram incompletas.
+
+O exportador lia somente as propriedades `word`, ignorando `cell.colspan` e `cell.rowspan` vindos do Delta. Agora converte colspan em `w:gridSpan` e materializa as células de continuação exigidas pelo Word (`w:vMerge`). Essa adaptação atua numa cópia para exportação; não altera a árvore, posições ou histórico do editor. Tabelas com células de continuação Word existentes não recebem continuações duplicadas. Os caminhos síncrono e assíncrono usam a mesma conversão.
+
+### UX-236 — fundo e alinhamento vertical Delta desapareciam no DOCX — corrigido
+
+Na mesma amostra, amarelo, ciano e verde sumiam no Word. A apresentação da célula agora fornece `w:shd` e `w:vAlign`, incluindo propriedades diretas, mapas CSS e declarações CSS em texto. `middle` passa a `center`; cores opacas em hexadecimal, nomes e funções suportadas são convertidas para RGB. As continuações de mesclas recebem o mesmo fundo.
+
+A conversão mantém propriedades Word que não estão sendo substituídas. A primeira execução ampla detectou dois testes de preservação falhando porque células sem propriedades ganhavam um elemento vazio; a correção mantém a ausência original. Os testes de estilos condicionais e de tipografia da tabela passaram novamente, incluindo salvamento sem edição e preservação de estilos herdados.
+
+### Comparação visual e experiência
+
+Exportei novamente pelo botão **Arquivo → DOCX**, abri o resultado no Word desktop e conferi a mescla retangular, as três cores e o alinhamento vertical. Reabri esse DOCX pelo botão **Arquivo → Abrir DOCX** do editor: a grade, o texto e as cores permaneceram. Fechei as amostras e a aba temporária.
+
+![Tabela Delta original no editor](screenshots/ux-2026-12-02/editor-delta-celulas-mescladas.png)
+
+![Mesclas e cores perdidas antes da correção](screenshots/ux-2026-12-02/word-delta-mesclas-antes.png)
+
+![Mesclas e cores preservadas no Word](screenshots/ux-2026-12-02/word-delta-mesclas-corrigidas.png)
+
+![DOCX reaberto no editor](screenshots/ux-2026-12-02/editor-delta-mesclas-reimportadas.png)
+
+### Validação e limites
+
+Nove regressões novas cobrem mesclas no início, meio e fim da linha, mesclas paralelas, colspan isolado, alinhamento, cores e imutabilidade do documento. Comparam posições, larguras e spans após exportar/reimportar por ambos os caminhos e após uma segunda exportação para evitar duplicação das continuações.
+
+**1.382 testes distintos passaram: 1.136 VM e 246 Chrome**, com execução serial das suítes Chrome. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs finais: `/tmp/dq114_units.log`, `/tmp/dq114_browser.log`, `/tmp/dq114_analyze.log`.
+
+Ainda faltam comparações de mesclas que atravessam páginas, grades esparsas malformadas, combinações de rowspan Delta com continuações Word na mesma tabela e CSS com transparência parcial. Bordas CSS personalizadas e toda a formatação de células não estão cobertas por esta correção. A evidência desta rodada é da exportação/reimportação, não de todos os comandos de edição de células mescladas.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

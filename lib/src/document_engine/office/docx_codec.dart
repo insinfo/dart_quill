@@ -46,6 +46,7 @@ import 'schema.dart';
 import 'style_catalog.dart';
 import 'table_style.dart';
 import 'table_width.dart';
+import 'delta_table_export.dart';
 import 'sha256.dart';
 import 'snapshot.dart';
 import 'text_box_drawing.dart';
@@ -3098,6 +3099,7 @@ class OfficeDocxCodec {
   }
 
   WpTable _nodeToTable(PMNode node, {WpTable? base}) {
+    node = officeTableWithExplicitMerges(node);
     final rows = <WpTableRow>[];
     for (var r = 0; r < node.childCount; r++) {
       final row = node.child(r);
@@ -3165,7 +3167,7 @@ class OfficeDocxCodec {
           }
         }
         cells.add(WpTableCell(
-          properties: _tableCellPropertiesFromJson(cellWord),
+          properties: _tableCellPropertiesFromJson(officeCellWordProperties(cell)),
           blocks: cellBlocks,
         ));
       }
@@ -3194,6 +3196,7 @@ class OfficeDocxCodec {
     WpTable? base,
     required _CooperativeImportClock clock,
   }) async {
+    node = officeTableWithExplicitMerges(node);
     final rows = <WpTableRow>[];
     for (var r = 0; r < node.childCount; r++) {
       if (clock.expired) await clock.yieldNow();
@@ -3270,7 +3273,7 @@ class OfficeDocxCodec {
           }
         }
         cells.add(WpTableCell(
-          properties: _tableCellPropertiesFromJson(cellWord),
+          properties: _tableCellPropertiesFromJson(officeCellWordProperties(cell)),
           blocks: cellBlocks,
         ));
       }
