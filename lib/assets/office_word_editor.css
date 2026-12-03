@@ -2262,3 +2262,18 @@ button.dq-office-zoom-label { border: 0; background: transparent; font: inherit;
 .dq-office-format-painter [contenteditable='true'] * {
   cursor: url("office_format_cursor.svg") 1 25, text;
 }
+
+/* Nine cell-content positions: vector geometry, aligned on both axes. */
+.dq-office-cell-align-grid { display:grid; grid-template-columns:repeat(3, 26px); gap:0; }
+.dq-office-btn.dq-office-cell-align-button { width:26px; min-width:26px; height:24px; padding:2px; }
+.dq-office-cell-align-icon { display:flex; width:18px; height:18px; border:1px solid #8a969f; box-sizing:border-box; padding:2px; }
+.dq-office-cell-align-icon[data-vertical="top"] { align-items:flex-start; }
+.dq-office-cell-align-icon[data-vertical="center"] { align-items:center; }
+.dq-office-cell-align-icon[data-vertical="bottom"] { align-items:flex-end; }
+.dq-office-cell-align-lines { display:flex; flex-direction:column; gap:2px; width:100%; }
+.dq-office-cell-align-icon[data-horizontal="left"] .dq-office-cell-align-lines { align-items:flex-start; }
+.dq-office-cell-align-icon[data-horizontal="center"] .dq-office-cell-align-lines { align-items:center; }
+.dq-office-cell-align-icon[data-horizontal="right"] .dq-office-cell-align-lines { align-items:flex-end; }
+.dq-office-cell-align-lines > span { display:block; width:100%; height:1px; background:currentColor; }
+.dq-office-cell-align-lines > span:nth-child(2) { width:65%; }
+.dq-office-cell-align-extras { display:flex; flex-direction:column; gap:3px; }

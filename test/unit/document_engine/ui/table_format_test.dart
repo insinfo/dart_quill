@@ -302,6 +302,35 @@ void main() {
     });
   });
 
+  for (final vertical in ['top', 'center', 'bottom']) {
+    for (final horizontal in ['left', 'center', 'right']) {
+      test('cell position $vertical/$horizontal preserves selection, outside cells and DOCX', () {
+        final doc = grid3x3();
+        final selected = rowSelected(doc, 1);
+        final after = run(selected, (s, dispatch) =>
+            ops.setCellContentAlignment(s, dispatch, vertical, horizontal));
+        expect(after.selection.eq(selected.selection), isTrue);
+        expect(after.doc.textContent, doc.textContent);
+        for (final c in [0, 1, 2]) {
+          expect(cellMapOf(after.doc, 1, c)!['verticalAlign'], vertical);
+          final map = OfficeTableMap.of(after.doc, tablePositionOf(after.doc));
+          expect(map.cellCovering(1, c)!.node.child(0).attrs['align'], horizontal);
+          expect(map.cellCovering(1, c)!.node.child(0).attrs['style']['align'], horizontal);
+          expect(cellMapOf(after.doc, 0, c)?['verticalAlign'], isNull);
+          expect(map.cellCovering(0, c)!.node.child(0).attrs['align'], isNull);
+        }
+        final codec = OfficeDocxCodec(schema: schema);
+        final loaded = PMNode.fromJSON(schema, codec.import(codec.exportDocument(after.doc)).snapshot.body);
+        final map = OfficeTableMap.of(loaded, tablePositionOf(loaded));
+        for (final c in [0, 1, 2]) {
+          final cell = map.cellCovering(1, c)!.node;
+          expect(cell.attrs['word']['vAlign'], vertical);
+          expect(cell.child(0).attrs['style']['align'], horizontal);
+        }
+      });
+    }
+  }
+
   group('alinhamento vertical', () {
     test('grava verticalAlign na célula e vAlign no dialeto Word', () {
       final doc = grid3x3();

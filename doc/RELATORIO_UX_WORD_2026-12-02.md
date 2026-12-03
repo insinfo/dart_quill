@@ -2508,6 +2508,38 @@ As abas locais de teste foram encerradas. `Documento19` e `Documento20` foram de
 
 Permanecem as lacunas de estilos/cores de tema de tabelas, os limites do pincel descritos na rodada 82 e as demais pendências de paridade. Esta correção não altera a semântica de seleção após operações estruturais como mesclar, dividir ou excluir células.
 
+## Rodada 84 — nove posições de alinhamento dentro das células
+
+### UX-196 — Tabela Layout só oferecia três alinhamentos verticais
+
+A comparação no Word para macOS mostrou o grupo Alinhamento com uma grade de nove comandos: as combinações de superior/centro/inferior com esquerda/centro/direita. Na largura da janela usada, o grupo estava recolhido em um menu. Escolher “Alinhar à Parte Inferior Direita” marcou esse comando e criou uma única ação de histórico “Alinhar Abaixo à Direita”.
+
+O editor tinha apenas Alinhar acima, Alinhar ao centro e Alinhar abaixo, que mudavam somente a posição vertical. A aba Tabela Layout agora exibe a grade 3×3, com os nomes observados no Word, estado pressionado conforme o conteúdo selecionado e ícones vetoriais desenhados em CSS. A moldura da célula e as linhas internas indicam os dois eixos; não há dependência de emoji ou de novos glifos de fonte.
+
+Cada comando altera a posição vertical das células e o alinhamento dos parágrafos selecionados em uma operação de histórico. A seleção retangular, os demais atributos, o texto e suas marcas são preservados. O alinhamento horizontal também é atualizado no mapa de estilo do parágrafo, para que um valor importado não continue sobrepondo a escolha nova. Seleções com posições diferentes não mostram uma opção comum como ativa.
+
+![Word: grade de nove posições no grupo recolhido](screenshots/ux-2026-12-02/word-alinhamento-nove-posicoes.png)
+![Editor: inferior direito nas quatro células](screenshots/ux-2026-12-02/alinhamento-inferior-direito.png)
+![Editor: centralizado nos dois eixos](screenshots/ux-2026-12-02/alinhamento-centralizado.png)
+
+O teste manual também encontrou um problema de foco: depois de editar Altura e clicar em alinhamento, Cmd+Z podia ficar fora do editor. O comando agora devolve o foco ao documento. No reteste, editar a altura para 3 cm, aplicar inferior direito, centralizar e pressionar Cmd+Z restaurou inferior direito nas quatro células, sem desfazer a altura.
+
+O DOCX foi exportado pela interface e aberto no Word. As quatro palavras ficaram na parte inferior direita das células, e Alfa manteve o negrito.
+
+![DOCX exportado e aberto no Word](screenshots/ux-2026-12-02/word-alinhamento-docx.png)
+
+### Validação e limites
+
+**1.214 testes passaram: 1.009 VM e 205 Chrome.** Análise estática sem problemas; verificação dos 129 ícones de fonte e assets passou. Logs: `/tmp/dq84_units.log`, `/tmp/dq84_browser.log`, `/tmp/dq84_analyze.log`, `/tmp/dq84_focused_units.log` e `/tmp/dq84_focused_browser.log`.
+
+Nove regressões VM cobrem cada combinação, seleção de uma linha em grade 3×3, células externas intactas, preservação de texto e exportação/reimportação DOCX. Uma regressão Chrome percorre os nove botões, verifica posições reais dos runs nos dois eixos, limites das células, seleção, uma única opção ativa, desfazer/refazer após foco num campo da faixa e DOCX com negrito. O teste antigo da aba foi atualizado para o novo comando combinado.
+
+`Documento21` foi usado como amostra temporária no Word e descartado. O DOCX exportado foi fechado sem edição e a aba local foi encerrada. O documento recuperado do usuário permaneceu intacto.
+
+A rodada não certifica alinhamento em texto vertical, tabelas com direção RTL ou todas as combinações de tabelas aninhadas/mescladas. A Direção do Texto continua pendente. Os novos botões acompanham a faixa existente, mas ainda não foi reproduzido o recolhimento específico do grupo Alinhamento em um único menu como no Word.
+
+**Falha adicional observada, ainda pendente:** colar HTML com `<tr style="height:100px">` não preservou a altura da linha; o editor mostrou altura mínima de conteúdo. Para o teste de alinhamento, a altura foi definida pelo campo Altura do próprio editor. Essa perda na importação HTML precisa de uma correção própria.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

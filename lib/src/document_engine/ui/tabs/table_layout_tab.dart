@@ -139,31 +139,7 @@ List<DomElement> buildTableLayoutTab(RibbonContext ctx) {
             icon: 'advanced-ratio'),
       ]),
     ]),
-    kit.group('Alinhamento', [
-      kit.row([
-        for (final (value, text, title, icon) in const [
-          ('top', '⤒', 'Alinhar acima', 'align-top'),
-          ('center', '⇳', 'Alinhar ao centro', 'align-middle'),
-          ('bottom', '⤓', 'Alinhar abaixo', 'align-bottom'),
-        ])
-          kit.button(
-              text,
-              title,
-              () => run(() =>
-                  ops.setCellVerticalAlign(c.activeView.state, c.dispatch, value)),
-              icon: icon),
-      ]),
-      kit.row([
-        kit.button(
-            'Margens da Célula',
-            'Margens internas da célula (w:tcMar)',
-            () => run(() =>
-                openTablePropertiesDialog(c, initialGroup: officeCellTab)),
-            extraClass: 'dq-office-btn-labeled'),
-        menuButton(c, 'Direção do Texto', 'Direção do Texto',
-            'table:textdirection', _textDirectionEntries),
-      ]),
-    ]),
+    _cellAlignmentGroup(ctx),
     kit.group('Dados', [
       kit.row([
         _repeatHeaderButton(ctx),
@@ -448,4 +424,75 @@ void _distributeRows(OfficeWordController c) {
     c.dispatch,
     heightTwips: total ~/ positions.length,
   );
+}
+
+/// A 3 × 3 grid communicates the two axes without ambiguous arrow glyphs.
+DomElement _cellAlignmentGroup(RibbonContext ctx) {
+  final c = ctx.controller;
+  final kit = ctx.kit;
+  final grid = kit.el('div', 'dq-office-cell-align-grid');
+  grid.setAttribute('role', 'group');
+  grid.setAttribute('aria-label', 'Alinhamento do conteúdo das células');
+  for (final (vertical, horizontal, label) in const [
+    ('top', 'left', 'Alinhar à Parte Superior Esquerda'),
+    ('top', 'center', 'Alinhar Centralizado à Parte Superior'),
+    ('top', 'right', 'Alinhar à Parte Superior Direita'),
+    ('center', 'left', 'Alinhar Centralizado à Esquerda'),
+    ('center', 'center', 'Alinhar Centralizado'),
+    ('center', 'right', 'Alinhar Centralizado à Direita'),
+    ('bottom', 'left', 'Alinhar à Parte Inferior Esquerda'),
+    ('bottom', 'center', 'Alinhar Centralizado à Parte Inferior'),
+    ('bottom', 'right', 'Alinhar à Parte Inferior Direita'),
+  ]) {
+    final button = kit.button('', label, () {
+      c.syncSelection();
+      if (ops.setCellContentAlignment(c.activeView.state, c.dispatch,
+          vertical, horizontal)) {
+        c.dispatch(closeHistory(c.activeView.state.tr));
+        c.activeView.focus();
+      }
+    }, extraClass: 'dq-office-cell-align-button');
+    button.setAttribute('aria-label', label);
+    final icon = kit.el('span', 'dq-office-cell-align-icon');
+    icon.setAttribute('aria-hidden', 'true');
+    icon.setAttribute('data-vertical', vertical);
+    icon.setAttribute('data-horizontal', horizontal);
+    final lines = kit.el('span', 'dq-office-cell-align-lines');
+    for (var i = 0; i < 3; i++) lines.append(kit.el('span', ''));
+    icon.append(lines);
+    button.append(icon);
+    void refresh() {
+      final scope = ops.tableFormatScope(c.activeView.state);
+      var selected = scope != null && scope.cells.isNotEmpty;
+      if (scope != null) {
+        for (final cell in scope.cells) {
+          final presentation = cell.node.attrs['cell'];
+          final word = cell.node.attrs['word'];
+          final v = (presentation is Map ? presentation['verticalAlign'] : null) ??
+              (word is Map ? word['vAlign'] : null) ?? 'top';
+          if ((v == 'middle' ? 'center' : v) != vertical) selected = false;
+          cell.node.descendants((node, pos, parent, index) {
+            if (!node.isTextblock) return true;
+            final style = node.attrs['style'];
+            final h = (style is Map ? style['align'] : null) ?? node.attrs['align'] ?? 'left';
+            if (h != horizontal) selected = false;
+            return false;
+          });
+        }
+      }
+      button.setAttribute('aria-pressed', '$selected');
+      button.classes.toggle('dq-office-btn-active', selected);
+    }
+    ctx.registerRefresh(refresh);
+    refresh();
+    grid.append(button);
+  }
+  final extras = kit.el('div', 'dq-office-cell-align-extras');
+  extras.append(menuButton(c, 'Direção do Texto', 'Direção do Texto',
+      'table:textdirection', _textDirectionEntries));
+  extras.append(kit.button('Margens da Célula', 'Margens internas da célula (w:tcMar)', () {
+    c.syncSelection();
+    openTablePropertiesDialog(c, initialGroup: officeCellTab);
+  }, extraClass: 'dq-office-btn-labeled'));
+  return kit.group('Alinhamento', [kit.row([grid, extras])]);
 }

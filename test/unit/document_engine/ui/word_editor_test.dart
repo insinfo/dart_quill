@@ -1868,11 +1868,12 @@ void main() {
       final editor = mountWithTable();
       caretIntoTable(editor);
       click(tab('Tabela Layout'));
-      click(byTitle('Alinhar ao centro'));
+      click(byTitle('Alinhar Centralizado'));
 
       final cell = tableOf(editor).child(0).child(0);
       expect((cell.attrs['cell'] as Map)['verticalAlign'], 'center');
       expect((cell.attrs['word'] as Map)['vAlign'], 'center');
+      expect(cell.child(0).attrs['align'], 'center');
     });
   });
 

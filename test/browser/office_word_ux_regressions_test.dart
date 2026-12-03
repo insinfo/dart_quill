@@ -1087,6 +1087,76 @@ void main() {
   });
 
 
+  test('nine cell positions project both axes and undo together', () async {
+    mount(paragraphs: 1);
+    final p = schema.node('paragraph', {'style': {'align': 'justify'}},
+        Fragment.from(schema.text('Alfa', [schema.mark('bold')])));
+    final doc = schema.node('doc', null, Fragment.from(schema.node('table',
+        {'colWidths': [3000, 3000], 'word': {'layout': 'fixed'}},
+        Fragment.from(schema.node('tableRow', {'word': {'heightTwips': 1800, 'heightRule': 'atLeast'}},
+            Fragment.from([for (var i = 0; i < 2; i++) schema.node('tableCell', null, Fragment.from(p))]))))));
+    editor.openDocument(doc);
+    final map = OfficeTableMap.of(doc, 0);
+    editor.view.dispatch(editor.state.tr..setSelection(CellSelection.create(doc,
+        map.cells.first.pos, map.cells.last.pos, map.cells.map((c) => c.pos).toList())));
+    editor.view.focus();
+    final selection = editor.state.selection;
+    final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+    for (var i = 0; i < tabs.length; i++) {
+      final tab = tabs.item(i)! as web.HTMLElement;
+      if (tab.textContent == 'Tabela Layout') tab.click();
+    }
+    final positions = <String, (double, double)>{};
+    for (final (vertical, horizontal, label) in [
+      ('top', 'left', 'Alinhar à Parte Superior Esquerda'),
+      ('top', 'center', 'Alinhar Centralizado à Parte Superior'),
+      ('top', 'right', 'Alinhar à Parte Superior Direita'),
+      ('center', 'left', 'Alinhar Centralizado à Esquerda'),
+      ('center', 'center', 'Alinhar Centralizado'),
+      ('center', 'right', 'Alinhar Centralizado à Direita'),
+      ('bottom', 'left', 'Alinhar à Parte Inferior Esquerda'),
+      ('bottom', 'center', 'Alinhar Centralizado à Parte Inferior'),
+      ('bottom', 'right', 'Alinhar à Parte Inferior Direita'),
+    ]) {
+      final before = editor.state.doc;
+      // A preceding ribbon field must not retain keyboard focus after aligning.
+      (nativeHost.querySelector('input[title="Altura da linha (cm)"]')! as web.HTMLElement).focus();
+      (nativeHost.querySelector('[title="$label"]')! as web.HTMLElement).click();
+      final after = editor.state.doc;
+      expect(editor.state.selection.eq(selection), isTrue);
+      expect(after.textContent, doc.textContent);
+      expect(nativeHost.querySelectorAll('.dq-office-cell-align-button[aria-pressed="true"]').length, 1);
+      expect(nativeHost.querySelector('[title="$label"]')!.getAttribute('aria-pressed'), 'true');
+      final cells = nativeHost.querySelectorAll('[role="cell"]');
+      for (var i = 0; i < cells.length; i++) {
+        final cell = cells.item(i)! as web.Element;
+        final rect = cell.getBoundingClientRect();
+        final run = cell.querySelector('.dq-office-run')!.getBoundingClientRect();
+        expect(run.left, greaterThanOrEqualTo(rect.left));
+        expect(run.right, lessThanOrEqualTo(rect.right + 1));
+        expect(run.top, greaterThanOrEqualTo(rect.top));
+        expect(run.bottom, lessThanOrEqualTo(rect.bottom + 1));
+        if (i == 0) positions['$vertical/$horizontal'] = (run.left, run.top);
+      }
+      key('z', ctrl: true);
+      expect(editor.state.doc.eq(before), isTrue);
+      key('y', ctrl: true);
+      expect(editor.state.doc.eq(after), isTrue);
+    }
+    expect(positions['top/left']!.$1, lessThan(positions['top/center']!.$1));
+    expect(positions['top/center']!.$1, lessThan(positions['top/right']!.$1));
+    expect(positions['top/left']!.$2, lessThan(positions['center/left']!.$2));
+    expect(positions['center/left']!.$2, lessThan(positions['bottom/left']!.$2));
+    final loaded = PMNode.fromJSON(schema, OfficeDocxCodec(schema: schema)
+        .import(await editor.exportDocxAsync()).snapshot.body);
+    loaded.descendants((node, pos, parent, index) {
+      if (node.type.name == 'tableCell') expect(node.attrs['word']['vAlign'], 'bottom');
+      if (node.type.name == 'paragraph') expect(node.attrs['style']['align'], 'right');
+      if (node.isText) expect(node.marks.any((m) => m.type.name == 'bold'), isTrue);
+      return true;
+    });
+  });
+
   for (final useQuickbar in [false, true]) {
     test('table shading keeps rectangle across colors, clearing and undo quickbar=$useQuickbar', () async {
       mount(paragraphs: 1);

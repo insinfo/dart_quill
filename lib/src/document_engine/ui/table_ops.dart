@@ -1094,6 +1094,29 @@ bool setCellVerticalAlign(
   return applyTableProperties(state, dispatch, cellVerticalAlign: value);
 }
 
+/// Word's nine cell positions set vertical cell alignment and paragraph
+/// alignment together. Patch all selected cells in one history event, retaining
+/// paragraph styles/marks and the structural selection for repeated commands.
+bool setCellContentAlignment(EditorState state,
+    void Function(Transaction) dispatch, String vertical, String horizontal) {
+  if (!['top', 'center', 'bottom'].contains(vertical) ||
+      !['left', 'center', 'right'].contains(horizontal)) return false;
+  final scope = tableFormatScope(state);
+  if (scope == null) return false;
+  final patch = _TablePatch();
+  for (final cell in scope.cells) {
+    _patchCellVerticalAlign(patch, cell, vertical);
+    cell.node.descendants((node, offset, parent, index) {
+      if (!node.isTextblock) return true;
+      final pos = cell.pos + 1 + offset;
+      patch.attrsOf(pos, node)['align'] = horizontal;
+      patch.mapOf(pos, node, 'style')['align'] = horizontal;
+      return false;
+    });
+  }
+  return patch.commit(state, (tr) => dispatch(closeHistory(tr)));
+}
+
 /// As posições dos nós `tableRow` alcançados pelo escopo da seleção.
 List<int> selectedRowPositions(EditorState state) {
   final scope = tableFormatScope(state);
