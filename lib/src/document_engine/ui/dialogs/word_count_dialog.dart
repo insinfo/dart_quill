@@ -42,7 +42,13 @@ OfficeWordStatistics officeWordStatistics(OfficeWordController controller,
           ? _boxDocument(controller, selectedBox)
           : view.state.doc.type.create())
       : selected
-          ? view.state.doc.type.create(null, selection.content().content)
+          ? view.state.doc.type.create(null, selection is CellSelection
+              ? Fragment.from([
+                  for (final range in selection.ranges)
+                    ...view.state.doc.slice(range.fromRes.pos, range.toRes.pos, true)
+                        .content.content,
+                ])
+              : selection.content().content)
           : view.state.doc;
   final text = StringBuffer();
   var paragraphs = 0;
@@ -68,16 +74,20 @@ OfficeWordStatistics officeWordStatistics(OfficeWordController controller,
   final charactersWithSpaces =
       source.replaceAll(RegExp(r'[\r\n]'), '').runes.length;
   final characters = source.replaceAll(RegExp(r'\s'), '').runes.length;
-  final from = selected ? selection.from : 0;
-  final to = selected ? selection.to : view.state.doc.content.size;
+  bool overlapsSelection(int start, int end) => !selected ||
+      selection.ranges.any((range) => start < range.toRes.pos &&
+          (end > range.fromRes.pos ||
+              (start == end && start >= range.fromRes.pos)));
+  bool selectedPosition(int position) => !selected ||
+      selection.ranges.any((range) => position >= range.fromRes.pos &&
+          position < range.toRes.pos);
   var lines = 0;
   final pages = <int>{};
   void countBlock(BlockFragment block, int pageIndex) {
     for (final line in block.lines) {
       final start = block.docPos + line.charStart;
       final end = block.docPos + line.charEnd;
-      if (selected &&
-          !(start < to && (end > from || (start == end && start >= from)))) {
+      if (!overlapsSelection(start, end)) {
         continue;
       }
       if (selectedBox == null) lines++;
@@ -87,7 +97,7 @@ OfficeWordStatistics officeWordStatistics(OfficeWordController controller,
           final box = segment.textBox;
           if (box == null) continue;
           final position = block.docPos + box.charStartInBlock;
-          if (selected && (position < from || position >= to)) continue;
+          if (!selectedPosition(position)) continue;
           lines += box.contentBlocks.isEmpty
               ? box.text.split('\n').length
               : box.contentBlocks

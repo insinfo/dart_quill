@@ -2507,6 +2507,41 @@ void main() {
     expect(officeWordStatistics(editor).lines, 1);
   });
 
+  test('contagem de células usa todas as faixas sem incluir células intermediárias', () {
+    mount(paragraphs: 1);
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('table', null, Fragment.from([
+        for (final texts in [['Alfa', 'Beta'], ['Gama', 'Delta']])
+          schema.node('tableRow', null, Fragment.from([
+            for (final text in texts) schema.node('tableCell', null, Fragment.from([
+              schema.node('paragraph', null, Fragment.from([schema.text(text)]))
+            ]))
+          ]))
+      ])), schema.node('paragraph')
+    ])));
+    final doc = editor.state.doc;
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(doc, 4)));
+    selectTableRow(editor.state, editor.view.dispatch);
+    final row = officeWordStatistics(editor);
+    expect(row.values, {'pages': 1, 'words': 2, 'characters': 8,
+      'charactersWithSpaces': 8, 'paragraphs': 2, 'lines': 2});
+    expect(nativeHost.querySelector('[aria-label="Contar Palavras"]')!.textContent,
+        '4 palavras', reason: 'Word keeps the document total for structural cell selection');
+    selectTableColumn(editor.state, editor.view.dispatch);
+    final column = officeWordStatistics(editor);
+    expect(column.words, 2);
+    expect(column.characters, 8);
+    expect(column.paragraphs, 2);
+    expect(column.lines, 2);
+    openWordCountDialog(editor);
+    expect(nativeHost.querySelector('[data-field="words"]')!.textContent, '2');
+    key('Escape');
+    expect(editor.state.doc.eq(doc), isTrue);
+    selectWholeTable(editor.state, editor.view.dispatch);
+    expect(officeWordStatistics(editor).words, 4);
+    expect(officeWordStatistics(editor).lines, 4);
+  });
+
   test('contagem inclui caixa selecionada e permite excluí-la do total', () {
     mount();
     final pos = insertTextBox(editor, enterEditing: false)!;

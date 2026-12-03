@@ -1943,6 +1943,30 @@ No navegador, Cmd+X na primeira linha deixou Gama/Delta; Cmd+Z restaurou as quat
 
 Ainda pendem a equivalência de recortes que atravessam mesclagens verticais, cópia isolada de continuações `vMerge`, linhas sem células próprias por `rowspan`, colagem matricial sobre células existentes e seleções nativas de texto atravessando células. Para recorte de linhas em tabelas com mesclagem vertical, esta rodada preserva a estrutura e limpa o conteúdo selecionado; isso **ainda diverge do Word**. A captura também mostra a contagem de seleção indicando uma palavra para duas células com uma palavra cada: o contador ainda considera a primeira faixa e precisa ser corrigido. Não se declara paridade completa de tabelas.
 
+## Rodada 65 — estatísticas de células selecionadas
+
+### UX-158 — diálogo contava apenas a primeira célula: corrigido
+
+A seleção retangular contém múltiplas faixas. O diálogo usava somente a primeira para texto e limites de posição; por isso subcontava palavras, caracteres, parágrafos e linhas. Agora reúne o conteúdo de todas as faixas e testa a interseção das linhas projetadas com cada faixa, sem incluir células intermediárias não selecionadas.
+
+Referência verificada no Microsoft Word local com `Alfa/Beta; Gama/Delta`: selecionar a primeira linha e abrir Contar Palavras resulta em **1 página, 2 palavras, 8 caracteres com/sem espaços, 2 parágrafos e 2 linhas**. O Quill apresentou os mesmos valores. Selecionar a primeira coluna também apresentou 2 palavras, 8 caracteres, 2 parágrafos e 2 linhas; Beta não entrou na contagem entre Alfa e Gama.
+
+![Contagem da linha no Word](screenshots/ux-2026-12-02/word-contagem-linha.png)
+
+![Contagem da linha no Quill](screenshots/ux-2026-12-02/contagem-linha-duas-celulas.png)
+
+### UX-159 — barra de status mostrava a primeira célula: corrigido conforme referência observada
+
+A observação direta refinou a pendência da rodada 64: com a **linha estruturalmente selecionada**, o Word manteve **4 palavras** na barra e mostrou **2 palavras** no diálogo. Portanto a barra do Quill agora mantém o total do documento em seleções de células, em vez de exibir a primeira célula ou substituir esse total pela soma da seleção. O comportamento das seleções comuns de texto e de caixas não foi alterado nesta rodada.
+
+### Validação e limites
+
+**163 testes em Chrome passaram**, incluindo as três suítes de UI/view/editor; análise estática sem problemas. Logs: `/tmp/dq65_focus.log`, `/tmp/dq65_browser.log` e `/tmp/dq65_analyze.log`. As alterações ficaram na contagem da UI; as 714 regressões VM aprovadas na rodada 64 não foram repetidas.
+
+Regressão Chrome nova cobre a linha, uma coluna com faixas descontínuas, tabela inteira, valores do diálogo e total da barra, além de confirmar que abrir/fechar o diálogo não modifica o documento. Testes manuais foram feitos no Word e no navegador em documentos temporários, encerrados após a verificação.
+
+Esta correção não resolve as pendências estruturais de mesclagem vertical e colagem matricial da rodada 64. Estatísticas de continuações de mesclagens, tabelas aninhadas, idiomas sem separadores de palavras e notas de rodapé/fim ainda exigem comparação específica. O diálogo do Word observado oferece incluir notas de rodapé/fim; o Quill ainda oferece apenas caixas de texto, outra diferença pendente.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

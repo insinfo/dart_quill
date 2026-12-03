@@ -6,7 +6,7 @@ library;
 
 import '../../platform/dom.dart';
 import '../model/index.dart' show PMNode;
-import '../state/index.dart' show NodeSelection;
+import '../state/index.dart' show NodeSelection, CellSelection;
 import 'controller.dart';
 import 'find_replace.dart';
 import 'dialogs/word_count_dialog.dart';
@@ -133,8 +133,12 @@ class OfficeStatusBar {
     final selection = controller.activeView.state.selection;
     final imageSelected =
         selection is NodeSelection && selection.node.type.name == 'image';
+    // Word keeps the document total for structural cell selections; its
+    // Word Count dialog reports the selected cells separately.
     final selected =
-        selection.empty || imageSelected ? null : selection.content().content;
+        selection.empty || imageSelected || selection is CellSelection
+            ? null
+            : selection.content().content;
     final count = selected == null
         ? _wordCount
         : _wordPattern
