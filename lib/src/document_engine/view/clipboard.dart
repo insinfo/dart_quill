@@ -42,9 +42,7 @@ class OfficeClipboard {
 
   OfficeClipboardPayload serialize(Slice slice,
       {String? defaultFontFamily, double? defaultFontSizePt}) {
-    final text = slice.content.textBetween(0, slice.content.size,
-        blockSeparator: '\n',
-        leafText: (node) => node.type.name == 'hardBreak' ? '\n' : '');
+    final text = _plainFragment(slice.content);
     final buffer = StringBuffer()
       ..write('<div $officeSliceAttribute="')
       ..write(_escapeAttribute(jsonEncode(slice.toJSON())))
@@ -54,13 +52,15 @@ class OfficeClipboard {
       buffer.write(' style="${_escapeAttribute(defaults.join(';'))}"');
     buffer.write('>');
     for (var i = 0; i < slice.content.childCount; i++) {
-      _writeNode(buffer, slice.content.child(i));
+      _writeNode(
+          buffer, slice.content.child(i), defaultFontFamily, defaultFontSizePt);
     }
     buffer.write('</div>');
     return OfficeClipboardPayload(text: text, html: buffer.toString());
   }
 
-  void _writeNode(StringBuffer buffer, PMNode node) {
+  void _writeNode(StringBuffer buffer, PMNode node,
+      [String? defaultFontFamily, double? defaultFontSizePt]) {
     if (node.isText) {
       _writeText(buffer, node);
       return;
@@ -69,16 +69,282 @@ class OfficeClipboard {
       buffer.write('<br>');
       return;
     }
+    if (node.type.name == 'table') {
+      _writeTable(buffer, node, defaultFontFamily, defaultFontSizePt);
+      return;
+    }
     final tag = _blockTag(node);
     final raw = node.attrs['style'];
-    final styles =
-        raw is Map ? _fontCss(raw['family'], raw['sizePt']) : <String>[];
+    final styles = _fontCss(
+        raw is Map ? raw['family'] ?? defaultFontFamily : defaultFontFamily,
+        raw is Map ? raw['sizePt'] ?? defaultFontSizePt : defaultFontSizePt);
     buffer.write(
         '<$tag${styles.isEmpty ? '' : ' style="${_escapeAttribute(styles.join(';'))}"'}>');
     for (var i = 0; i < node.childCount; i++) {
-      _writeNode(buffer, node.child(i));
+      _writeNode(buffer, node.child(i), defaultFontFamily, defaultFontSizePt);
     }
     buffer.write('</$tag>');
+  }
+
+  static int _span(dynamic value) =>
+      (int.tryParse('$value') ?? 1).clamp(1, 1000);
+
+  static Map _properties(PMNode node, String name) =>
+      node.attrs[name] is Map ? node.attrs[name] as Map : const {};
+
+  /// Resolve both omitted HTML rowspan slots and explicit OOXML vMerge
+  /// continuations before emitting HTML. Never emit a duplicate merged cell.
+  static List<List<_ClipboardTableCell>> _tableGrid(PMNode table) {
+    final rows = <List<_ClipboardTableCell>>[];
+    final occupied = <int, Set<int>>{};
+    final active = <int, _ClipboardTableCell>{};
+    for (var r = 0; r < table.childCount; r++) {
+      final cells = <_ClipboardTableCell>[];
+      var column = 0;
+      for (final node in table.child(r).children) {
+        final cell = _properties(node, 'cell');
+        final word = _properties(node, 'word');
+        final merge = '${cell['vMerge'] ?? word['vMerge'] ?? ''}'.toLowerCase();
+        while (occupied[r]?.contains(column) ?? false) {
+          column++;
+        }
+        final cols = _span(cell['colspan'] ?? word['gridSpan']);
+        final owner = active[column];
+        if (merge == 'continue' &&
+            owner != null &&
+            owner.columns == cols &&
+            owner.row + owner.rows == r) {
+          owner.rows = r - owner.row + 1;
+        } else {
+          final count = _span(cell['rowspan']).clamp(1, table.childCount - r);
+          final entry = _ClipboardTableCell(node, r, column, cols, count);
+          cells.add(entry);
+          for (var c = column; c < column + cols; c++) {
+            active.remove(c);
+          }
+          if (merge == 'restart') active[column] = entry;
+          if (count > 1) {
+            for (var rr = r + 1; rr < r + count; rr++) {
+              occupied
+                  .putIfAbsent(rr, () => {})
+                  .addAll(List.generate(cols, (i) => column + i));
+            }
+          }
+        }
+        column += cols;
+      }
+      rows.add(cells);
+    }
+    return rows;
+  }
+
+  String _plainFragment(Fragment fragment) {
+    final out = StringBuffer();
+    var first = true;
+    for (final node in fragment.content) {
+      if (node.isBlock && !first) out.write('\n');
+      if (node.isText) {
+        out.write(node.text);
+      } else if (node.type.name == 'hardBreak') {
+        out.write('\n');
+      } else if (node.type.name == 'table') {
+        final rows = _tableGrid(node);
+        var columns = 0;
+        for (final row in rows) {
+          for (final cell in row) {
+            if (cell.column + cell.columns > columns)
+              columns = cell.column + cell.columns;
+          }
+        }
+        out.write(rows.map((row) {
+          final values = List.filled(columns, '');
+          for (final cell in row) {
+            values[cell.column] = _plainFragment(cell.node.content);
+          }
+          return values.join('\t');
+        }).join('\n'));
+      } else {
+        out.write(_plainFragment(node.content));
+      }
+      first = false;
+    }
+    return out.toString();
+  }
+
+  static Map<String, String> _declarations(String? style) {
+    final result = <String, String>{};
+    for (final declaration in (style ?? '').split(';')) {
+      final colon = declaration.indexOf(':');
+      if (colon > 0)
+        result[declaration.substring(0, colon).trim().toLowerCase()] =
+            declaration.substring(colon + 1).trim();
+    }
+    return result;
+  }
+
+  void _writeTable(StringBuffer buffer, PMNode table, String? defaultFontFamily,
+      double? defaultFontSizePt) {
+    final border = '${_properties(table, 'anchor')['border'] ?? 1}';
+    buffer.write(
+        '<table border="${border == '0' ? '0' : '1'}" style="border-collapse:collapse">');
+    final widths = table.attrs['colWidths'];
+    if (widths is List && widths.isNotEmpty) {
+      buffer.write('<colgroup>');
+      for (final width in widths) {
+        final pt = width is num
+            ? width / 20
+            : width is Map
+                ? _htmlPoints('${width['width'] ?? ''}')
+                : null;
+        buffer.write(pt == null ? '<col>' : '<col style="width:${pt}pt">');
+      }
+      buffer.write('</colgroup>');
+    }
+    for (final row in _tableGrid(table)) {
+      buffer.write('<tr>');
+      for (final entry in row) {
+        final node = entry.node;
+        final props = _properties(node, 'cell');
+        final css = _declarations(props['style']?.toString());
+        final background = _color(props['backgroundColor'] ??
+            props['background'] ??
+            css['background-color']);
+        final align = props['verticalAlign'] ??
+            props['vertical-align'] ??
+            _properties(node, 'word')['vAlign'] ??
+            css['vertical-align'];
+        final styles = <String>[
+          if (background != null && background != 'null')
+            'background-color:$background',
+          if (const ['top', 'middle', 'center', 'bottom'].contains(align))
+            'vertical-align:${align == 'center' ? 'middle' : align}',
+        ];
+        final tag = node.attrs['tag'] == 'th' ? 'th' : 'td';
+        buffer.write(
+            '<$tag${entry.columns > 1 ? ' colspan="${entry.columns}"' : ''}${entry.rows > 1 ? ' rowspan="${entry.rows}"' : ''}${styles.isEmpty ? '' : ' style="${_escapeAttribute(styles.join(';'))}"'}>');
+        for (final child in node.children) {
+          _writeNode(buffer, child, defaultFontFamily, defaultFontSizePt);
+        }
+        buffer.write('</$tag>');
+      }
+      buffer.write('</tr>');
+    }
+    buffer.write('</table>');
+  }
+
+  static double? _htmlPoints(String value) {
+    final match = RegExp(r'^([\d.]+)\s*(pt|px)?$', caseSensitive: false)
+        .firstMatch(value.trim());
+    if (match == null) return null;
+    final number = double.tryParse(match[1]!);
+    if (number == null || !number.isFinite || number <= 0) return null;
+    return match[2]?.toLowerCase() == 'pt' ? number : number * 0.75;
+  }
+
+  PMNode? _parseTable(h.Element table, Schema schema, List<Mark> marks) {
+    if (schema.nodes['table'] == null) return null;
+    final sourceRows = <h.Element>[];
+    final rowGroupEnds = <int>[];
+    for (final child in table.children) {
+      if (child.localName == 'tr') {
+        sourceRows.add(child);
+        rowGroupEnds.add(-1);
+      }
+      if (const ['thead', 'tbody', 'tfoot'].contains(child.localName)) {
+        final group = child.children.where((e) => e.localName == 'tr').toList();
+        final end = sourceRows.length + group.length;
+        sourceRows.addAll(group);
+        rowGroupEnds.addAll(List.filled(group.length, end));
+      }
+    }
+    final rows = <PMNode>[];
+    final pending = <int, ({int until, int columns})>{};
+    for (var r = 0; r < sourceRows.length; r++) {
+      final row = sourceRows[r];
+      final cells = <PMNode>[];
+      var column = 0;
+      void continuations() {
+        while (pending[column] != null && pending[column]!.until > r) {
+          final merge = pending[column]!;
+          cells.add(schema.node(
+              'tableCell',
+              {
+                'cell': {'colspan': merge.columns},
+                'word': {'vMerge': 'continue'}
+              },
+              Fragment.from([schema.node('paragraph')])));
+          column += merge.columns;
+        }
+      }
+
+      final rowMarks = _marksFor('tr', row, schema, marks);
+      for (final cell in row.children
+          .where((e) => e.localName == 'td' || e.localName == 'th')) {
+        continuations();
+        final columns = _span(cell.attributes['colspan']);
+        final rawRows = cell.attributes['rowspan'];
+        final remaining =
+            (rowGroupEnds[r] < 0 ? sourceRows.length : rowGroupEnds[r]) - r;
+        final span =
+            (rawRows == '0' ? remaining : _span(rawRows)).clamp(1, remaining);
+        final blocks = <PMNode>[];
+        final inherited = _marksFor(cell.localName!, cell, schema, rowMarks);
+        _collectBlocks(cell, schema, blocks, inherited);
+        if (blocks.isEmpty) blocks.add(schema.node('paragraph'));
+        final css = _declarations(cell.attributes['style']);
+        final background =
+            _color(css['background-color'] ?? cell.attributes['bgcolor']);
+        final align = css['vertical-align'] ?? cell.attributes['valign'];
+        cells.add(schema.node(
+            'tableCell',
+            {
+              'tag': cell.localName,
+              'cell': {
+                if (columns > 1) 'colspan': columns,
+                if (background != null && background != 'null')
+                  'backgroundColor': background,
+                if (align != null)
+                  'verticalAlign': align == 'middle' ? 'center' : align,
+              },
+              if (span > 1) 'word': {'vMerge': 'restart'},
+            },
+            Fragment.from(blocks)));
+        if (span > 1) pending[column] = (until: r + span, columns: columns);
+        column += columns;
+      }
+      continuations();
+      if (cells.isNotEmpty)
+        rows.add(schema.node('tableRow', null, Fragment.from(cells)));
+    }
+    if (rows.isEmpty) return null;
+    final widths = <int>[];
+    var validWidths = true;
+    for (final child in table.children) {
+      final columns = child.localName == 'colgroup'
+          ? child.children
+          : child.localName == 'col'
+              ? [child]
+              : <h.Element>[];
+      for (final column in columns) {
+        final pt = _htmlPoints(
+            _declarations(column.attributes['style'])['width'] ??
+                column.attributes['width'] ??
+                '');
+        if (pt == null) {
+          validWidths = false;
+          break;
+        }
+        widths.addAll(
+            List.filled(_span(column.attributes['span']), (pt * 20).round()));
+      }
+    }
+    return schema.node(
+        'table',
+        {
+          'anchor': {'border': table.attributes['border'] ?? '1'},
+          if (validWidths && widths.isNotEmpty) 'colWidths': widths,
+        },
+        Fragment.from(rows));
   }
 
   void _writeText(StringBuffer buffer, PMNode node) {
@@ -234,6 +500,12 @@ class OfficeClipboard {
         continue;
       }
       final childMarks = _marksFor(tag, child, schema, marks);
+      if (tag == 'table') {
+        flushInline();
+        final table = _parseTable(child, schema, childMarks);
+        if (table != null) blocks.add(table);
+        continue;
+      }
       if (_inlineTags.contains(tag)) {
         pending.addAll(_inlineOf(child, schema, childMarks));
         continue;
@@ -512,4 +784,14 @@ class OfficeClipboard {
 
   static String _escapeAttribute(String value) =>
       _escapeText(value).replaceAll('"', '&quot;');
+}
+
+class _ClipboardTableCell {
+  _ClipboardTableCell(
+      this.node, this.row, this.column, this.columns, this.rows);
+  final PMNode node;
+  final int row;
+  final int column;
+  final int columns;
+  int rows;
 }

@@ -695,6 +695,47 @@ void main() {
     expect(editor.state.doc.toJSON(), before);
   });
 
+  test('external table clipboard preserves merged cells and supports editing and undo', () {
+    mount(paragraphs: 1);
+    editor.openDocument(schema.node('doc', null, Fragment.from([schema.node('paragraph')])));
+    editor.view.focus();
+    final incoming = web.DataTransfer()..setData('text/html',
+        '<table><tr><th colspan="2">Cabeçalho</th></tr>'
+        '<tr><td rowspan="2">Grupo</td><td>Primeiro</td></tr>'
+        '<tr><td>Segundo</td></tr></table>');
+    web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste',
+        web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: incoming)));
+    expect(nativeHost.querySelectorAll('[role="table"]').length, 1);
+    expect(nativeHost.querySelectorAll('[role="cell"]:not([aria-hidden="true"])').length, 4);
+    final table = editor.state.doc.firstChild!;
+    expect(table.type.name, 'table');
+    expect(table.childCount, 3);
+    expect(table.child(2).child(0).attrs['word']['vMerge'], 'continue');
+    final end = editor.state.selection.head;
+    editor.view.dispatch(editor.state.tr..insertText(' editável', end));
+    expect(editor.state.doc.textContent, contains('Segundo editável'));
+    editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+    editor.view.focus();
+    final copied = web.DataTransfer();
+    web.document.activeElement!.dispatchEvent(web.ClipboardEvent('copy',
+        web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: copied)));
+    expect(copied.getData('text/plain'), 'Cabeçalho\t\nGrupo\tPrimeiro\n\tSegundo editável');
+    final external = copied.getData('text/html').replaceFirst(RegExp(r' data-dq-office-slice="[^"]*"'), '');
+    expect(external, contains('<td rowspan="2">'));
+    expect(external, contains('<th colspan="2">'));
+    expect(external, contains('<p style="font-family:&quot;Arial&quot;;font-size:12pt">'));
+    editor.openDocument(schema.node('doc', null, Fragment.from([schema.node('paragraph')])));
+    editor.view.focus();
+    final again = web.DataTransfer()..setData('text/html', external);
+    web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste',
+        web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: again)));
+    expect(nativeHost.querySelectorAll('[role="cell"]:not([aria-hidden="true"])').length, 4);
+    expect(editor.state.doc.textContent, contains('Segundo editável'));
+    key('z', ctrl: true);
+    expect(editor.state.doc.textContent, isEmpty);
+    expect(nativeHost.querySelector('[role="table"]'), isNull);
+  });
+
   test('external clipboard keeps inline colors fonts and manual line breaks in rendered text', () {
     mount(paragraphs: 1);
     final source = schema.node('doc', null, Fragment.from([

@@ -80,6 +80,93 @@ void main() {
     });
   });
 
+  group('tabelas no HTML externo', () {
+    Slice parse(String html) => clipboard.parse(html: html, schema: schema)!;
+    String external(Slice slice) => clipboard.serialize(slice).html.replaceFirst(
+        RegExp(r' data-dq-office-slice="[^"]*"'), '');
+    const merged = '<table><tr><th colspan="2">Cabeçalho</th></tr>'
+        '<tr><td rowspan="2">Grupo</td><td>Primeiro</td></tr>'
+        '<tr><td>Segundo</td></tr></table>';
+
+    test('células, cabeçalhos e mesclagens sobrevivem sem metadados privados', () {
+      final slice = parse(merged);
+      final table = slice.content.firstChild!;
+      expect(table.type.name, 'table');
+      expect(table.childCount, 3);
+      expect(table.child(0).child(0).attrs['tag'], 'th');
+      expect(table.child(0).child(0).attrs['cell']['colspan'], 2);
+      expect(table.child(2).child(0).attrs['word']['vMerge'], 'continue');
+      final html = external(slice);
+      expect(html, contains('<th colspan="2">'));
+      expect(html, contains('<td rowspan="2">'));
+      expect(parse(html).content.eq(slice.content), isTrue);
+      expect(clipboard.serialize(slice).text,
+          'Cabeçalho\t\nGrupo\tPrimeiro\n\tSegundo');
+    });
+
+    test('células vazias e linha inteiramente coberta continuam estruturais', () {
+      final slice = parse('<table><tr><td rowspan="2">A</td>'
+          '<td rowspan="2"></td></tr><tr></tr></table>');
+      final table = slice.content.firstChild!;
+      expect(table.childCount, 2);
+      expect(table.child(1).childCount, 2);
+      expect(table.child(0).child(1).firstChild!.type.name, 'paragraph');
+      expect(external(slice), contains('<tr></tr>'));
+      expect(parse(external(slice)).content.eq(slice.content), isTrue);
+      expect(clipboard.serialize(slice).text, 'A\t\n\t');
+    });
+
+    test('rowspan zero termina na seção de linhas e não invade o próximo tbody', () {
+      final slice = parse('<table><tbody><tr><td rowspan="0">A</td><td>B</td></tr>'
+          '<tr><td>C</td></tr></tbody><tbody><tr><td>D</td><td>E</td></tr></tbody></table>');
+      final table = slice.content.firstChild!;
+      expect(table.childCount, 3);
+      expect(table.child(1).child(0).attrs['word']['vMerge'], 'continue');
+      expect(table.child(2).child(0).textContent, 'D');
+      expect(external(slice), contains('rowspan="2"'));
+      expect(clipboard.serialize(slice).text, 'A\tB\n\tC\nD\tE');
+    });
+
+    test('tabela aninhada não vira linha da tabela externa', () {
+      final slice = parse('<p>Antes</p><table><tr><td>A'
+          '<table><tr><td>B</td></tr></table><p>C</p></td>'
+          '<td>D</td></tr></table><p>Depois</p>');
+      expect(slice.content.childCount, 3);
+      final table = slice.content.child(1);
+      expect(table.childCount, 1);
+      expect(table.child(0).childCount, 2);
+      expect(table.child(0).child(0).child(1).type.name, 'table');
+      expect(parse(external(slice)).content.eq(slice.content), isTrue);
+    });
+
+    test('largura absoluta, fundo e alinhamento vertical sobrevivem', () {
+      final slice = parse('<table border="0"><colgroup><col width="100">'
+          '<col style="width:120pt"></colgroup><tr>'
+          '<td style="background-color:#ffff00;vertical-align:middle">A</td>'
+          '<td>B</td></tr></table>');
+      final table = slice.content.firstChild!;
+      expect(table.attrs['colWidths'], [1500, 2400]);
+      expect(table.child(0).child(0).attrs['cell']['verticalAlign'], 'center');
+      expect(external(slice), contains('background-color:#ffff00'));
+      expect(parse(external(slice)).content.eq(slice.content), isTrue);
+    });
+
+    test('rowspan nativo exporta slots ocupados sem duplicar células', () {
+      PMNode cell(String text, [Map<String, dynamic>? attrs]) => schema.node(
+          'tableCell', attrs, Fragment.from([paragraph(text)]));
+      final table = schema.node('table', null, Fragment.from([
+        schema.node('tableRow', null, Fragment.from([
+          cell('A', {'cell': {'rowspan': 2}}), cell('B')
+        ])),
+        schema.node('tableRow', null, Fragment.from([cell('C')]))
+      ]));
+      final slice = Slice(Fragment.from([table]), 0, 0);
+      expect(external(slice), contains('<td rowspan="2"><p>A</p></td>'));
+      expect(clipboard.serialize(slice).text, 'A\tB\n\tC');
+      expect(parse(external(slice)).content.firstChild!.child(1).childCount, 2);
+    });
+  });
+
   group('formatação interoperável', () {
     String external(String html) => html.replaceFirst(
         RegExp(r' data-dq-office-slice="[^"]*"'), '');

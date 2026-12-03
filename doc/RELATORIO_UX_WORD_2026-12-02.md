@@ -1801,6 +1801,32 @@ A verificação no navegador colou de volta o HTML copiado após retirar o atrib
 
 Permanecem pendentes a estrutura externa de tabelas/listas/imagens/caixas, alinhamento/recuos/entrelinha e toda a cascata de estilos de parágrafo, CSS por classes/folhas externas, temas e formatos de clipboard não HTML. Fonte/tamanho resolvidos do parágrafo estão cobertos; isso não certifica todas as propriedades herdadas. Esta rodada não declara equivalência completa da colagem com o Word nem da importação de HTML arbitrário.
 
+## Rodada 60 — tabelas no HTML da área de transferência
+
+### UX-146 — colar tabela externa transformava células em parágrafos: corrigido
+
+Reprodução manual em aba isolada: colar HTML com três linhas, cabeçalho ocupando duas colunas e uma célula ocupando duas linhas produzia apenas os textos “Cabeçalho”, “Grupo”, “Primeiro” e “Segundo”. Não havia tabela editável. O parser agora reconhece `table`, seções, linhas e células, preserva células vazias e tabelas aninhadas e converte `rowspan` em reinício/continuação de mesclagem no modelo Office. `colspan`, `rowspan="0"` e linhas inteiramente cobertas por mesclagens mantêm a estrutura.
+
+Após a correção, o mesmo HTML exibiu a tabela com as duas mesclagens. Cliquei na última célula, acrescentei “ editável” e confirmei a edição sem desfazer a estrutura. A guia contextual Design da Tabela ficou ativa.
+
+![Tabela externa editável com mesclagens](screenshots/ux-2026-12-02/tabela-colada-mesclagens.png)
+
+### UX-147 — copiar tabela emitia parágrafos HTML aninhados inválidos: corrigido
+
+O HTML copiado anteriormente representava tabela, linhas e células como `<p>`, tornando a estrutura inútil para outros editores. Agora usa `table/tr/td/th`, com os spans resolvidos tanto para células com `rowspan` nativo quanto para continuações `vMerge` de documentos Word. O texto puro usa tabulações entre colunas e quebras entre linhas, incluindo posições vazias de células mescladas. Larguras absolutas de `colgroup`, fundo de célula e alinhamento vertical são lidos e escritos.
+
+Copiei a tabela pelo teclado no editor e colei seu HTML, sem o atributo privado do Quill, num documento temporário do Microsoft Word local. O Word reconheceu **Tabela, 3 Linhas, 2 Colunas** e exibiu ambas as mesclagens. O primeiro ensaio revelou que o Word ignorava a fonte herdada do contêiner externo da tabela; a escrita agora explicita fonte e tamanho padrão também nos parágrafos das células. O segundo ensaio confirmou Arial no controle de fonte do Word. Os documentos temporários foram fechados sem salvar; o documento original permaneceu aberto.
+
+![Tabela copiada para o Word com mesclagens e Arial](screenshots/ux-2026-12-02/word-tabela-colada-mesclagens.png)
+
+### Validação e limites
+
+Seis novas regressões VM cobrem término de rowspan na seção de linhas, mesclagens e texto tabulado, células vazias/linha coberta, tabela aninhada, larguras/fundo/alinhamento e exportação de `rowspan` nativo. Uma regressão Chrome usa eventos reais de clipboard com `DataTransfer`, verifica a projeção das células, edição, cópia sem metadados privados, nova colagem e desfazer.
+
+**858 testes distintos passaram:** suíte de 699 VM e 158 Chrome, seguida da suíte focada de clipboard (44 testes) após acrescentar uma regressão para `rowspan="0"` limitado à seção. A análise estática final não apontou problemas. Logs: `/tmp/dq60_units.log`, `/tmp/dq60_browser.log`, `/tmp/dq60_clipboard.log`, `/tmp/dq60_focus.log` e `/tmp/dq60_analyze.log`.
+
+A estrutura foi validada em HTML produzido pelo teste e pelo Quill e na colagem de saída para Word. **Ainda não foi validada a leitura de todas as variantes de HTML geradas pelo clipboard nativo do Word.** Permanecem diferenças de aparência: tabela sem larguras explícitas usa ajuste automático no Word e ocupa a largura útil no Quill; os padrões visuais de `th` (negrito/alinhamento central) não são ainda equivalentes. Bordas detalhadas, padding, altura de linha, larguras percentuais, CSS de classes e estilos herdados de tabela continuam pendentes. As pendências de listas, imagens e caixas no HTML externo da rodada anterior também permanecem. Não há alegação de paridade completa.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
