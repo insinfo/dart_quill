@@ -1016,6 +1016,7 @@ class OfficeWordEditor implements OfficeWordController {
   }) {
     if (_disposed) return;
     ribbon_actions.stopHighlightPainter(this);
+    ribbon_actions.stopFormatPainter(this, clear: true);
     _changeRevision++;
     documentHistory.clear();
     // O modo cabeçalho/rodapé descreve o documento que está saindo: manter a
@@ -1196,8 +1197,6 @@ class OfficeWordEditor implements OfficeWordController {
       _canvas.addEventListener('scroll', (_) {
         _lastCanvasScrollLeft = _canvas.scrollLeft;
       });
-      _canvas.addEventListener(
-          'mouseup', (_) => ribbon_actions.maybeApplyFormatPainter(this));
     }
     _pagesHost = _kit.el('div', 'dq-office-pages');
     _canvas.append(_pagesHost);
@@ -1596,7 +1595,8 @@ class OfficeWordEditor implements OfficeWordController {
   /// browser abriria a busca da PÁGINA por cima do documento.
   void _handleChromeShortcut(DomEvent event) {
     if (_disposed || event is! DomKeyboardEvent || event.isComposing) return;
-    if (event.key == 'Escape' && ribbon_actions.stopHighlightPainter(this)) {
+    if (event.key == 'Escape' &&
+        (ribbon_actions.stopHighlightPainter(this) | ribbon_actions.stopFormatPainter(this))) {
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -1623,6 +1623,20 @@ class OfficeWordEditor implements OfficeWordController {
       event.preventDefault();
       event.stopPropagation();
       return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.altKey && !event.shiftKey &&
+        _insideProjection(event) && options.mode != OfficeWordMode.view) {
+      final code = event.key.toLowerCase();
+      if (code == 'c' || event.keyCode == 67 || code == 'v' || event.keyCode == 86) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (code == 'c' || event.keyCode == 67) {
+          ribbon_actions.copyFormatting(this);
+        } else {
+          ribbon_actions.pasteFormatting(this);
+        }
+        return;
+      }
     }
     if ((!event.ctrlKey && !event.metaKey) || event.altKey) return;
     final key = event.key.toLowerCase();
@@ -1665,7 +1679,7 @@ class OfficeWordEditor implements OfficeWordController {
     final target = activeView;
     target.syncSelectionFromDom();
     if (event is DomMouseEvent && event.button != 0) return;
-    if (ribbon_actions.applyHighlightPainter(this)) {
+    if (ribbon_actions.maybeApplyFormatPainter(this) || ribbon_actions.applyHighlightPainter(this)) {
       _quickbar?.hide();
       return;
     }
@@ -1884,6 +1898,7 @@ class OfficeWordEditor implements OfficeWordController {
   void dispose() {
     if (_disposed) return;
     ribbon_actions.stopHighlightPainter(this);
+    ribbon_actions.stopFormatPainter(this, clear: true);
     _disposed = true;
     for (final cancel in _resizeDisposers) {
       cancel();

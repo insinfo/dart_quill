@@ -2257,3 +2257,8 @@ button.dq-office-zoom-label { border: 0; background: transparent; font: inherit;
   cursor: url("office_highlight_cursor.svg") 1 25, text;
 }
 .dq-office-highlight-stop { grid-column: 1 / -1; width: 100%; }
+
+.dq-office-format-painter [contenteditable='true'],
+.dq-office-format-painter [contenteditable='true'] * {
+  cursor: url("office_format_cursor.svg") 1 25, text;
+}

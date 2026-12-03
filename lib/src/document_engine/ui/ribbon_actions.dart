@@ -417,6 +417,7 @@ void chooseHighlightColor(OfficeWordController c, String? color,
     applyMarkColor(c, 'background', color);
     return;
   }
+  stopFormatPainter(c);
   _highlightPainters[c] = _HighlightPainter(color);
   refreshHighlightPainter(c);
   c.activeView.focus();
@@ -798,8 +799,21 @@ void indentBy(OfficeWordController c, int deltaTwips) {
 /// o caminho nativo, como no Word Online).
 Slice? _internalClipboard;
 
-/// Marcas armadas pelo Pincel de Formatação, aplicadas à PRÓXIMA seleção.
-List<Mark>? _painterMarks;
+final _formatPainters = Expando<_FormatPainter>('officeFormatPainter');
+class _FormatPainter {
+  _FormatPainter(this.marks, this.paragraph);
+  final List<Mark> marks;
+  final PMNode? paragraph;
+  bool armed = false;
+  bool persistent = false;
+}
+const _paintedMarkNames = {
+  'font', 'size', 'color', 'background', 'bold', 'italic', 'underline',
+  'strike', 'script', 'letterSpacing',
+};
+const _paintedOpaqueKeys = {
+  'wordBold', 'wordItalic', 'wordUnderline', 'wordStrike', 'wordHighlight',
+};
 
 void copySelection(OfficeWordController c) {
   c.syncSelection();
@@ -827,33 +841,171 @@ void pasteInternal(OfficeWordController c) {
   c.activeView.pasteSlice(slice);
 }
 
-/// Pincel de Formatação: copia as marcas vigentes; a próxima seleção as
-/// recebe (one-shot, como um clique no pincel do Word).
-void armFormatPainter(OfficeWordController c) {
+/// Captures effective text formatting, not links or document identities.
+/// Paragraph properties are included only if its terminator is selected.
+bool copyFormatting(OfficeWordController c) {
   c.syncSelection();
   final state = c.activeView.state;
   final selection = state.selection;
-  _painterMarks = List.of(selection.empty
-      ? (state.storedMarks ?? selection.fromRes.marks())
-      : state.doc.resolve(selection.from + 1).marks());
+  if (selection is NodeSelection || selection is CellSelection) return false;
+  PMNode? block;
+  var blockPos = 0;
+  List<Mark>? sourceMarks;
+  if (selection.empty) {
+    block = selection.fromRes.parent;
+    blockPos = selection.fromRes.start() - 1;
+    sourceMarks = state.storedMarks ?? selection.fromRes.marks();
+  } else {
+    state.doc.nodesBetween(selection.from, selection.to, (node, pos, parent, index) {
+      if (node.isTextblock && block == null) { block = node; blockPos = pos; }
+      if (node.isText && sourceMarks == null) sourceMarks = node.marks;
+      return sourceMarks == null;
+    });
+  }
+  if (block == null || !block!.isTextblock) return false;
+  final original = sourceMarks ?? <Mark>[];
+  var marks = original.where((m) => _paintedMarkNames.contains(m.type.name)).toList();
+  final style = block!.attrs['style'];
+  final blockStyle = style is Map ? style : const {};
+  void fallback(String name, Object value) {
+    final type = c.schema.marks[name];
+    if (type != null && type.isInSet(marks) == null) {
+      marks = type.create({'value': '$value'}).addToSet(marks);
+    }
+  }
+  fallback('font', blockStyle['family'] ?? LayoutComposer.defaultBaseFontFamily);
+  final size = blockStyle['sizePt'] ?? (block!.type.name == 'heading'
+      ? LayoutComposer.headingSizePt((block!.attrs['level'] as num?)?.toInt() ?? 1,
+          LayoutComposer.defaultBaseFontSizePt)
+      : LayoutComposer.defaultBaseFontSizePt);
+  fallback('size', '${size}pt');
+  fallback('color', '#000000');
+  for (final name in officeBooleanRunProperties.keys) {
+    marks = officeSetRunFlag(c.schema, marks, name, officeRunFlag(name, original,
+        inherited: name == 'bold' && officeInheritedBold(block)));
+  }
+  // Preserve OOXML highlight metadata when it accompanies the visible mark.
+  final oldOpaque = c.schema.marks['opaqueAttrs']?.isInSet(original)?.attrs['attrs'];
+  if (oldOpaque is Map && oldOpaque['wordHighlight'] != null) {
+    final opaque = c.schema.marks['opaqueAttrs']!;
+    final attrs = opaque.isInSet(marks)?.attrs['attrs'];
+    marks = opaque.removeFromSet(marks);
+    marks = opaque.create({'attrs': {...?attrs as Map?, 'wordHighlight': oldOpaque['wordHighlight']}}).addToSet(marks);
+  }
+  final wholeParagraph = selection.from <= blockPos + 1 &&
+      selection.to > blockPos + 1 + block!.content.size;
+  _formatPainters[c] = _FormatPainter(marks, wholeParagraph ? block : null);
+  refreshFormatPainter(c);
+  return true;
 }
 
-bool get formatPainterArmed => _painterMarks != null;
-
-/// Chamado pelo orquestrador no mouseup do canvas: aplica e desarma.
-void maybeApplyFormatPainter(OfficeWordController c) {
-  final marks = _painterMarks;
-  if (marks == null) return;
-  _painterMarks = null;
-  c.syncSelection();
-  final selection = c.activeView.state.selection;
-  if (selection.empty) return;
-  final tr = c.activeView.state.tr;
-  tr.removeMark(selection.from, selection.to);
-  for (final mark in marks) {
-    tr.addMark(selection.from, selection.to, mark);
+bool formatPainterArmed(OfficeWordController c) => _formatPainters[c]?.armed ?? false;
+void refreshFormatPainter(OfficeWordController c) {
+  final armed = formatPainterArmed(c);
+  c.hostElement.classes.toggle('dq-office-format-painter', armed);
+  for (final button in c.hostElement.querySelectorAll('[data-format-painter]')) {
+    button.setAttribute('aria-pressed', '$armed');
+    button.classes.toggle('dq-office-btn-active', armed);
   }
+}
+
+bool stopFormatPainter(OfficeWordController c, {bool clear = false}) {
+  final painter = _formatPainters[c];
+  final armed = painter?.armed ?? false;
+  if (painter != null) painter.armed = false;
+  if (clear) _formatPainters[c] = null;
+  refreshFormatPainter(c);
+  return armed;
+}
+
+void armFormatPainter(OfficeWordController c, {bool persistent = false}) {
+  if (!persistent && stopFormatPainter(c)) return;
+  stopHighlightPainter(c);
+  if (!copyFormatting(c)) return;
+  final painter = _formatPainters[c];
+  if (painter == null) return;
+  painter.armed = true;
+  painter.persistent = persistent;
+  refreshFormatPainter(c);
+  c.activeView.focus();
+}
+
+/// Applies to a selection or to the word under a caret. Semantic marks such
+/// as links stay attached to the destination; each application is undoable.
+bool pasteFormatting(OfficeWordController c) {
+  final painter = _formatPainters[c];
+  if (painter == null) return false;
+  c.syncSelection();
+  final state = c.activeView.state;
+  final selection = state.selection;
+  if (selection is! TextSelection && selection is! AllSelection) return false;
+  var from = selection.from, to = selection.to;
+  if (selection.empty && selection.fromRes.parent.isTextblock) {
+    final block = selection.fromRes.parent;
+    final start = selection.fromRes.start();
+    final text = block.textBetween(0, block.content.size, leafText: (_) => '\uFFFC');
+    var left = from - start, right = left;
+    while (left > 0 && _isCaseWordCharacter(text[left - 1])) { left--; }
+    while (right < text.length && _isCaseWordCharacter(text[right])) { right++; }
+    from = start + left; to = start + right;
+  }
+  if (from == to && painter.paragraph == null) return false;
+  final tr = closeHistory(state.tr);
+  state.doc.nodesBetween(from, to, (node, pos, parent, index) {
+    if (node.isTextblock && painter.paragraph != null) {
+      final source = painter.paragraph!;
+      final targetWord = node.attrs['word'];
+      final sourceWord = source.attrs['word'];
+      final targetStyle = node.attrs['style'];
+      final sourceStyle = source.attrs['style'];
+      tr.setNodeMarkup(pos, source.type, {
+        ...node.attrs,
+        for (final key in ['align', 'indent', 'direction', 'level']) key: source.attrs[key],
+        'word': {
+          if (sourceWord is Map) ...Map<String, dynamic>.from(sourceWord)..remove('sectionBreakXml'),
+          if (targetWord is Map && targetWord['sectionBreakXml'] != null)
+            'sectionBreakXml': targetWord['sectionBreakXml'],
+        },
+        'style': {
+          if (sourceStyle is Map) ...Map<String, dynamic>.from(sourceStyle)..remove('sectionBreak'),
+          if (targetStyle is Map && targetStyle['sectionBreak'] != null)
+            'sectionBreak': targetStyle['sectionBreak'],
+        },
+      });
+    }
+    if (!node.isText) return true;
+    final start = pos.clamp(from, to), end = (pos + node.nodeSize).clamp(from, to);
+    for (final name in _paintedMarkNames) {
+      final type = c.schema.marks[name];
+      if (type != null) tr.removeMark(start, end, type);
+    }
+    final opaque = c.schema.marks['opaqueAttrs'];
+    final oldAttrs = opaque?.isInSet(node.marks)?.attrs['attrs'];
+    final newAttrs = opaque?.isInSet(painter.marks)?.attrs['attrs'];
+    if (opaque != null) {
+      final attrs = oldAttrs is Map ? Map<String, dynamic>.from(oldAttrs) : <String, dynamic>{};
+      attrs.removeWhere((key, value) => _paintedOpaqueKeys.contains(key));
+      if (newAttrs is Map) attrs.addAll(Map<String, dynamic>.from(newAttrs));
+      tr.removeMark(start, end, opaque);
+      if (attrs.isNotEmpty) tr.addMark(start, end, opaque.create({'attrs': attrs}));
+    }
+    for (final mark in painter.marks.where((m) => m.type.name != 'opaqueAttrs')) {
+      tr.addMark(start, end, mark);
+    }
+    return false;
+  });
+  if (tr.steps.isEmpty) return false;
   c.dispatch(tr);
+  c.dispatch(closeHistory(c.activeView.state.tr));
+  unawaited(c.loadDocumentFonts());
+  return true;
+}
+
+bool maybeApplyFormatPainter(OfficeWordController c) {
+  final painter = _formatPainters[c];
+  if (painter == null || !painter.armed) return false;
+  if (pasteFormatting(c) && !painter.persistent) stopFormatPainter(c);
+  return true;
 }
 
 /// Alinha os BLOCOS cobertos pela seleção.

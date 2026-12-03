@@ -1595,6 +1595,36 @@ Em uma aba isolada, ativei o realce com o cursor, arrastei sobre `aalfa` e depoi
 
 O modo contínuo foi validado para seleção textual com mouse. A seleção retangular de células, gestos de toque/caneta e todas as combinações de arrasto entre páginas ainda precisam de comparação específica. A digitação após o cancelamento continua seguindo as marcas do contexto normal do editor; o modo não introduz uma marca de digitação ao ser ativado. Permanecem as demais diferenças de recursos e fidelidade registradas neste relatório.
 
+## Rodada 53 — Pincel de Formatação e atalhos de formato (03/12/2026)
+
+### Referência e diagnóstico
+
+A documentação oficial do Word descreve aplicação única, duplo clique para reutilizar o pincel e Escape para encerrar; a inclusão da marca de parágrafo determina a cópia de propriedades de parágrafo. Os atalhos atuais são Ctrl+Alt+C/V no Windows e Cmd+Option+C/V no Mac. Referências: [Pincel de Formatação](https://support.microsoft.com/en-us/word/use-the-format-painter) e [atalhos do Word](https://support.microsoft.com/en-us/accessibility/word/keyboard-shortcuts-in-word). Nesta rodada a comparação foi com essas instruções; não houve nova sessão de edição no Word nativo.
+
+O pincel anterior guardava marcas numa variável global, atendia somente ao mouseup do canvas, não capturava fonte/tamanho herdados do estilo e removia todas as marcas do destino, inclusive links. Não oferecia aplicação contínua, estado pressionado, cursor próprio ou cancelamento por Escape.
+
+### UX-132 — Pincel de Formatação: corrigido
+
+O estado agora pertence a cada editor. Clique aplica uma vez; duplo clique mantém o modo ativo entre seleções. O botão indica ativação e o ponteiro usa um asset SVG de pincel. Escape ou novo clique encerra. Realce contínuo e pincel são mutuamente exclusivos. Abrir outro documento e desmontar o editor descartam o formato capturado.
+
+O formato inclui fonte, tamanho e negrito efetivos, além das marcas visuais. Links e metadados não visuais do destino permanecem. Cada aplicação tem seu próprio passo de desfazer. A captura de um parágrafo completo permite aplicar suas propriedades, conservando a identidade e a quebra de seção do destino. Selecionar apenas o texto copia o formato dos caracteres. O mecanismo atende corpo, cabeçalho e edição da caixa de texto; Escape durante o pincel não encerra a caixa.
+
+### UX-133 — copiar e colar somente formato: implementado
+
+Ctrl+Alt+C/V e Cmd+Option+C/V capturam/aplicam formato na raiz editável ativa. A aplicação sem seleção abrange a palavra sob o cursor. Os atalhos não são interceptados nos campos da ribbon nem no modo de leitura. A combinação com Shift permanece disponível para os comandos de colagem existentes.
+
+### Experiência no navegador
+
+Na demonstração isolada, selecionei o título “Estudo Técnico Preliminar”, dei duplo clique em Pincel e arrastei sobre o início dos dois primeiros parágrafos. Ambos receberam 24 pt e negrito; o restante continuou em 12 pt. Escape desativou o pincel. Cmd+Z reverteu somente o segundo trecho, mantendo o primeiro formatado. A captura abaixo mostra os dois trechos antes de desfazer. Fechei a aba de teste e restaurei o viewport.
+
+![Pincel aplicado em dois trechos sucessivos](screenshots/ux-2026-12-02/pincel-continuo-dois-trechos.png)
+
+### Validação e limites
+
+**809 testes distintos validados: 670 VM e 139 Chrome.** A execução Chrome completa passou em 138 casos e encontrou uma falha no novo teste que procurava o botão Pincel enquanto a guia contextual de cabeçalho estava aberta. O teste foi corrigido para retornar à Página Inicial e passou no reteste isolado, incluindo a aplicação efetiva dentro da caixa e o cancelamento sem sair dela. Os testes cobrem preservação de links, fonte/tamanho/negrito herdados, aplicação única/contínua, desfazer, cópia de parágrafo com preservação de seção e ID, atalhos Windows/Mac e isolamento entre editores. Análise estática sem problemas; 129 classes e assets de ícones verificados. Logs: `/tmp/dq53_focus.log`, `/tmp/dq53_browser.log`, `/tmp/dq53_box_recheck.log`, `/tmp/dq53_units.log`, `/tmp/dq53_analyze_final.log`.
+
+A cobertura desta rodada é de formatação textual. Pincel de bordas/estilo de tabelas, formatação de formas, seleção retangular de células e gestos de toque/caneta continuam pendentes de implementação ou comparação específica. Não representa equivalência completa com o Word.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

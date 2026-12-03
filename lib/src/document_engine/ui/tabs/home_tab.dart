@@ -63,13 +63,25 @@ List<DomElement> buildHomeTab(RibbonContext ctx) {
               'Copiar', 'Copiar (Ctrl+C)', () => actions.copySelection(c),
               extraClass: 'dq-office-btn-labeled dq-office-btn-small',
               icon: 'copy'),
-          kit.button(
-              'Pincel',
-              'Pincel de Formatação — copia a formatação '
-                  'e aplica na próxima seleção',
-              () => actions.armFormatPainter(c),
-              extraClass: 'dq-office-btn-labeled dq-office-btn-small',
-              icon: 'copystyle'),
+          () {
+            final button = kit.button('Pincel',
+                'Pincel de Formatação — clique para aplicar uma vez; duplo clique para manter ativo',
+                () => actions.armFormatPainter(c),
+                extraClass: 'dq-office-btn-labeled dq-office-btn-small', icon: 'copystyle');
+            button.setAttribute('data-format-painter', 'true');
+            button.addEventListener('dblclick', (event) {
+              event.preventDefault();
+              actions.armFormatPainter(c, persistent: true);
+            });
+            void refresh() {
+              final armed = actions.formatPainterArmed(c);
+              button.setAttribute('aria-pressed', '$armed');
+              button.classes.toggle('dq-office-btn-active', armed);
+            }
+            ctx.registerRefresh(refresh);
+            refresh();
+            return button;
+          }(),
         ]),
       ]),
     ]),

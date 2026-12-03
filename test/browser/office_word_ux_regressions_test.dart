@@ -694,6 +694,131 @@ void main() {
     expect(editor.state.doc.toJSON(), before);
   });
 
+  test('format painter copies effective formatting, preserves links and repeats until Escape', () {
+    mount(paragraphs: 1);
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('heading', {'level': 1, 'style': {'family': 'Courier New', 'sizePt': 20}},
+          Fragment.from([schema.text('Fonte')])),
+      schema.node('paragraph', null, Fragment.from([
+        schema.text('destino', [schema.marks['link']!.create({'href': 'https://example.com/target'})]),
+        schema.text(' outro terceiro'),
+      ])),
+    ])));
+    void select(int from, int to) => editor.view.dispatch(editor.state.tr
+        ..setSelection(TextSelection.create(editor.state.doc, from, to)));
+    void stroke(int from, int to) {
+      select(from, to);
+      nativeHost.querySelector('.dq-office-page-content')!.dispatchEvent(
+        web.MouseEvent('mouseup', web.MouseEventInit(bubbles: true)));
+    }
+    final button = nativeHost.querySelector('[data-format-painter]')! as web.HTMLElement;
+    select(1, 6);
+    button.click();
+    expect(button.getAttribute('aria-pressed'), 'true');
+    stroke(8, 15);
+    final target = editor.state.doc.child(1).firstChild!;
+    expect(target.marks.any((m) => m.type.name == 'bold'), isTrue);
+    expect(target.marks.firstWhere((m) => m.type.name == 'size').attrs['value'], '20pt');
+    expect(target.marks.firstWhere((m) => m.type.name == 'font').attrs['value'], 'Courier New');
+    expect(target.marks.firstWhere((m) => m.type.name == 'link').attrs['href'], 'https://example.com/target');
+    expect(editor.state.doc.child(1).type.name, 'paragraph');
+    expect(button.getAttribute('aria-pressed'), 'false');
+    select(1, 6);
+    button.click(); button.click();
+    button.dispatchEvent(web.MouseEvent('dblclick', web.MouseEventInit(bubbles: true)));
+    stroke(16, 21);
+    final beforeLast = editor.state.doc;
+    stroke(22, 30);
+    expect(button.getAttribute('aria-pressed'), 'true');
+    editor.runCommand('undo');
+    expect(editor.state.doc.eq(beforeLast), isTrue);
+    editor.view.focus(); key('Escape');
+    expect(button.getAttribute('aria-pressed'), 'false');
+    // Plain source explicitly turns inherited heading bold off.
+    select(22, 30); button.click(); stroke(1, 6);
+    final opaque = editor.state.doc.firstChild!.firstChild!.marks.firstWhere((m) => m.type.name == 'opaqueAttrs');
+    expect((opaque.attrs['attrs'] as Map)['wordBold'], isFalse);
+  });
+
+  test('format copy shortcuts transfer paragraph formatting only with paragraph terminator', () {
+    mount(paragraphs: 1);
+    final doc = schema.node('doc', null, Fragment.from([
+      schema.node('paragraph', {'id': 'source', 'align': 'center', 'style': {'indentTwips': 720}},
+          Fragment.from([schema.text('fonte', [schema.marks['italic']!.create()])])),
+      schema.node('paragraph', {'id': 'target', 'style': {'sectionBreak': true}, 'word': {'sectionBreakXml': '<section-test/>'}},
+          Fragment.from([schema.text('alvo')])),
+    ]));
+    editor.openDocument(doc);
+    void shortcut(String value, {bool mac = false}) {
+      editor.view.focus();
+      final event = web.KeyboardEvent('keydown', web.KeyboardEventInit(key: value,
+          ctrlKey: !mac, metaKey: mac, altKey: true, bubbles: true, cancelable: true));
+      web.document.activeElement!.dispatchEvent(event);
+      expect(event.defaultPrevented, isTrue);
+    }
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 1, 8)));
+    shortcut('c');
+    expect(nativeHost.classList.contains('dq-office-format-painter'), isFalse);
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 8, 12)));
+    shortcut('v', mac: true);
+    final target = editor.state.doc.child(1);
+    expect(target.attrs['id'], 'target');
+    expect(target.attrs['align'], 'center');
+    expect((target.attrs['style'] as Map)['indentTwips'], 720);
+    expect((target.attrs['style'] as Map)['sectionBreak'], isTrue);
+    expect((target.attrs['word'] as Map)['sectionBreakXml'], '<section-test/>');
+    expect(target.firstChild!.marks.any((m) => m.type.name == 'italic'), isTrue);
+    editor.runCommand('undo');
+    expect(editor.state.doc.eq(doc), isTrue);
+  });
+
+  test('format painter reaches header and box and does not leak to another editor', () {
+    mount(paragraphs: 1);
+    editor.view.dispatch(editor.state.tr..addMark(1, 5, schema.marks['bold']!.create()));
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 1, 5)));
+    (nativeHost.querySelector('[data-format-painter]')! as web.HTMLElement).click();
+    final secondHost = adapter.document.createElement('div');
+    adapter.document.body.append(secondHost);
+    final second = OfficeWordEditor.mount(host: secondHost, adapter: adapter, schema: schema,
+        document: schema.node('doc', null, Fragment.from([schema.node('paragraph', null, Fragment.from([schema.text('segundo')]))])));
+    try {
+      second.view.dispatch(second.state.tr..setSelection(TextSelection.create(second.state.doc, 1, 8)));
+      final nativeSecond = web.document.body!.lastElementChild!;
+      nativeSecond.querySelector('.dq-office-page-content')!.dispatchEvent(web.MouseEvent('mouseup', web.MouseEventInit(bubbles: true)));
+      expect(second.state.doc.firstChild!.firstChild!.marks, isEmpty);
+    } finally { second.dispose(); secondHost.remove(); }
+    editor.headerFooter.enter(header: true, pageIndex: 0);
+    editor.activeView.dispatch(editor.activeView.state.tr..insertText('cabecalho'));
+    editor.activeView.dispatch(editor.activeView.state.tr..setSelection(TextSelection.create(editor.activeView.state.doc, 1, 10)));
+    nativeHost.querySelector('.dq-office-hf-surface [contenteditable="true"]')!.dispatchEvent(web.MouseEvent('mouseup', web.MouseEventInit(bubbles: true)));
+    expect(editor.activeView.state.doc.firstChild!.firstChild!.marks.any((m) => m.type.name == 'bold'), isTrue);
+    void home() {
+      final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+      for (var i = 0; i < tabs.length; i++) {
+        final tab = tabs.item(i)! as web.HTMLElement;
+        if (tab.textContent == 'Página Inicial') tab.click();
+      }
+    }
+    home();
+    final painter = nativeHost.querySelector('[data-format-painter]')! as web.HTMLElement;
+    painter.dispatchEvent(web.MouseEvent('dblclick', web.MouseEventInit(bubbles: true)));
+    editor.headerFooter.exit();
+    insertTextBox(editor);
+    editor.activeView.dispatch(editor.activeView.state.tr..insertText('caixa'));
+    final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+    for (var i = 0; i < tabs.length; i++) {
+      final tab = tabs.item(i)! as web.HTMLElement;
+      if (tab.textContent == 'Página Inicial') tab.click();
+    }
+    editor.activeView.dispatch(editor.activeView.state.tr..setSelection(TextSelection.create(editor.activeView.state.doc, 1, 6)));
+    nativeHost.querySelector('.dq-office-tb-surface [contenteditable="true"]')!.dispatchEvent(web.MouseEvent('mouseup', web.MouseEventInit(bubbles: true)));
+    expect(editor.activeView.state.doc.firstChild!.firstChild!.marks.any((m) => m.type.name == 'bold'), isTrue);
+    expect(nativeHost.classList.contains('dq-office-format-painter'), isTrue);
+    editor.activeView.focus(); key('Escape');
+    expect(editor.textBoxSession.isActive, isTrue);
+    expect(nativeHost.classList.contains('dq-office-format-painter'), isFalse);
+  });
+
   test('continuous highlight paints separate selections, erases and cancels without typing marks', () {
     mount(paragraphs: 1);
     final initial = editor.state.doc;
