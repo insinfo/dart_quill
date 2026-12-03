@@ -197,6 +197,93 @@ void main() {
     }
   });
 
+  test('Shift F3 repete ciclo do Word sem perder seleção nem marcas', () {
+    mount(paragraphs: 1);
+    for (final example in const [
+      ('uma frase de teste', 'Uma Frase De Teste'),
+      ('uma frase, outra frase', 'Uma Frase, Outra Frase'),
+      ('uma frase. outra frase!', 'Uma frase. Outra frase!'),
+      ('uma frase\noutra frase', 'Uma frase\nOutra frase'),
+    ]) {
+      final original = schema.node('doc', null, Fragment.from([
+        for (final text in example.$1.split('\n'))
+          schema.node('paragraph', null, Fragment.from([
+            schema.text(text, [schema.marks['bold']!.create()]),
+          ])),
+      ]));
+      editor.openDocument(original);
+      editor.view.dispatch(editor.state.tr..setSelection(
+          TextSelection.create(editor.state.doc, 1, editor.state.doc.content.size - 1)));
+      editor.view.focus();
+      for (final expected in [example.$2, example.$1.toUpperCase(), example.$1]) {
+        expect(key('F3', shift: true).defaultPrevented, isTrue);
+        expect(editor.state.doc.textBetween(0, editor.state.doc.content.size,
+            blockSeparator: '\n'), expected);
+        expect(editor.state.doc.firstChild!.firstChild!.marks.single.type.name, 'bold');
+        expect(editor.state.selection.empty, isFalse);
+      }
+      clickButton('Desfazer (Ctrl+Z)');
+      expect(editor.state.doc.textBetween(0, editor.state.doc.content.size,
+          blockSeparator: '\n'), example.$1.toUpperCase());
+    }
+    final font = nativeHost.querySelector('input[aria-label="Fonte"]')! as web.HTMLElement;
+    font.focus();
+    final before = editor.state.doc.toJSON();
+    expect(key('F3', shift: true).defaultPrevented, isFalse);
+    expect(editor.state.doc.toJSON(), before);
+  });
+
+  test('Shift F3 dentro da caixa edita só a palavra e conserva caret', () {
+    mount(paragraphs: 1);
+    insertTextBox(editor);
+    final view = editor.activeView;
+    view.dispatch(view.state.tr..insertText('uma palavra aqui'));
+    view.dispatch(view.state.tr..setSelection(TextSelection.create(view.state.doc, 6)));
+    final body = editor.state.doc.toJSON();
+    view.focus();
+    expect(key('F3', shift: true).defaultPrevented, isTrue);
+    expect(view.state.doc.textContent, 'uma Palavra aqui');
+    expect(view.state.selection.empty, isTrue);
+    expect(view.state.selection.from, 6);
+    expect(editor.state.doc.toJSON(), body);
+    expect(key('F3', shift: true).defaultPrevented, isTrue);
+    expect(view.state.doc.textContent, 'uma PALAVRA aqui');
+    expect(view.state.selection.from, 6);
+  });
+
+  test('paleta navega por teclado, inclui preto e Escape devolve foco', () {
+    mount(paragraphs: 1);
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(TextSelection.create(editor.state.doc, 1, 5)));
+    final dropdown = nativeHost.querySelector('button[title="Opções de Cor do Realce do Texto"]')! as web.HTMLElement;
+    dropdown.focus();
+    expect(key('ArrowDown').defaultPrevented, isTrue);
+    expect(web.document.activeElement!.getAttribute('aria-label'), 'Amarelo');
+    expect(key('ArrowRight').defaultPrevented, isTrue);
+    expect(web.document.activeElement!.getAttribute('aria-label'), 'Verde brilhante');
+    expect(key('Enter').defaultPrevented, isTrue);
+    expect(nativeHost.querySelector('.dq-office-palette'), isNull);
+    expect(web.window.getComputedStyle(nativeHost.querySelector('.dq-office-run')!).backgroundColor, 'rgb(0, 255, 0)');
+    dropdown.click();
+    expect(web.document.activeElement!.getAttribute('aria-label'), 'Verde brilhante');
+    key('End');
+    expect(web.document.activeElement!.getAttribute('aria-label'), 'Preto');
+    key(' ');
+    expect(web.window.getComputedStyle(nativeHost.querySelector('.dq-office-run')!).backgroundColor, 'rgb(0, 0, 0)');
+    dropdown.click();
+    key('Home');
+    expect(web.document.activeElement!.getAttribute('aria-label'), 'Sem cor');
+    key('Enter');
+    expect(web.window.getComputedStyle(nativeHost.querySelector('.dq-office-run')!).backgroundColor, 'rgba(0, 0, 0, 0)');
+    final before = editor.state.doc.toJSON();
+    dropdown.click();
+    key('ArrowDown');
+    key('Escape');
+    expect(nativeHost.querySelector('.dq-office-palette'), isNull);
+    expect(web.document.activeElement, dropdown);
+    expect(editor.state.doc.toJSON(), before);
+  });
+
   test('paleta de realce pinta seleção, remove cor e desfaz', () {
     mount(paragraphs: 1);
     editor.view.dispatch(editor.state.tr

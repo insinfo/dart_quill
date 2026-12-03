@@ -356,13 +356,20 @@
   cursor: pointer;
 }
 
-.dq-office-swatch:hover {
+.dq-office-swatch:hover,
+.dq-office-swatch:focus-visible {
   outline: 2px solid #185abd;
 }
 
 .dq-office-swatch-none {
-  background: linear-gradient(to bottom right, #fff 45%, #d13438 46%, #d13438 54%, #fff 55%);
+  grid-column: 1 / -1;
+  width: auto;
+  background: #fff;
+  color: #252525;
+  font: inherit;
+  font-size: 12px;
 }
+.dq-office-swatch[aria-pressed="true"] { box-shadow: inset 0 0 0 2px #185abd; }
 
 .dq-office-stylecard {
   width: 92px;

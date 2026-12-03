@@ -258,7 +258,14 @@ String _caseUpper(String text) => text.replaceAll('ß', 'ss').toUpperCase();
 
 /// Transforma só os trechos de texto: mantém marcas, objetos, parágrafos e
 /// células. Aplicar de trás para frente suporta expansões Unicode (ß → SS).
-void changeCase(OfficeWordController c, OfficeTextCase mode) {
+void changeCase(OfficeWordController c, OfficeTextCase mode) =>
+    _changeCase(c, mode);
+
+/// Shift+F3: minúsculas → iniciais → MAIÚSCULAS → minúsculas.
+/// Com frases ou parágrafos, a etapa intermediária usa início de frase.
+void cycleCase(OfficeWordController c) => _changeCase(c, null);
+
+void _changeCase(OfficeWordController c, OfficeTextCase? mode) {
   c.syncSelection();
   final state = c.activeView.state;
   final selection = state.selection;
@@ -268,8 +275,8 @@ void changeCase(OfficeWordController c, OfficeTextCase mode) {
   if (selection.empty) {
     final cursor = selection.fromRes;
     if (!cursor.parent.isTextblock) return;
-    final text = cursor.parent.textBetween(0, cursor.parent.content.size,
-        leafText: (_) => '\uFFFC');
+    final text = cursor.parent
+        .textBetween(0, cursor.parent.content.size, leafText: (_) => '\uFFFC');
     var left = cursor.parentOffset;
     var right = left;
     while (left > 0 && _isCaseWordCharacter(text[left - 1])) {
@@ -282,6 +289,21 @@ void changeCase(OfficeWordController c, OfficeTextCase mode) {
     to = cursor.start() + right;
   }
   if (from == to) return;
+  if (mode == null) {
+    final text = state.doc
+        .textBetween(from, to, blockSeparator: '\n', leafText: (_) => '\n');
+    final lower = text.toLowerCase();
+    final upper = _caseUpper(text);
+    if (lower == upper) return;
+    mode = text == upper
+        ? OfficeTextCase.lower
+        : text == lower
+            ? (RegExp(r'[.!?\n\r]').hasMatch(text)
+                ? OfficeTextCase.sentence
+                : OfficeTextCase.title)
+            : OfficeTextCase.upper;
+  }
+  var transformedCaretOffset = 0;
   final edits = <({int from, int to, String text, List<Mark> marks})>[];
   var sentenceStart = true;
   var wordStart = true;
@@ -300,24 +322,31 @@ void changeCase(OfficeWordController c, OfficeTextCase mode) {
     final end = to < pos + node.nodeSize ? to : pos + node.nodeSize;
     final text = node.text!.substring(start - pos, end - pos);
     final output = StringBuffer();
+    var inputOffset = 0;
     for (final rune in text.runes) {
       final character = String.fromCharCode(rune);
       final lower = character.toLowerCase();
       final upper = _caseUpper(character);
       final letter = lower != upper;
-      output.write(switch (mode) {
+      final replacement = switch (mode!) {
         OfficeTextCase.lower => lower,
         OfficeTextCase.upper => upper,
         OfficeTextCase.toggle => character == upper ? lower : upper,
         OfficeTextCase.title => wordStart ? upper : lower,
         OfficeTextCase.sentence => sentenceStart ? upper : lower,
-      });
+      };
+      output.write(replacement);
+      inputOffset += character.length;
+      if (selection.empty && start + inputOffset <= selection.from) {
+        transformedCaretOffset += replacement.length;
+      }
       if (letter) sentenceStart = false;
       if ('.!?'.contains(character)) sentenceStart = true;
       wordStart = !_isCaseWordCharacter(character);
     }
     if (output.toString() != text) {
-      edits.add((from: start, to: end, text: output.toString(), marks: node.marks));
+      edits.add(
+          (from: start, to: end, text: output.toString(), marks: node.marks));
     }
     return false;
   });
@@ -329,9 +358,15 @@ void changeCase(OfficeWordController c, OfficeTextCase mode) {
   // Mantém a seleção para aplicar outra opção, como no menu do Word.
   final mappedFrom = tr.mapping.map(from, -1);
   final mappedTo = tr.mapping.map(to, 1);
-  tr.setSelection(TextSelection.create(tr.doc,
-      selection.anchor <= selection.head ? mappedFrom : mappedTo,
-      selection.anchor <= selection.head ? mappedTo : mappedFrom));
+  if (selection.empty) {
+    tr.setSelection(
+        TextSelection.create(tr.doc, mappedFrom + transformedCaretOffset));
+  } else {
+    tr.setSelection(TextSelection.create(
+        tr.doc,
+        selection.anchor <= selection.head ? mappedFrom : mappedTo,
+        selection.anchor <= selection.head ? mappedTo : mappedFrom));
+  }
   c.dispatch(tr);
 }
 

@@ -116,7 +116,14 @@ void main() {
     current.view.dispatch(current.state.tr..setSelection(TextSelection.create(current.state.doc, 7)));
     actions.changeCase(current, actions.OfficeTextCase.lower);
     expect(current.state.doc.textContent, 'uma palavra aqui');
-    expect(current.state.doc.textBetween(current.state.selection.from, current.state.selection.to), 'palavra');
+    expect(current.state.selection.empty, isTrue);
+    expect(current.state.selection.from, 7);
+    current.openDocument(schema.node('doc', null, Fragment.from([paragraph('straße')])));
+    current.view.dispatch(current.state.tr..setSelection(TextSelection.create(current.state.doc, 6)));
+    actions.changeCase(current, actions.OfficeTextCase.upper);
+    expect(current.state.doc.textContent, 'STRASSE');
+    expect(current.state.selection.empty, isTrue);
+    expect(current.state.selection.from, 7, reason: 'caret acompanha ß → SS');
   });
 
   test('sumário inteiro reaplica estilos TOC por nível, inclusive nível novo', () {

@@ -1601,6 +1601,14 @@ class OfficeWordEditor implements OfficeWordController {
   /// browser abriria a busca da PÁGINA por cima do documento.
   void _handleChromeShortcut(DomEvent event) {
     if (_disposed || event is! DomKeyboardEvent || event.isComposing) return;
+    if (event.key == 'F3' && event.shiftKey && !event.ctrlKey &&
+        !event.metaKey && !event.altKey && _insideProjection(event) &&
+        options.mode != OfficeWordMode.view) {
+      event.preventDefault();
+      event.stopPropagation();
+      ribbon_actions.cycleCase(this);
+      return;
+    }
     if (event.key == 'F9' && !event.ctrlKey && !event.metaKey && !event.altKey &&
         !event.shiftKey && _insideProjection(event) &&
         !_headerFooter.isActive && !_textBox.isActive &&

@@ -1342,6 +1342,41 @@ A pedido do usuário, as alterações acumuladas até a rodada 42 foram commitad
 
 Ainda pendentes: ciclo por Shift+F3, diferenças linguísticas de capitalização em idiomas além dos casos testados, modo de pincel de realce do Word quando não há seleção, navegação completa por teclado na paleta e as lacunas das rodadas anteriores. O dropdown e os botões corrigidos não significam que todos os recursos da Página Inicial estejam completos.
 
+## Rodada 44 — Shift+F3, cursor e paleta acessível (03/12/2026)
+
+### UX-113 — Shift+F3 não alterava a seleção: corrigido
+
+Comparei em um documento novo no Word instalado, sem modificar os documentos do usuário. Resultados observados:
+
+| Entrada em minúsculas | Primeira pressão de Shift+F3 |
+| --- | --- |
+| `uma frase de teste` | `Uma Frase De Teste` |
+| `uma frase, outra frase` | `Uma Frase, Outra Frase` |
+| `uma frase. outra frase` | `Uma frase. Outra frase` |
+| Dois parágrafos, `uma frase` e `outra frase` | `Uma frase` e `Outra frase` |
+
+Pressões seguintes produzem MAIÚSCULAS e depois minúsculas. Uma seleção mista `uMa fRaSe` passou diretamente para `UMA FRASE` no Word. O editor agora implementa esse ciclo, preserva marcas e mantém a seleção; cada conversão pode ser desfeita. O atalho atua apenas na superfície de edição, inclusive dentro de caixa de texto, e não captura Shift+F3 nos campos da ribbon nem no modo somente leitura.
+
+No navegador, a amostra `pt` percorreu `Pt → PT → pt` com Shift+F3. A regressão automatizada cobre as quatro entradas da tabela, marcas de negrito, desfazer e edição isolada dentro da caixa.
+
+### UX-114 — conversão no caret selecionava a palavra: corrigido
+
+O teste nativo confirmou que o Word transforma a palavra em torno do cursor, mantendo a seleção vazia. O editor selecionava a palavra inteira. Agora preserva o cursor e ajusta seu deslocamento quando a conversão expande caracteres, como `ß → SS`. Testes verificam posição normal e posição após expansão; a palavra de uma caixa é transformada sem alterar o corpo.
+
+### UX-115 — paleta incompleta e sem navegação: corrigido
+
+A paleta nativa mostrou 15 cores, incluindo preto, e os nomes localizados. O editor não oferecia preto e anunciava apenas códigos hexadecimais. Foram acrescentados preto e os nomes em português, estado de cor escolhida, “Sem cor” separado da grade e foco visível.
+
+A seta do botão abre a paleta por ArrowDown/ArrowUp. Setas percorrem as amostras; Home/End chegam aos extremos; Enter/Espaço aplicam; Escape fecha sem alterar a formatação e devolve foco ao botão. Tab sai da paleta. Na interface real, abri por teclado, movi de amarelo para verde, apliquei com Enter e confirmei a cor computada; Escape devolveu o foco ao botão.
+
+![Paleta com nomes, preto e foco visível](screenshots/ux-2026-12-02/paleta-foco-teclado.png)
+
+### Validação e limites
+
+**663 testes passaram: 545 VM e 118 Chrome.** Análise estática sem problemas e `diff --check` limpo. Logs: `/tmp/dq44_units.log`, `/tmp/dq44_browser.log`, `/tmp/dq44_analyze.log`; os testes direcionados também passaram (`/tmp/dq44_browser_focused.log`).
+
+A seleção de cores e o cancelamento foram comparados no Word nativo. As teclas de navegação dentro da paleta nativa não produziram mudança de foco observável nesta configuração do macOS; portanto, a navegação implementada e testada no editor é uma melhoria de acessibilidade, sem alegação de equivalência exata ao foco nativo. A opção nativa “Somente Alto Contraste”, o modo pincel de realce e a galeria completa de cores de tema permanecem pendentes. Regras linguísticas de capitalização mais complexas e seleção retangular de células também precisam de comparação adicional.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

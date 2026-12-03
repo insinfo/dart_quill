@@ -30,7 +30,7 @@ const List<String?> officeHighlightColors = [
   null, // Sem cor
   '#ffff00', '#00ff00', '#00ffff', '#ff00ff', '#0000ff', '#ff0000',
   '#000080', '#008080', '#008000', '#800080', '#800000', '#808000',
-  '#808080', '#c0c0c0',
+  '#808080', '#c0c0c0', '#000000',
 ];
 
 List<DomElement> buildHomeTab(RibbonContext ctx) {
@@ -659,36 +659,127 @@ DomElement buildPaletteButton(RibbonContext ctx,
   final group = 'palette:$mark';
   final selected = _lastPaletteColors[controller] ??= <String, String?>{};
   String? currentColor() => selected.containsKey(mark)
-      ? selected[mark] : (mark == 'background' ? '#ffff00' : '#000000');
+      ? selected[mark]
+      : (mark == 'background' ? '#ffff00' : '#000000');
   final indicator = kit.el('span', 'dq-office-color-indicator');
   void refreshColor() {
     final color = currentColor();
-    indicator.setAttribute('style', color == null
-        ? 'background:linear-gradient(135deg,#fff 40%,#d13438 45%,#d13438 55%,#fff 60%);'
-        : 'background:$color;');
+    indicator.setAttribute(
+        'style',
+        color == null
+            ? 'background:linear-gradient(135deg,#fff 40%,#d13438 45%,#d13438 55%,#fff 60%);'
+            : 'background:$color;');
   }
+
   ctx.registerRefresh(refreshColor);
   refreshColor();
 
+  const highlightNames = <String, String>{
+    '#ffff00': 'Amarelo',
+    '#00ff00': 'Verde brilhante',
+    '#00ffff': 'Turquesa',
+    '#ff00ff': 'Rosa',
+    '#0000ff': 'Azul',
+    '#ff0000': 'Vermelho',
+    '#000080': 'Azul escuro',
+    '#008080': 'Azul-petróleo',
+    '#008000': 'Verde',
+    '#800080': 'Violeta',
+    '#800000': 'Vermelho escuro',
+    '#808000': 'Amarelo escuro',
+    '#808080': 'Cinza 50%',
+    '#c0c0c0': 'Cinza 25%',
+    '#000000': 'Preto',
+  };
+  late final DomElement dropdown;
   DomElement buildPalette() {
     final palette = kit.el('div', 'dq-office-palette');
-    for (final color in colors) {
+    palette.setAttribute('role', 'group');
+    palette.setAttribute('aria-label', title);
+    final swatches = <DomElement>[];
+    void choose(int index) {
+      final color = colors[index];
+      controller.overlay.closeGroup(group);
+      controller.syncSelection();
+      selected[mark] = color;
+      refreshColor();
+      actions.applyMarkColor(controller, mark, color);
+    }
+
+    for (var index = 0; index < colors.length; index++) {
+      final color = colors[index];
       final swatch = kit.el('button',
           'dq-office-swatch${color == null ? ' dq-office-swatch-none' : ''}');
       swatch.setAttribute('type', 'button');
       swatch.setAttribute('title', color ?? 'Sem cor');
-      if (color != null) swatch.setAttribute('style', 'background:$color;');
+      swatch.setAttribute(
+          'aria-label',
+          color == null
+              ? 'Sem cor'
+              : (mark == 'background'
+                  ? highlightNames[color] ?? color
+                  : color));
+      swatch.setAttribute('aria-pressed', '${color == currentColor()}');
+      swatch.setAttribute('tabindex', '-1');
+      if (color == null) {
+        swatch.appendText('Sem cor');
+      } else {
+        swatch.setAttribute('style', 'background:$color;');
+      }
       swatch.addEventListener('click', (event) {
         event.preventDefault();
-        controller.overlay.closeGroup(group);
-        controller.syncSelection();
-        selected[mark] = color;
-        refreshColor();
-        actions.applyMarkColor(controller, mark, color);
+        choose(index);
       });
+      swatches.add(swatch);
       palette.append(swatch);
     }
+    palette.addEventListener('keydown', (event) {
+      if (event is! DomKeyboardEvent || event.isComposing) return;
+      final index = swatches.indexWhere(controller.adapter.hasFocus);
+      if (index < 0) return;
+      int? next;
+      switch (event.key) {
+        case 'ArrowRight':
+          next = (index + 1) % swatches.length;
+        case 'ArrowLeft':
+          next = (index - 1 + swatches.length) % swatches.length;
+        case 'ArrowDown':
+          next = index == 0 ? 1 : (index + 5).clamp(1, swatches.length - 1);
+        case 'ArrowUp':
+          next = index <= 5 ? 0 : index - 5;
+        case 'Home':
+          next = 0;
+        case 'End':
+          next = swatches.length - 1;
+        case 'Enter':
+        case ' ':
+          choose(index);
+        case 'Escape':
+          controller.overlay.closeGroup(group);
+          controller.adapter.focus(dropdown);
+        case 'Tab':
+          controller.overlay.closeGroup(group);
+          controller.adapter.focus(dropdown);
+          return;
+        default:
+          return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (next != null) controller.adapter.focus(swatches[next]);
+    });
     return palette;
+  }
+
+  void openPalette() {
+    if (controller.overlay.closeGroup(group)) return;
+    controller.syncSelection();
+    final palette = buildPalette();
+    controller.overlay.open(group, palette, anchor: wrap);
+    final swatches = palette.querySelectorAll('button');
+    final index = colors.indexOf(currentColor());
+    if (swatches.isNotEmpty)
+      controller.adapter.focus(swatches[index < 0 ? 0 : index]);
   }
 
   final apply = kit.button(text, title, () {
@@ -697,10 +788,16 @@ DomElement buildPaletteButton(RibbonContext ctx,
   }, icon: icon, extraClass: 'dq-office-color-apply');
   apply.append(indicator);
   wrap.append(apply);
-  final dropdown = kit.button('▾', 'Opções de $title', () {
-    if (controller.overlay.closeGroup(group)) return;
-    controller.overlay.open(group, buildPalette(), anchor: wrap);
-  }, extraClass: 'dq-office-color-dropdown');
+  dropdown = kit.button('▾', 'Opções de $title', openPalette,
+      extraClass: 'dq-office-color-dropdown');
+  dropdown.addEventListener('keydown', (event) {
+    if (event is DomKeyboardEvent &&
+        !event.isComposing &&
+        (event.key == 'ArrowDown' || event.key == 'ArrowUp')) {
+      event.preventDefault();
+      openPalette();
+    }
+  });
   dropdown.setAttribute('aria-haspopup', 'true');
   wrap.append(dropdown);
   return wrap;
