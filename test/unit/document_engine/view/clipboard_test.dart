@@ -246,6 +246,46 @@ void main() {
       expect(table.child(0).child(0).firstChild!.attrs['align'], isNull);
     });
 
+    test('unsized HTML tables retain content autofit through external HTML and DOCX', () {
+      final slice = parse('<table><tr><td>A</td><td>Longer content</td></tr></table>');
+      final table = slice.content.firstChild!;
+      expect(table.attrs['word']['layout'], 'autofit');
+      expect(table.attrs['word']['width'], {'type': 'auto', 'value': 0});
+      expect(external(slice), contains('width:auto'));
+      expect(parse(external(slice)).content.eq(slice.content), isTrue);
+      final codec = OfficeDocxCodec(schema: schema);
+      final loaded = PMNode.fromJSON(schema,
+          codec.import(codec.exportDocument(schema.node('doc', null, slice.content))).snapshot.body);
+      expect(loaded.child(0).attrs['word']['layout'], 'autofit');
+      expect(loaded.child(0).attrs['word']['width']['type'], 'auto');
+    });
+
+    test('percentage table width remains relative while invalid percentages fall back to content', () {
+      for (final percent in [50, 100]) {
+        final slice = parse('<table width="$percent%"><tr><td>A</td><td>B</td></tr></table>');
+        expect(slice.content.firstChild!.attrs['word']['width'], {'type': 'pct', 'value': percent * 50});
+        expect(parse(external(slice)).content.eq(slice.content), isTrue);
+      }
+      for (final invalid in ['NaN%', 'Infinity%', '1e308%', '0%', '0.0001%']) {
+        final table = parse('<table width="$invalid"><tr><td>A</td></tr></table>').content.firstChild!;
+        expect(table.attrs['word']['width']['type'], 'auto');
+      }
+    });
+
+    test('copying content autofit does not expose stale fixed column widths', () {
+      final original = parse('<table width="400"><tr><td>A</td><td>B</td></tr></table>').content.firstChild!;
+      final fitted = original.type.create({...original.attrs, 'word': {
+        ...original.attrs['word'] as Map, 'layout': 'autofit', 'width': {'type': 'auto', 'value': 0}
+      }}, original.content);
+      final html = external(Slice(Fragment.from(fitted), 0, 0));
+      expect(html, contains('width:auto'));
+      expect(html, isNot(contains('<colgroup>')));
+      expect(html, isNot(contains('width:150.0pt')));
+      final pasted = parse(html).content.firstChild!;
+      expect(pasted.attrs['word']['width']['type'], 'auto');
+      expect(pasted.attrs['colWidths'], isNull);
+    });
+
     test('cell widths preserve asymmetric and nested table grids', () {
       final slice = parse('<table style="width:500px"><tr>'
           '<td style="width:180px">Outside</td><td style="width:320px">'

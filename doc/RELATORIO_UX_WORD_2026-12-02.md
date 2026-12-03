@@ -2353,6 +2353,29 @@ Nove regressões VM verificam separadores, parágrafos internos, negrito, seleç
 
 Permanece uma diferença de largura para tabelas coladas de HTML sem largura explícita: o editor ocupa a largura disponível, enquanto o Word ajusta a tabela remanescente ao conteúdo. A captura do DOCX evidencia essa diferença, que não foi resolvida por esta conversão. A comparação nativa da opção de tabelas aninhadas, seleções irregulares com mesclagens, objetos flutuantes dentro de células e conversão inversa de texto em tabela continuam pendentes. A preservação de tabelas aninhadas está coberta pelo modelo/DOCX, sem alegar igualdade visual em todas as combinações.
 
+## Rodada 79 — largura automática de tabelas coladas (03/12/2026)
+
+### UX-188 — tabela HTML sem largura ocupava a página inteira no editor
+
+A diferença registrada na rodada 78 foi reproduzida com a mesma tabela 2 × 2 no Word e no editor. No Word, o HTML sem largura explícita ficou compacto; no editor, faltavam propriedades de AutoAjuste no modelo e a grade recebia a largura disponível da página.
+
+O importador agora grava `layout: autofit` e largura `auto` quando não há uma grade absoluta resolvida nem largura percentual válida. O compositor já implementa AutoAjuste ao Conteúdo; assim, a tabela nasce compacta e cresce ou encolhe com a edição. Grades absolutas resolvidas por largura da tabela, células ou `colgroup` continuam fixas. Larguras percentuais da tabela passam a ser gravadas como percentuais OOXML, sem serem confundidas com ausência de largura; percentuais inválidos, infinitos ou abaixo da precisão representável não causam exceção.
+
+A cópia para HTML externo também foi corrigida: uma tabela com AutoAjuste ao Conteúdo é emitida com `width:auto`, sem reintroduzir colunas fixas antigas. O HTML emitido preserva larguras percentuais quando esse é o modo da tabela. O ciclo de copiar/colar externo não deve transformar uma tabela automática em uma tabela de página inteira.
+
+![Word: tabela HTML sem largura explícita](screenshots/ux-2026-12-02/word-html-largura-automatica.png)
+![Editor: tabela compacta após colar](screenshots/ux-2026-12-02/html-largura-automatica.png)
+![Editor: a segunda coluna cresce durante a edição](screenshots/ux-2026-12-02/html-largura-automatica-edicao.png)
+![DOCX automático exportado e aberto no Word](screenshots/ux-2026-12-02/word-html-largura-automatica-docx.png)
+
+### Validação e limites
+
+**1.169 testes passaram: 977 VM e 192 Chrome.** Análise estática sem problemas. Logs finais: `/tmp/dq79_units.log`, `/tmp/dq79_browser.log` e `/tmp/dq79_analyze.log`.
+
+Três regressões VM cobrem importação automática, percentuais válidos/inválidos, cópia externa sem largura fixa obsoleta e DOCX. Duas regressões Chrome cobrem tabelas no corpo e aninhadas, largura compacta, crescimento com digitação, desfazer/refazer e preservação de geometria depois da exportação cooperativa/reimportação. A comparação manual repetiu a mesma colagem no Word e no editor; o arquivo gerado depois de editar foi aberto no Word e permaneceu compacto, com a segunda coluna mais larga. `Documento15` foi descartado, o arquivo exportado foi fechado sem edição e a aba local encerrada.
+
+Ainda precisam de comparação as combinações de largura parcial em apenas algumas células, restrições CSS `min-width`/`max-width`, percentuais de células sem largura da tabela e os algoritmos completos de distribuição do Word para conteúdo longo e mesclagens. A validação de percentuais desta rodada cobre o modelo e o HTML externo; não certifica todas as combinações visuais de percentuais em tabelas aninhadas. A correção resolve o caso de largura automática observado nas rodadas 78 e 79, sem declarar equivalência total de layout HTML.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

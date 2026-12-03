@@ -317,14 +317,20 @@ class OfficeClipboard {
   void _writeTable(StringBuffer buffer, PMNode table, String? defaultFontFamily,
       double? defaultFontSizePt) {
     final border = '${_properties(table, 'anchor')['border'] ?? 1}';
-    final rawWidths = table.attrs['colWidths'];
+    final word = _properties(table, 'word');
+    final preferredWidth = word['width'];
+    final contentFit = word['layout'] == 'autofit' &&
+        preferredWidth is Map && preferredWidth['type'] == 'auto';
+    final percent = preferredWidth is Map && preferredWidth['type'] == 'pct' &&
+        preferredWidth['value'] is num ? (preferredWidth['value'] as num) / 50 : null;
+    final rawWidths = contentFit ? null : table.attrs['colWidths'];
     final widths =
         rawWidths is List ? rawWidths.map(_columnPoints).toList() : <double?>[];
     final total = widths.isNotEmpty && widths.every((w) => w != null && w > 0)
         ? widths.fold<double>(0, (sum, w) => sum + w!)
         : null;
     buffer.write('<table border="${border == '0' ? '0' : '1'}" '
-        'style="border-collapse:collapse;width:${total == null ? '100%' : '${total}pt'}">');
+        'style="border-collapse:collapse;width:${percent != null ? '$percent%' : contentFit ? 'auto' : total == null ? '100%' : '${total}pt'}">');
     if (widths.isNotEmpty) {
       buffer.write('<colgroup>');
       for (final pt in widths) {
@@ -402,10 +408,13 @@ class OfficeClipboard {
   PMNode? _parseTable(h.Element table, Schema schema, List<Mark> marks,
       String? inheritedAlign) {
     if (schema.nodes['table'] == null) return null;
-    final preferredPoints = _htmlPoints(
-        _declarations(table.attributes['style'])['width'] ??
-            table.attributes['width'] ??
-            '');
+    final rawTableWidth = (_declarations(table.attributes['style'])['width'] ??
+        table.attributes['width'] ?? '').trim();
+    final rawPercent = rawTableWidth.endsWith('%')
+        ? double.tryParse(rawTableWidth.substring(0, rawTableWidth.length - 1)) : null;
+    final percent = rawPercent != null && rawPercent.isFinite && (rawPercent * 50).isFinite && rawPercent * 50 >= 1
+        ? (rawPercent * 50).round() : null;
+    final preferredPoints = _htmlPoints(rawTableWidth);
     final preferred =
         preferredPoints == null ? null : (preferredPoints * 20).round();
     final cellWidths = <({int column, int span, int width})>[];
@@ -618,9 +627,11 @@ class OfficeClipboard {
         'table',
         {
           'word': {
-            if (hasGrid) 'layout': 'fixed',
-            if (hasGrid) 'width': {'type': 'dxa',
-              'value': widths.fold<int>(0, (sum, value) => sum + value)},
+            'layout': hasGrid && percent == null ? 'fixed' : 'autofit',
+            'width': percent != null ? {'type': 'pct', 'value': percent}
+                : hasGrid ? {'type': 'dxa',
+                    'value': widths.fold<int>(0, (sum, value) => sum + value)}
+                : {'type': 'auto', 'value': 0},
             'cellMargins': {for (final side in ['top', 'left', 'bottom', 'right'])
               side: {'type': 'dxa', 'value': 60}},
             'borders': {for (final side in ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'])

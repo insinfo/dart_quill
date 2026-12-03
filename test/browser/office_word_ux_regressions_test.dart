@@ -1151,6 +1151,46 @@ void main() {
     });
   }
 
+
+  for (final nested in [false, true]) {
+    test('unsized HTML ${nested ? 'nested' : 'body'} table fits content dynamically and through DOCX', () async {
+      mount(paragraphs: 1);
+      editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+      editor.view.focus();
+      final inner = '<table border="1"><tr><td>A</td><td>Beta</td></tr>'
+          '<tr><td>Gama</td><td>Delta</td></tr></table>';
+      final data = web.DataTransfer()..setData('text/html', nested
+          ? '<table width="600"><tr><td>$inner</td><td>Vizinha</td></tr></table>' : inner);
+      web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste',
+          web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: data)));
+      int position() {
+        var result = 0;
+        editor.state.doc.descendants((node, pos, parent, index) {
+          if (node.isText && node.text!.startsWith('A')) result = pos;
+          return true;
+        });
+        return result;
+      }
+      double width() => (nativeHost.querySelectorAll('[role="table"]').item(nested ? 1 : 0)! as web.Element)
+          .getBoundingClientRect().width;
+      final compact = width();
+      expect(compact, lessThan(180));
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, position() + 1)));
+      editor.view.focus();
+      editor.view.dispatch(editor.state.tr..insertText(' texto mais comprido'));
+      final grown = width();
+      expect(grown, greaterThan(compact + 40));
+      key('z', ctrl: true);
+      expect(width(), closeTo(compact, 0.1));
+      key('y', ctrl: true);
+      final loaded = PMNode.fromJSON(schema,
+          OfficeDocxCodec(schema: schema).import(await editor.exportDocxAsync()).snapshot.body);
+      editor.openDocument(loaded);
+      expect(width(), closeTo(grown, 1));
+      expect(OfficeTableMap.at(editor.state.doc, position())!.table.attrs['word']['width']['type'], 'auto');
+    });
+  }
+
   test('nested tables render, navigate and retain content in DOCX', () {
     mount(paragraphs: 1);
     editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
