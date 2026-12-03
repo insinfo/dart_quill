@@ -2042,10 +2042,10 @@ void main() {
 
       final archive = ZipArchive.decodeBytes(codec.exportDocument(sourceDoc));
       var documentXml = archive.readString('word/document.xml')!;
-      expect(documentXml, contains('<w:tblPr></w:tblPr>'));
+      expect(documentXml, contains('<w:tblCellMar>'));
       documentXml = documentXml
           .replaceFirst(
-            '<w:tblPr></w:tblPr>',
+            RegExp(r'<w:tblPr>.*?</w:tblPr>', dotAll: true),
             '<w:tblPr><w:tblLook w:val="04A0" w:firstRow="1"/>'
                 '</w:tblPr>',
           )

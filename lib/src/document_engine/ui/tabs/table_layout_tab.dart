@@ -174,6 +174,11 @@ List<DomElement> buildTableLayoutTab(RibbonContext ctx) {
 /// gravar um `w:tblLayout` que a tela ignora.
 List<OfficeMenuEntry> _autoFitEntries(OfficeWordController c) => [
       OfficeMenuEntry(
+        label: 'AutoAjuste ao Conteúdo',
+        description: 'Adapta a largura das colunas ao conteúdo',
+        onSelect: () => _autoFit(c, ops.OfficeTableAutoFit.content),
+      ),
+      OfficeMenuEntry(
         label: 'AutoAjuste à Janela',
         description:
             'Ajusta a tabela à largura disponível, mantendo a proporção '
@@ -185,11 +190,6 @@ List<OfficeMenuEntry> _autoFitEntries(OfficeWordController c) => [
         description: 'Congela na tabela a grade que está na tela — mudar a '
             'margem ou o papel deixa de redistribuir as colunas',
         onSelect: () => _autoFit(c, ops.OfficeTableAutoFit.fixed),
-      ),
-      OfficeMenuEntry(
-        label: 'AutoAjuste ao Conteúdo',
-        description: 'Adapta a largura das colunas ao conteúdo',
-        onSelect: () => _autoFit(c, ops.OfficeTableAutoFit.content),
       ),
     ];
 

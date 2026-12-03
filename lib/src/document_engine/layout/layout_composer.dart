@@ -3831,6 +3831,13 @@ extension _TableComposition on LayoutComposer {
     int available, {
     required int minimumColumns,
   }) {
+    final preferred = _map(_map(table.attrs['word'])?['width']);
+    final percent = preferred?['value'];
+    final relativeWidth = preferred?['type'] == 'pct' &&
+        percent is num && percent.isFinite && percent > 0;
+    final target = relativeWidth
+        ? (available * percent / 5000).round().clamp(1, available)
+        : available;
     var widths = <int>[];
     final colWidths = table.attrs['colWidths'];
     if (colWidths is List && colWidths.isNotEmpty) {
@@ -3843,19 +3850,19 @@ extension _TableComposition on LayoutComposer {
     while (widths.length < minimumColumns) {
       final missing = minimumColumns - widths.length;
       final used = widths.fold<int>(0, (sum, width) => sum + width);
-      final remainder = available - used;
+      final remainder = target - used;
       widths.add(remainder > 0 ? (remainder / missing).round() : 1080);
     }
-    if (widths.isEmpty) widths = [available];
+    if (widths.isEmpty) widths = [target];
 
     final total = widths.fold<int>(0, (sum, width) => sum + width);
-    if (total > available && total > 0) {
+    if ((relativeWidth || total > target) && total > 0) {
       widths = [
-        for (final width in widths) (width * available / total).round()
+        for (final width in widths) (width * target / total).round()
       ];
       // Compensa o arredondamento para a borda direita continuar exata.
       final scaledTotal = widths.fold<int>(0, (sum, width) => sum + width);
-      widths[widths.length - 1] += available - scaledTotal;
+      widths[widths.length - 1] += target - scaledTotal;
     }
     return widths;
   }

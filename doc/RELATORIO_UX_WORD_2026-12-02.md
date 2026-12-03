@@ -2152,6 +2152,40 @@ A habilitação do comando resolve a ausência registrada nas rodadas anteriores
 
 O documento temporário `Documento4` do Word foi descartado, sem alterar o documento recuperado original. A aba isolada do navegador foi encerrada.
 
+## Rodada 72 — AutoAjuste à Janela acompanha a página e a célula externa (03/12/2026)
+
+### UX-176 — exclusão de texto após AutoAjuste ao Conteúdo
+
+Comparado em um documento descartável do Word para macOS, com tabela de duas colunas e Arial 12. Após AutoAjuste de Conteúdo, excluir ` palavra maior` de `A palavra maior` reduziu a primeira coluna de aproximadamente 3,15 cm para 0,47 cm; a segunda coluna manteve sua largura. O editor também encolheu a primeira coluna, de 120,06 px para 18,66 px, mantendo a segunda em 135,19 px. Isso confirma o comportamento de redução contínua já implementado na rodada 71, agora coberto por regressão de exclusão. As medidas absolutas não comprovam igualdade de métricas entre os aplicativos.
+
+![Word após excluir texto](screenshots/ux-2026-12-02/word-autoajuste-exclusao.png)
+![Editor após excluir texto](screenshots/ux-2026-12-02/autoajuste-exclusao.png)
+
+### UX-177 — AutoAjuste à Janela virava uma largura fixa
+
+**Reprodução:** aplicar AutoAjuste à Janela em retrato e mudar a orientação para paisagem. No Word, a tabela se amplia até a nova margem direita. No editor antes da correção, continuava com 642,52 px, apesar do aumento da página.
+
+O comando agora grava largura preferida de 100% (`w:tblW` percentual, valor 5000), e o compositor recalcula a grade proporcionalmente à área disponível. Isso também permite interpretar larguras percentuais importadas, como 50%. A mesma regra usa a largura interna da célula externa nas tabelas aninhadas. O menu segue a ordem observada no Word: Conteúdo, Janela, Largura Fixa.
+
+**Verificação manual após a correção:** a tabela passou de 642,52 px para 971,33 px ao mudar para paisagem. Cmd+Z voltou a 642,52 px; Cmd+Shift+Z restabeleceu 971,33 px. As regressões Chrome verificam alteração da página e da célula externa, retorno à geometria anterior, desfazer/refazer do comando, exportação/reabertura DOCX e congelamento posterior com Largura Fixa. Ajustes explícitos de coluna usam as medidas atualmente projetadas e encerram o modo percentual.
+
+![Word em paisagem após AutoAjuste de Janela](screenshots/ux-2026-12-02/word-autoajuste-janela-paisagem.png)
+![Editor em paisagem após AutoAjuste à Janela](screenshots/ux-2026-12-02/autoajuste-janela-paisagem.png)
+
+### UX-178 — margens internas mudavam na reabertura DOCX
+
+A regressão de tabela aninhada revelou uma perda de geometria: a tabela interna media 392 px antes da exportação e 385,59 px depois. Tabelas Quill sem propriedades Word usam 60 twips de margem interna em cada lado, mas o exportador omitia essas margens; na reabertura, passavam a valer os padrões Word de 108 twips nas laterais e zero acima/abaixo.
+
+A exportação agora explicita as margens de 60 twips apenas para tabelas sem propriedades Word. Propriedades importadas continuam preservadas. A tabela interna reaberta manteve sua largura no teste Chrome. A fixture de preservação XML foi adaptada para substituir o novo `tblPr` explícito, mantendo suas verificações de ordem, ranges e propriedades da tabela.
+
+### Validação e limites
+
+**1.116 testes distintos passaram: 943 VM e 173 Chrome.** Na execução ampla VM, 942 passaram e uma fixture que esperava `tblPr` vazio falhou; após adaptar a fixture à exportação explícita de margens, os 84 testes do codec passaram. A suíte Chrome completa passou. Análise estática sem problemas. Logs: `/tmp/dq72_units.log`, `/tmp/dq72_codec.log`, `/tmp/dq72_browser.log` e `/tmp/dq72_analyze.log`.
+
+A largura percentual acompanha a geometria disponível; a negociação de larguras mínimas e preferidas entre células no modo Janela ainda não reproduz integralmente o algoritmo do Word. Percentuais acima de 100% continuam limitados à área disponível, seguindo a restrição existente do compositor. Permanecem pendentes percentuais conflitantes, objetos flutuantes, paginação de tabelas aninhadas longas e negociação conjunta de AutoAjuste entre níveis. Não foi feita inspeção visual de PDF nesta rodada.
+
+O documento temporário `Documento5` foi descartado no Word, preservando `Documento1 - Recuperado`. A aba de teste isolada do editor foi encerrada.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

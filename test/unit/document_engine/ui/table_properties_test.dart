@@ -315,6 +315,9 @@ void main() {
       expect(grown[0], greaterThan(compact[0]));
       expect(grown[1], compact[1]);
       expect(state.doc.textContent, contains('A palavra maior'));
+      state = state.apply(state.tr..delete(5, 5 + ' palavra maior'.length));
+      expect(widths(), compact, reason: 'deleting text shrinks content fit again');
+      state = state.apply(state.tr..insertText(' palavra maior', 5));
       state = run(
           state,
           (s, dispatch) => ops.setTableAutoFit(s, dispatch,
@@ -480,6 +483,38 @@ void main() {
       // 1 : 2 : 1 continua sendo 1 : 2 : 1.
       expect(composed[1] / composed[0], closeTo(2, 0.01));
       expect(composed[2] / composed[0], closeTo(1, 0.01));
+    });
+
+    test('window fit follows page changes and explicit width freezes projected grid', () {
+      const portrait = PageSetupTwips();
+      final landscape = portrait.copyWith(widthTwips: portrait.heightTwips, heightTwips: portrait.widthTwips);
+      final doc = tableDoc(tableAttrs: {'colWidths': [1000, 2000, 1000]});
+      var state = run(caretIn(doc, 0, 0), (s, dispatch) => ops.setTableAutoFit(s, dispatch,
+        mode: ops.OfficeTableAutoFit.window, currentWidths: [1000, 2000, 1000],
+        availableTwips: portrait.contentWidthTwips));
+      List<int> widths(PageSetupTwips setup) => officeTableColumnWidths(composeOf(state.doc, setup: setup), 0, columns: 3);
+      final narrow = widths(portrait);
+      final wide = widths(landscape);
+      expect(wide.fold<int>(0, (sum, w) => sum + w), landscape.contentWidthTwips);
+      expect(wide[0], greaterThan(narrow[0]));
+      expect(wide[1] / wide[0], closeTo(2, 0.01));
+      expect(widths(portrait), narrow);
+      state = run(state, (s, dispatch) => ops.setTableColumnWidth(s, dispatch,
+          tablePos: 0, columnIndex: 0, widthTwips: 2000, projectedWidths: wide));
+      final frozen = [2000, ...wide.skip(1)];
+      expect(widths(landscape), frozen);
+      expect(widths(landscape.copyWith(widthTwips: 20000)), frozen);
+    });
+
+    test('percentage table width scales declared grid instead of ignoring percent', () {
+      const setup = PageSetupTwips();
+      final doc = tableDoc(tableAttrs: {
+        'colWidths': [1000, 2000, 1000],
+        'word': {'layout': 'autofit', 'width': {'type': 'pct', 'value': 2500}},
+      });
+      final widths = officeTableColumnWidths(composeOf(doc, setup: setup), 0, columns: 3);
+      expect(widths.fold<int>(0, (sum, w) => sum + w), (setup.contentWidthTwips / 2).round());
+      expect(widths[1] / widths[0], closeTo(2, 0.01));
     });
 
     test('largura fixa CONGELA a grade que a página estava distribuindo', () {

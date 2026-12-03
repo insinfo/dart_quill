@@ -474,16 +474,16 @@ bool applyTableColumnWidths(
   return true;
 }
 
-bool _contentAutoFit(PMNode table) {
+bool _dynamicTableWidth(PMNode table) {
   final word = table.attrs['word'];
   return word is Map &&
-      word['layout'] == 'autofit' &&
       word['width'] is Map &&
-      word['width']['type'] == 'auto';
+      (word['width']['type'] == 'pct' ||
+          (word['layout'] == 'autofit' && word['width']['type'] == 'auto'));
 }
 
 Map<String, dynamic> _fixedAutoFitAttrs(PMNode table, List<int> widths) {
-  if (!_contentAutoFit(table)) return const {};
+  if (!_dynamicTableWidth(table)) return const {};
   return {
     'word': {
       ...Map<String, dynamic>.from(table.attrs['word']),
@@ -530,16 +530,7 @@ bool setTableAutoFit(
   if (currentWidths.any((width) => width <= 0)) return false;
 
   if (mode == OfficeTableAutoFit.content) {
-    final existing = map.table.attrs['word'];
-    final word = existing is Map
-        ? Map<String, dynamic>.from(existing)
-        : <String, dynamic>{};
-    if (existing is! Map) {
-      word['cellMargins'] = {
-        for (final side in ['top', 'right', 'bottom', 'left'])
-          side: {'type': 'dxa', 'value': 60},
-      };
-    }
+    final word = _autoFitWord(map.table);
     word['layout'] = 'autofit';
     word['width'] = {'type': 'auto', 'value': 0};
     dispatch(state.tr
@@ -562,7 +553,28 @@ bool setTableAutoFit(
   final scaled = widths.fold<int>(0, (sum, width) => sum + width);
   widths[widths.length - 1] += availableTwips - scaled;
   if (widths.any((width) => width <= 0)) return false;
-  return applyTableColumnWidths(state, dispatch, map, widths);
+  return applyTableColumnWidths(state, (tr) {
+    final word = _autoFitWord(map.table)
+      ..['layout'] = 'autofit'
+      ..['width'] = {'type': 'pct', 'value': 5000};
+    tr.setNodeMarkup(map.tablePos, null, {
+      ...tr.doc.nodeAt(map.tablePos)!.attrs,
+      'word': word,
+    });
+    dispatch(tr);
+  }, map, widths);
+}
+
+Map<String, dynamic> _autoFitWord(PMNode table) {
+  final existing = table.attrs['word'];
+  if (existing is Map) return Map<String, dynamic>.from(existing);
+  // Introducing Word properties must preserve the editor's cell padding.
+  return {
+    'cellMargins': {
+      for (final side in ['top', 'right', 'bottom', 'left'])
+        side: {'type': 'dxa', 'value': 60},
+    },
+  };
 }
 
 // -- formatação de célula -----------------------------------------------------
@@ -859,7 +871,7 @@ bool applyTableProperties(
     final widths = _declaredColumnWidths(map, projectedColumnWidths);
     widths[columnIndex] = columnWidthTwips;
     patch.attrsOf(map.tablePos, map.table)['colWidths'] = widths;
-    if (_contentAutoFit(map.table)) {
+    if (_dynamicTableWidth(map.table)) {
       patch.mapOf(map.tablePos, map.table, 'word').addAll({
         'layout': 'fixed',
         'width': {
@@ -933,7 +945,7 @@ bool applyTableProperties(
 /// número honesto para a coluna, e inventar um mudaria a tabela num lugar
 /// que o usuário não tocou.
 List<int> _declaredColumnWidths(OfficeTableMap map, List<int> projected) {
-  if (_contentAutoFit(map.table) &&
+  if (_dynamicTableWidth(map.table) &&
       projected.length == map.columns &&
       projected.every((width) => width > 0)) return List<int>.from(projected);
   final widths = <int>[];

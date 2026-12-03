@@ -774,6 +774,83 @@ void main() {
     });
   }
 
+  for (final nested in [false, true]) {
+    test('window auto-fit follows ${nested ? 'parent cell' : 'page'} geometry and survives DOCX', () {
+      mount(paragraphs: 1);
+      PMNode p(String value) => schema.node('paragraph', null, Fragment.from([schema.text(value)]));
+      PMNode cell(PMNode value) => schema.node('tableCell', null, Fragment.from([value]));
+      final table = schema.node('table', {'colWidths': [1000, 2000]}, Fragment.from([
+        schema.node('tableRow', null, Fragment.from([cell(p('Dentro')), cell(p('Vizinha'))]))
+      ]));
+      final outer = nested ? schema.node('table', {'colWidths': [2000, 4000]}, Fragment.from([
+        schema.node('tableRow', null, Fragment.from([cell(p('Fora')), cell(table)]))
+      ])) : table;
+      editor.openDocument(schema.node('doc', null, Fragment.from([outer, schema.node('paragraph')])));
+      int position() {
+        var found = 0;
+        editor.state.doc.descendants((node, pos, parent, index) {
+          if (node.isText && node.text == 'Dentro') found = pos;
+          return true;
+        });
+        return found;
+      }
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, position())));
+      editor.view.focus();
+      void fit(String label) {
+        final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+        for (var i = 0; i < tabs.length; i++) {
+          final tab = tabs.item(i)! as web.HTMLElement;
+          if (tab.textContent == 'Tabela Layout') tab.click();
+        }
+        (nativeHost.querySelector('[title="AutoAjuste"]')! as web.HTMLElement).click();
+        final labels = nativeHost.querySelectorAll('.dq-office-menu-label');
+        for (var i = 0; i < labels.length; i++) {
+          final item = labels.item(i)! as web.HTMLElement;
+          if (item.textContent == label) {
+            (item.parentElement!.parentElement! as web.HTMLElement).click();
+            return;
+          }
+        }
+        fail('Missing menu entry $label');
+      }
+      double width() => (nativeHost.querySelectorAll('[role="table"]').item(nested ? 1 : 0)! as web.Element).getBoundingClientRect().width;
+      void resize(bool wide) {
+        if (nested) {
+          setTableColumnWidth(editor.state, editor.view.dispatch,
+              tablePos: 0, columnIndex: 1, widthTwips: wide ? 6000 : 4000);
+        } else {
+          editor.setPageSetup(editor.pageSetup.copyWith(
+              widthTwips: wide ? 16838 : 11906, heightTwips: wide ? 11906 : 16838));
+        }
+      }
+      final original = editor.state.doc;
+      fit('AutoAjuste à Janela');
+      final compact = width();
+      key('z', ctrl: true);
+      expect(editor.state.doc.eq(original), isTrue);
+      key('y', ctrl: true);
+      resize(true);
+      final grown = width();
+      expect(grown, greaterThan(compact + 50));
+      resize(false);
+      expect(width(), closeTo(compact, 0.1));
+      resize(true);
+      final imported = OfficeDocxCodec(schema: schema).import(editor.exportDocx());
+      editor.openDocument(PMNode.fromJSON(schema, imported.snapshot.body));
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, position())));
+      editor.view.focus();
+      expect(width(), closeTo(grown, 1));
+      fit('Largura Fixa da Coluna');
+      final frozen = width();
+      if (nested) {
+        setTableColumnWidth(editor.state, editor.view.dispatch, tablePos: 0, columnIndex: 1, widthTwips: 6500);
+      } else {
+        editor.setPageSetup(editor.pageSetup.copyWith(widthTwips: 18000));
+      }
+      expect(width(), closeTo(frozen, 0.1));
+    });
+  }
+
   for (final inHeader in [false, true]) {
     test('table measurements use containing cell in ${inHeader ? 'header' : 'body'}', () {
       mount(paragraphs: 1);

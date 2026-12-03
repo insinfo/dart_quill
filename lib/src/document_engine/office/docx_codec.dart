@@ -4093,8 +4093,14 @@ class OfficeDocxCodec {
             };
 
   static WpTableProperties? _tablePropertiesFromJson(dynamic value) {
-    final map = _asMap(value);
-    if (map == null) return null;
+    // Quill tables use 60 twips on every side. Omitting tblCellMar would
+    // replace that with Word's 108/0 defaults on the next import.
+    final map = _asMap(value) ?? {
+      'cellMargins': {
+        for (final side in ['top', 'right', 'bottom', 'left'])
+          side: {'type': 'dxa', 'value': 60},
+      },
+    };
     return WpTableProperties(
       styleId: map['styleId'] as String?,
       width: _widthFromJson(map['width']),
