@@ -28,6 +28,7 @@ import 'package:characters/characters.dart';
 
 import '../../platform/dom.dart';
 import '../diagnostics/open_document_timing.dart';
+import '../history/history.dart' show closeHistory;
 import '../layout/dom_position_map.dart';
 import '../layout/dom_renderer.dart';
 import '../layout/layout_composer.dart';
@@ -1644,10 +1645,13 @@ class OfficeEditorView {
   /// Preserva o recorte original para plugins documentais: o ajuste da
   /// colagem pode mesclar seu primeiro bloco com o parágrafo de destino.
   void pasteSlice(Slice slice) {
-    dispatch(_state.tr
+    dispatch(closeHistory(_state.tr)
       ..replaceSelection(slice)
       ..setMeta('officePasteSlice', slice)
       ..setMeta('officePasteFrom', _state.selection.from));
+    // A clipboard action is one undo step even when typing immediately
+    // before or after it. Close after document plugins finish their work.
+    dispatch(closeHistory(_state.tr));
   }
 
   // -- clipboard -------------------------------------------------------------
@@ -1688,7 +1692,8 @@ class OfficeEditorView {
     }
     if (!_writeClipboard(event)) return;
     event.preventDefault();
-    dispatch(_state.tr..delete(selection.from, selection.to));
+    dispatch(closeHistory(_state.tr)..delete(selection.from, selection.to));
+    dispatch(closeHistory(_state.tr));
   }
 
   void _handlePaste(DomEvent event) {

@@ -827,7 +827,8 @@ void cutSelection(OfficeWordController c) {
   final selection = c.activeView.state.selection;
   if (selection.empty) return;
   _internalClipboard = c.activeView.copiedSelection();
-  c.dispatch(c.activeView.state.tr..deleteSelection());
+  c.dispatch(closeHistory(c.activeView.state.tr)..deleteSelection());
+  c.dispatch(closeHistory(c.activeView.state.tr));
 }
 
 /// Há algo copiado NO editor para colar? (O menu de contexto desabilita o

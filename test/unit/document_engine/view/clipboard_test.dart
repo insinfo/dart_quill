@@ -8,6 +8,7 @@
 library;
 
 import 'package:test/test.dart';
+import 'package:dart_quill/src/document_engine/history/history.dart' as history;
 
 import 'package:dart_quill/dart_quill_office.dart';
 import 'package:dart_quill/src/platform/dom.dart';
@@ -545,6 +546,44 @@ void main() {
       });
       return starts;
     }
+
+    test('colar fica entre grupos independentes de digitação, com redo simétrico', () {
+      final view = mount([paragraph('base')]);
+      view.dispatch(view.state.tr..setSelection(TextSelection.create(view.state.doc, 5)));
+      view.dispatch(view.state.tr..insertText('A'));
+      select(6, 6);
+      fire('paste', data: FakeDomDataTransfer()..setData('text/plain', 'B'));
+      view.dispatch(view.state.tr..insertText('C'));
+      expect(textOf(view), 'baseABC');
+      for (final expected in ['baseAB', 'baseA', 'base']) {
+        expect(history.undo(view.state, view.dispatch), isTrue);
+        expect(textOf(view), expected);
+      }
+      for (final expected in ['baseA', 'baseAB', 'baseABC']) {
+        expect(history.redo(view.state, view.dispatch), isTrue);
+        expect(textOf(view), expected);
+      }
+    });
+
+    test('recortar não incorpora digitação anterior ou posterior', () {
+      final view = mount([paragraph('baseabc')]);
+      view.dispatch(view.state.tr..setSelection(TextSelection.create(view.state.doc, 8)));
+      view.dispatch(view.state.tr..insertText('X'));
+      select(5, 8);
+      final data = FakeDomDataTransfer();
+      fire('cut', data: data);
+      expect(data.getData('text/plain'), 'abc');
+      view.dispatch(view.state.tr..insertText('Y'));
+      expect(textOf(view), 'baseYX');
+      for (final expected in ['baseX', 'baseabcX', 'baseabc']) {
+        expect(history.undo(view.state, view.dispatch), isTrue);
+        expect(textOf(view), expected);
+      }
+      for (final expected in ['baseabcX', 'baseX', 'baseYX']) {
+        expect(history.redo(view.state, view.dispatch), isTrue);
+        expect(textOf(view), expected);
+      }
+    });
 
     test('copiar escreve texto e HTML na área de transferência', () {
       mount([paragraph('copie isto')]);

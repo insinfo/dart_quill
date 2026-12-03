@@ -695,6 +695,39 @@ void main() {
     expect(editor.state.doc.toJSON(), before);
   });
 
+  test('ribbon cut and internal paste form separate undo steps from typing', () {
+    mount(paragraphs: 1);
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('paragraph', null, Fragment.from([schema.text('baseabc')]))
+    ])));
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 8)));
+    editor.view.dispatch(editor.state.tr..insertText('X'));
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 5, 8)));
+    editor.view.focus();
+    (nativeHost.querySelector('[title="Recortar (Ctrl+X)"]')! as web.HTMLElement).click();
+    expect(editor.state.doc.textContent, 'baseX');
+    editor.view.dispatch(editor.state.tr..insertText('Y'));
+    key('z', ctrl: true);
+    expect(editor.state.doc.textContent, 'baseX');
+    key('z', ctrl: true);
+    expect(editor.state.doc.textContent, 'baseabcX');
+    key('z', ctrl: true);
+    expect(editor.state.doc.textContent, 'baseabc');
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 8)));
+    editor.view.focus();
+    (nativeHost.querySelector('[title^="Colar (conteúdo copiado"]')! as web.HTMLElement).click();
+    expect(editor.state.doc.textContent, 'baseabcabc');
+    editor.view.dispatch(editor.state.tr..insertText('Z'));
+    key('z', ctrl: true);
+    expect(editor.state.doc.textContent, 'baseabcabc');
+    key('z', ctrl: true);
+    expect(editor.state.doc.textContent, 'baseabc');
+    key('y', ctrl: true);
+    expect(editor.state.doc.textContent, 'baseabcabc');
+    key('y', ctrl: true);
+    expect(editor.state.doc.textContent, 'baseabcabcZ');
+  });
+
   test('external nested lists keep separate editable items and per-level numbering', () {
     mount(paragraphs: 1);
     editor.openDocument(schema.node('doc', null, Fragment.from([schema.node('paragraph')])));
@@ -708,7 +741,6 @@ void main() {
     List<String> markers() => [for (var i = 0; i < nativeHost.querySelectorAll('.dq-office-marker').length; i++)
       nativeHost.querySelectorAll('.dq-office-marker').item(i)!.textContent!.trim()];
     expect(markers(), ['1.', 'a.', 'b.', '2.']);
-    editor.view.dispatch(history.closeHistory(editor.state.tr));
     final second = editor.state.doc.child(0).nodeSize + 1;
     editor.view.dispatch(editor.state.tr..insertText(' editado', second + 4));
     expect(editor.state.doc.child(1).textContent, 'Alfa editado');

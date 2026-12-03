@@ -1891,6 +1891,30 @@ Três novas regressões VM de clipboard cobrem hierarquia/tipos/texto puro, list
 
 **Pendências:** `ol start`, `li value`, `reversed`, reinício entre listas adjacentes sem parágrafo separador, numeração composta como 1.1.1, símbolos personalizados/checklists no HTML externo, seleção parcial que começa no meio de uma sequência e HTML de listas do Word baseado em `mso-list`/classes. Saltos de níveis sem pais, conteúdo complexo com vários blocos por item, regras completas de recuo/entrelinha/espaçamento e a contagem alfabética além de Z também exigem trabalho específico. A hierarquia e as sequências básicas foram verificadas; a aparência ainda não é idêntica à do Word em todos esses casos.
 
+## Rodada 63 — desfazer e refazer colagem/recorte
+
+### UX-153 — digitação rápida era desfeita junto com a colagem: corrigido
+
+Reprodução com entradas reais de teclado no navegador: selecionar o documento de demonstração, colar “Colado”, digitar `x` e pressionar Cmd+Z imediatamente. Antes da correção, o editor voltou ao documento inteiro de demonstração: apagou a digitação **e** desfez a colagem em uma única ação. No Microsoft Word local, a mesma sequência manteve “Colado”; a interface ofereceu “Desfazer Colar” e “Refazer Digitação”, comprovando ações separadas.
+
+A colagem agora abre e fecha seu próprio grupo no histórico. A fronteira anterior impede incorporar a digitação precedente; a posterior impede incorporar a seguinte. Isso vale para a colagem nativa e para a colagem interna da faixa, que usam a mesma operação. Os metadados do recorte continuam disponíveis aos plugins documentais.
+
+Após a correção, o primeiro Cmd+Z deixou “Colado”; o segundo restaurou o documento anterior. Dois Cmd+Shift+Z restauraram “Coladox”. O teste usou a sequência imediata, sem inserir espera para contornar a falha.
+
+![Primeiro desfazer mantém o texto colado](screenshots/ux-2026-12-02/desfazer-apos-colar.png)
+
+### UX-154 — recorte também se misturava a edições vizinhas: corrigido
+
+A operação de recortar agora tem as mesmas fronteiras de histórico, tanto pelo evento nativo quanto pelo botão da faixa. No ensaio manual, recortei “Coladox” pelo botão, digitei outro caractere e desfiz: o primeiro desfazer deixou o documento vazio, e o segundo restaurou o texto recortado. A colagem pelo botão foi igualmente desfeita separadamente da digitação posterior.
+
+### Validação e limites
+
+**870 testes passaram: 709 VM e 161 Chrome.** Esta rodada executou as suítes de UI, view, clipboard, extensões, mapeamento DOM, histórico e codecs; a suíte completa de layout havia sido executada na rodada 62 e não foi repetida, pois o compositor não mudou aqui. A análise estática final não apontou problemas. Logs: `/tmp/dq63_clipboard.log`, `/tmp/dq63_focuschrome.log`, `/tmp/dq63_units.log`, `/tmp/dq63_browser.log` e `/tmp/dq63_analyze.log`.
+
+Duas novas regressões VM verificam digitar → colar/recortar → digitar, três desfazeres e três refazeres, sem esperas temporais. Uma regressão Chrome aciona os botões Recortar e Colar e verifica as fronteiras com os atalhos de histórico. A regressão Chrome de sublistas da rodada anterior deixou de inserir artificialmente `closeHistory` antes da edição: agora depende do comportamento corrigido da colagem.
+
+A verificação manual comparou com o Word e cobriu teclado, faixa, desfazer e refazer. O documento temporário do Word foi fechado sem salvar e a aba de teste foi encerrada. Não foram alteradas as regras gerais de agrupamento da digitação nem declarada paridade de todo o histórico; operações IME, colaboração e todas as combinações de formatação/objetos ainda exigem testes próprios.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
