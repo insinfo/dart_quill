@@ -169,7 +169,34 @@ void main() {
         Point(from.x + 20, from.y + 2), steps: 4);
     await app.page.mouse.move(to, steps: 8);
     await app.page.mouse.up();
-    await app.page.waitForSelector('.dq-office-quickbar');
+    try {
+      await app.page.waitForSelector('.dq-office-quickbar');
+    } catch (_) {
+      // Diagnóstico para o runner headless: o que estava sob o ponteiro, a
+      // seleção nativa e o realce no instante da falha.
+      final probe = await app.page.evaluate<Map<String, dynamic>>('''() => {
+        const describe = (n) => {
+          if (!n) return null;
+          const el = n.nodeType === 1 ? n : n.parentElement;
+          return el ? el.tagName + '.' + [...el.classList].join('.') : String(n);
+        };
+        const s = getSelection();
+        return {
+          from: describe(document.elementFromPoint(${from.x}, ${from.y})),
+          to: describe(document.elementFromPoint(${to.x}, ${to.y})),
+          anchor: describe(s.anchorNode), anchorOffset: s.anchorOffset,
+          focus: describe(s.focusNode), focusOffset: s.focusOffset,
+          collapsed: s.isCollapsed,
+          cellmarks: document.querySelectorAll('.dq-office-cellmark').length,
+          popups: document.querySelectorAll('.dq-office-popup').length,
+          active: describe(document.activeElement),
+        };
+      }''');
+      // ignore: avoid_print
+      print('OFFICE_E2E cell-drag probe: $probe');
+      await app.screenshot('chrome-bugs-table-drag-failure');
+      rethrow;
+    }
 
     final state = await app.page.evaluate<Map<String, dynamic>>('''() => ({
       marks: document.querySelectorAll('.dq-office-cellmark').length,
