@@ -2003,6 +2003,36 @@ Cinco regressões VM novas cobrem inserção de várias linhas, distribuição d
 
 **Pendências:** tamanhos incompatíveis, repetição de matriz menor numa seleção maior, texto com tabulações, mesclagens de origem/destino e transferência de bordas/sombreamento por opções de colagem ainda exigem implementação e comparação. A distribuição desta rodada não cobre esses casos. No Word, colar uma tabela sobre uma única célula estruturalmente selecionada de fato cria uma tabela aninhada; esse caminho foi preservado, mas sua projeção e edição no Quill ainda não têm paridade. O comportamento de um retângulo interior foi coberto por regressão do modelo, sem comparação manual independente no Word nesta rodada.
 
+## Rodada 67 — texto, tabulações e repetição nas células selecionadas
+
+### UX-163 — texto simples limpava as demais células selecionadas: corrigido
+
+No Word local, selecionei a primeira coluna de `Alfa/Beta; Gama/Delta` e colei `Comum`: as duas células selecionadas receberam Comum, enquanto Beta e Delta permaneceram intactas. No Quill antes da correção, o resultado era `Comum/Beta; vazio/Delta`.
+
+A operação agora interpreta texto sobre uma seleção estrutural de várias células como conteúdo a distribuir. Um único valor é repetido em cada célula. Os nós e marcas do texto são preservados durante a separação. Seleções de texto comuns e destino de célula única continuam no caminho de colagem anterior.
+
+### UX-164 — parágrafos e tabulações não eram distribuídos pela grade: corrigido nos casos testados
+
+No Word, colar `Um\nDois` sobre a coluna selecionada produz Um na primeira célula e Dois na segunda. Selecionar a tabela inteira e colar `A\tB\nC\tD` preenche a grade 2×2. O Quill passou a reproduzir ambos: parágrafos definem linhas e tabulações definem colunas. Quebras de linha internas (`hardBreak`) continuam dentro da célula.
+
+Texto sobre uma linha inteira preenche suas células; não usa a inserção de linhas reservada à colagem de uma tabela com largura compatível, implementada na rodada 66. Os testes verificam essa distinção.
+
+![Texto tabulado distribuído no Word](screenshots/ux-2026-12-02/word-colagem-texto-tabulado.png)
+
+![Texto tabulado distribuído no Quill](screenshots/ux-2026-12-02/colagem-texto-tabulado.png)
+
+### UX-165 — tabela menor que a seleção não preenchia as células: corrigido para repetição exata
+
+Comparei uma tabela HTML de uma célula contendo **Único** com negrito, colada sobre a coluna de duas células selecionadas: o Word repetiu o valor nas duas células. O Quill agora faz o mesmo, mantendo o negrito. A implementação também permite repetir uma matriz menor quando suas dimensões dividem exatamente as dimensões da seleção; a comparação manual desta rodada cobriu a matriz 1×1.
+
+### Validação e limites
+
+**900 testes passaram: 735 VM e 165 Chrome.** Análise estática sem problemas. Logs: `/tmp/dq67_table.log`, `/tmp/dq67_focus.log`, `/tmp/dq67_units.log`, `/tmp/dq67_browser.log` e `/tmp/dq67_analyze.log`.
+
+Três novas regressões VM verificam repetição de valor, parágrafos/tabulações com marcas e células vazias, e preenchimento de linha sem inserção estrutural. Uma regressão Chrome cobre texto simples, dois parágrafos, tabela 1×1, tabulações, negrito, desfazer/refazer e preservação das células vizinhas. Os quatro casos também foram exercitados com entrada real no navegador e comparados com o Word. Documentos temporários foram fechados após o teste.
+
+Permanecem pendentes dimensões não divisíveis, origem maior que o destino, tratamento de delimitadores finais vindos de planilhas, células mescladas, bordas/sombreamento de origem e projeção/edição de tabelas aninhadas. A seleção/caret após cada modalidade de colagem ainda precisa de comparação completa: o Quill mantém a seleção estrutural para permitir operações seguintes; a referência do Word mostrou cursor textual em alguns casos. A repetição de matrizes maiores que 1×1 ainda não foi comparada manualmente nesta rodada. Não se declara paridade de todas as modalidades de colagem.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

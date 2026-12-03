@@ -695,6 +695,50 @@ void main() {
     expect(editor.state.doc.toJSON(), before);
   });
 
+  test('paste text and smaller tables fill selected cells without erasing neighbors', () {
+    mount(paragraphs: 1);
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('table', null, Fragment.from([
+        for (final texts in [['Alfa', 'Beta'], ['Gama', 'Delta']])
+          schema.node('tableRow', null, Fragment.from([
+            for (final text in texts) schema.node('tableCell', null, Fragment.from([
+              schema.node('paragraph', null, Fragment.from([schema.text(text)]))
+            ]))
+          ]))
+      ])), schema.node('paragraph')
+    ])));
+    final original = editor.state.doc;
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(original, 4)));
+    editor.view.focus();
+    selectTableColumn(editor.state, editor.view.dispatch);
+    void paste(String value, {bool html = false}) {
+      final data = web.DataTransfer()..setData(html ? 'text/html' : 'text/plain', value);
+      web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste',
+          web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: data)));
+    }
+    paste('Comum');
+    expect(editor.state.doc.child(0).textContent, 'ComumBetaComumDelta');
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(original), isTrue);
+    paste('Um\nDois');
+    expect(editor.state.doc.child(0).textContent, 'UmBetaDoisDelta');
+    key('z', ctrl: true);
+    paste('<table><tr><td><b>Único</b></td></tr></table>', html: true);
+    expect(editor.state.doc.child(0).textContent, 'ÚnicoBetaÚnicoDelta');
+    expect(editor.state.doc.child(0).child(1).child(0).child(0).child(0).marks
+        .any((mark) => mark.type.name == 'bold'), isTrue);
+    key('z', ctrl: true);
+    selectWholeTable(editor.state, editor.view.dispatch);
+    paste('A\tB\nC\tD');
+    expect(editor.state.doc.child(0).textContent, 'ABCD');
+    expect(nativeHost.querySelectorAll('[role="table"]').length, 1);
+    expect(nativeHost.querySelectorAll('[role="cell"]').length, 4);
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(original), isTrue);
+    key('y', ctrl: true);
+    expect(editor.state.doc.child(0).textContent, 'ABCD');
+  });
+
   test('paste fills selected column and inserts complete rows like Word', () {
     mount(paragraphs: 1);
     editor.openDocument(schema.node('doc', null, Fragment.from([

@@ -132,13 +132,17 @@ Slice? selectedCellsSlice(EditorState state) {
 Transaction? pasteSelectedTableCells(EditorState state, Slice slice) {
   final selection = state.selection;
   if (selection is! CellSelection || selection.cellPositions.length < 2 ||
-      slice.content.childCount != 1 ||
-      slice.content.child(0).type.name != 'table') return null;
+      slice.content.childCount == 0) return null;
+  final tableSource = slice.content.childCount == 1 &&
+      slice.content.child(0).type.name == 'table';
+  final sourceNode = tableSource ? slice.content.child(0)
+      : _textCellMatrix(state.schema, slice.content);
+  if (sourceNode == null) return null;
   final scope = tableFormatScope(state);
   if (scope == null || scope.cells.isEmpty) return null;
   final table = scope.map;
   final source = OfficeTableMap.of(state.schema.topNodeType.create(null,
-      Fragment.from(slice.content.child(0))), 0);
+      Fragment.from(sourceNode)), 0);
   bool simple(OfficeTableCell c) => c.columnSpan == 1 && c.rowSpan == 1 &&
       !c.isMergeContinuation;
   if (source.cells.isEmpty || !source.cells.every(simple) ||
@@ -150,8 +154,8 @@ Transaction? pasteSelectedTableCells(EditorState state, Slice slice) {
   if (scope.cells.length != (bottom - top) * (right - left) ||
       source.cells.length != source.rows * source.columns) return null;
   final tr = closeHistory(state.tr);
-  if (left == 0 && right == table.columns && source.columns == table.columns &&
-      table.cells.every(simple)) {
+  if (tableSource && left == 0 && right == table.columns &&
+      source.columns == table.columns && table.cells.every(simple)) {
     final at = tableRowPositions(table)[top];
     tr.insert(at, source.table.content);
     // Keep the inserted rows selected, with their new document positions.
@@ -162,11 +166,15 @@ Transaction? pasteSelectedTableCells(EditorState state, Slice slice) {
         inserted.last.pos, [for (final cell in inserted) cell.pos]));
     return tr;
   }
-  if (source.rows != bottom - top || source.columns != right - left) return null;
+  // A smaller source repeats across the selected rectangle. In particular,
+  // plain text or one table cell fills every selected destination cell.
+  if ((bottom - top) % source.rows != 0 ||
+      (right - left) % source.columns != 0) return null;
   // Replacing only cell contents keeps the destination grid, borders, and
   // dimensions intact. Paragraph/run formatting travels with the content.
   for (final cell in scope.cells.reversed) {
-    final incoming = source.cellCovering(cell.row - top, cell.column - left)!;
+    final incoming = source.cellCovering((cell.row - top) % source.rows,
+        (cell.column - left) % source.columns)!;
     tr.replaceWith(cell.pos + 1, cell.pos + cell.node.nodeSize - 1,
         incoming.node.content);
   }
@@ -176,6 +184,46 @@ Transaction? pasteSelectedTableCells(EditorState state, Slice slice) {
   tr.setSelection(CellSelection.create(tr.doc, filled.first.pos,
       filled.last.pos, [for (final cell in filled) cell.pos]));
   return tr;
+}
+
+/// Clipboard text uses paragraphs as rows and tabs as columns. Keep each
+/// run's marks while splitting; hard breaks within a paragraph stay in-cell.
+PMNode? _textCellMatrix(Schema schema, Fragment content) {
+  if (content.content.any((node) => !node.isTextblock)) return null;
+  final rows = <List<PMNode>>[];
+  var width = 0;
+  for (final block in content.content) {
+    final cells = <PMNode>[];
+    var inline = <PMNode>[];
+    void finish() {
+      cells.add(schema.node('tableCell', null,
+          Fragment.from(block.copy(Fragment.from(inline)))));
+      inline = [];
+    }
+    for (final node in block.children) {
+      if (node.type.name == 'tab') {
+        finish();
+      } else if (node.isText) {
+        final parts = node.text!.split('\t');
+        for (var i = 0; i < parts.length; i++) {
+          if (i > 0) finish();
+          if (parts[i].isNotEmpty) inline.add(schema.text(parts[i], node.marks));
+        }
+      } else {
+        inline.add(node);
+      }
+    }
+    finish();
+    rows.add(cells);
+    if (cells.length > width) width = cells.length;
+  }
+  if (rows.isEmpty) return null;
+  return schema.node('table', null, Fragment.from([
+    for (final cells in rows) schema.node('tableRow', null, Fragment.from([
+      ...cells,
+      for (var i = cells.length; i < width; i++) _emptyCell(schema),
+    ])),
+  ]));
 }
 
 /// Cut whole rows/columns structurally, as Word does. An interior rectangle

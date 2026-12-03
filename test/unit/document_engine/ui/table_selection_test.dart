@@ -146,6 +146,48 @@ void main() {
       expect(pasted.doc.child(1).textContent, 'r0c0ABBBBr1c0CCCDr2c0r2c1r2c2');
       expect((pasted.selection as CellSelection).cellPositions.length, 4);
     });
+    test('valor único se repete pela coluna selecionada', () {
+      final doc = grid3x3();
+      final map = OfficeTableMap.of(doc, tablePositionOf(doc));
+      var state = stateOf(doc);
+      state = state.apply(state.tr..setSelection(TextSelection.create(
+          doc, map.cellCovering(0, 1)!.pos + 2)));
+      state = run(state, ops.selectTableColumn).state;
+      final pasted = state.apply(ops.pasteSelectedTableCells(state, source([['Único']]))!);
+      expect(pasted.doc.child(1).textContent, 'r0c0Únicor0c2r1c0Únicor1c2r2c0Únicor2c2');
+    });
+    test('parágrafos e tabs distribuem texto e preservam marcas e células vazias', () {
+      final doc = grid3x3();
+      final map = OfficeTableMap.of(doc, tablePositionOf(doc));
+      var state = stateOf(doc);
+      ops.selectCellRange(state, (tr) => state = state.apply(tr),
+          map.cellCovering(0, 0)!.pos + 2, map.cellCovering(1, 1)!.pos + 2);
+      final text = Slice(Fragment.from([
+        schema.node('paragraph', null, Fragment.from([
+          schema.text('A\tB', [schema.mark('bold')])])),
+        schema.node('paragraph', null, Fragment.from([schema.text('\tD')])),
+      ]), 1, 1);
+      final pasted = state.apply(ops.pasteSelectedTableCells(state, text)!);
+      final table = pasted.doc.child(1);
+      expect(table.textContent, 'ABr0c2Dr1c2r2c0r2c1r2c2');
+      expect(table.child(0).child(1).child(0).child(0).marks.single.type.name, 'bold');
+      expect(table.child(1).child(0).textContent, '');
+      expect(table.childCount, 3);
+    });
+    test('texto numa linha completa preenche células sem inserir outra linha', () {
+      final doc = grid3x3();
+      final map = OfficeTableMap.of(doc, tablePositionOf(doc));
+      var state = stateOf(doc);
+      state = state.apply(state.tr..setSelection(TextSelection.create(
+          doc, map.cells.first.pos + 2)));
+      state = run(state, ops.selectTableRow).state;
+      final text = Slice(Fragment.from(schema.node('paragraph', null,
+          Fragment.from([schema.text('Comum')]))), 1, 1);
+      final pasted = state.apply(ops.pasteSelectedTableCells(state, text)!);
+      expect(pasted.doc.child(1).childCount, 3);
+      expect(pasted.doc.child(1).child(0).textContent, 'ComumComumComum');
+      expect(pasted.doc.child(1).child(1).eq(doc.child(1).child(1)), isTrue);
+    });
     test('célula única mantém caminho de colagem aninhada do Word', () {
       final doc = grid3x3();
       final map = OfficeTableMap.of(doc, tablePositionOf(doc));
