@@ -189,6 +189,32 @@ Schema officeQuillSchema() {
           'wrapDistTop': _opt(),
           'wrapDistRight': _opt(),
           'wrapDistBottom': _opt(),
+          // Âncora relativa à página/margem (`wp:positionH/@relativeFrom`,
+          // `wp:positionV/wp:align`).
+          'positionHRelativeFrom': _opt(),
+          'positionVAlign': _opt(),
+          // Autoforma: geometria preset (`rect`, `ellipse`, `rightArrow`…)
+          // ou caminho livre (`shapePath`, JSON de `customGeometryJson`).
+          // Ausente = o retângulo da caixa de texto clássica.
+          'shape': _opt(),
+          'shapePath': _opt(),
+          // `false` = forma sem `w:txbxContent` de origem.
+          'hasText': _opt(),
+          'rotation': _opt(),
+          'flipH': _opt(),
+          'flipV': _opt(),
+          'lineDash': _opt(),
+          'headEnd': _opt(),
+          'tailEnd': _opt(),
+          'backgroundAlpha': _opt(),
+          // Cor padrão do texto dentro da forma (branco numa forma cheia).
+          'fontColor': _opt(),
+          // `t` | `ctr` | `b` — alinhamento vertical do texto na forma.
+          'verticalAnchor': _opt(),
+          // WordArt: `a:prstTxWarp` (Transformar) e `a:spAutoFit`.
+          'textWarp': _opt(),
+          'autoFit': _opt(),
+          'shapeSourceSignature': _opt(),
           'word': _opt(),
         },
       ),
@@ -220,6 +246,53 @@ Schema officeQuillSchema() {
         atom: true,
         attrs: {'insert': AttributeSpec()},
       ),
+      // Nota de rodapé (`w:footnoteReference` + a nota em `footnotes.xml`).
+      // O CONTEÚDO da nota viaja no próprio átomo (`noteDoc`, um `doc` PM em
+      // JSON), como o `textBoxDoc` da caixa de texto: apagar, mover, colar
+      // e desfazer a chamada levam a nota junto, e o número é sempre a
+      // POSIÇÃO da chamada no documento — nunca um valor gravado.
+      'footnote': NodeSpec(
+        inline: true,
+        group: 'inline',
+        atom: true,
+        attrs: {
+          'noteId': _opt(),
+          'noteDoc': _opt(),
+          // null = nota de rodapé; 'endnote' = nota de fim
+          // (`w:endnoteReference`, texto no fim do documento).
+          'kind': _opt(),
+          // `w:customMarkFollows`: o símbolo é o texto que segue a chamada
+          // (ex.: "*") e a nota não consome número.
+          'customMark': _opt(),
+          // rPr original da chamada, para o round-trip.
+          'refRun': _opt(),
+          // `<w:footnote>` original e a assinatura do `noteDoc` importado:
+          // nota intocada volta byte a byte.
+          'word': _opt(),
+          'noteSignature': _opt(),
+        },
+      ),
+      // Comentário (`w:commentReference` + o `w:comment` de comments.xml).
+      // O intervalo comentado é delimitado por `opaqueInline`s
+      // `w:commentRangeStart`/`w:commentRangeEnd` com o mesmo id; o TEXTO do
+      // comentário viaja no átomo (`noteDoc`), como na nota de rodapé.
+      'comment': NodeSpec(
+        inline: true,
+        group: 'inline',
+        atom: true,
+        attrs: {
+          'commentId': _opt(),
+          'author': _opt(),
+          'initials': _opt(),
+          // ISO-8601 (`w:date`).
+          'date': _opt(),
+          'noteDoc': _opt(),
+          'refRun': _opt(),
+          // `<w:comment>` original e a assinatura do conteúdo importado.
+          'word': _opt(),
+          'noteSignature': _opt(),
+        },
+      ),
       'text': NodeSpec(group: 'inline'),
     },
     marks: {
@@ -240,6 +313,10 @@ Schema officeQuillSchema() {
         attrs: {'href': AttributeSpec()},
         inclusive: false,
       ),
+      // Efeitos de texto do WordArt (`w14:*`): `xml` é o verbatim que volta
+      // ao arquivo; as demais chaves são o desenho JÁ resolvido (`fill`,
+      // `outline`, `outlineWidthPt`, `shadow`…, ver `resolveTextEffects`).
+      'textEffect': MarkSpec(attrs: {'value': AttributeSpec()}),
       // Atributos inline não mapeados: `{nome: valor, ...}` verbatim.
       'opaqueAttrs': MarkSpec(attrs: {'attrs': AttributeSpec()}),
     },

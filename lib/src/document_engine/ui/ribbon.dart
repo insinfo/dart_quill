@@ -22,6 +22,7 @@ import 'tabs/design_tab.dart';
 import 'tabs/layout_tab.dart';
 import 'tabs/view_tab.dart';
 import 'tabs/references_tab.dart';
+import 'tabs/review_tab.dart';
 import 'tabs/object_format_tab.dart';
 import 'tabs/table_design_tab.dart';
 import 'tabs/table_layout_tab.dart';
@@ -198,6 +199,7 @@ class OfficeRibbon {
       ('design', 'Design'),
       ('layout', 'Layout'),
       ('references', 'Referências'),
+      ('review', 'Revisão'),
       ('view', 'Exibir'),
       ('tableDesign', 'Design da Tabela'),
       ('tableLayout', 'Tabela Layout'),
@@ -513,6 +515,7 @@ class OfficeRibbon {
       'layout' => buildLayoutTab(context),
       'view' => buildViewTab(context),
       'references' => buildReferencesTab(context),
+      'review' => buildReviewTab(context),
       'insert' => buildInsertTab(context),
       'file' => buildFileTab(context),
       'tableDesign' => buildTableDesignTab(context),

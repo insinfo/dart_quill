@@ -24,6 +24,7 @@ library;
 import '../../platform/dom.dart';
 import '../../office/document/fonts/font_registry.dart';
 import 'page_graph.dart';
+import 'shape_geometry.dart';
 
 /// Prefixo de TODAS as classes emitidas (isolamento de CSS).
 const String officeCssPrefix = 'dq-office';
@@ -118,6 +119,10 @@ class PageGraphDomRenderer {
   final double pageGapPx;
   final double scrollTopInsetPx;
 
+  /// Folha em renderização: as imagens ancoradas à página/margem se
+  /// posicionam por ela.
+  PageSetupTwips? _pageSetup;
+
   double _px(int twips) => twips / 20.0 * pxPerPt;
 
   String _n(double value) {
@@ -159,12 +164,16 @@ class PageGraphDomRenderer {
   /// Projeta uma página isolada, também usada nas miniaturas de navegação.
   DomElement renderPage(PageLayout page) {
     final setup = page.setup;
+    _pageSetup = setup;
     final pageElement = document.createElement('div');
     pageElement.classes.add('$officeCssPrefix-page');
     pageElement.setAttribute('data-page', '${page.index}');
     pageElement.setAttribute(
         'style',
         'position:relative;'
+            // Contexto de empilhamento próprio: a imagem "atrás do texto"
+            // (`z-index:-1`) fica atrás do texto, mas na frente do papel.
+            'isolation:isolate;'
             'width:${_n(_px(setup.widthTwips))}px;'
             'height:${_n(_px(setup.heightTwips))}px;'
             // Cor da página (`w:background`): é a FOLHA que muda de cor, não
@@ -214,6 +223,15 @@ class PageGraphDomRenderer {
     // flutuantes (como textBox) mantêm o z-index explícito e continuam acima.
     pageElement.append(content);
 
+    if (page.endnotes.isNotEmpty) {
+      pageElement.append(_renderNoteArea(
+          page.setup, page.endnotes, page.endnoteSeparatorYTwips,
+          endnote: true));
+    }
+    if (page.footnotes.isNotEmpty) {
+      pageElement.append(_renderFootnotes(page));
+    }
+
     for (final fragment in page.fragments) {
       // O x vem do ÍNDICE da coluna resolvido pela mesma geometria que o
       // compositor usou. Dois fragmentos de colunas diferentes têm o mesmo
@@ -224,7 +242,9 @@ class PageGraphDomRenderer {
           content.append(_renderBlock(fragment,
               availableTwips: setup.columnWidthTwips,
               withMarker: true,
-              leftOffsetTwips: columnLeft));
+              leftOffsetTwips: columnLeft,
+              pageLeftTwips: setup.marginLeftTwips,
+              pageTopTwips: setup.marginTopTwips));
         case TableFragment():
           content.append(_renderTable(fragment, leftOffsetTwips: columnLeft));
       }
@@ -287,6 +307,74 @@ class PageGraphDomRenderer {
     return element;
   }
 
+  /// A área de notas de rodapé: separador + notas, no pé do corpo.
+  ///
+  /// Como cabeçalho/rodapé, é projeção INERTE (fora do contenteditable do
+  /// corpo e do mapa de posições). Cada nota leva `data-footnote-id`: o
+  /// duplo clique abre a sessão de edição da nota.
+  DomElement _renderFootnotes(PageLayout page) => _renderNoteArea(
+      page.setup, page.footnotes, page.footnoteSeparatorYTwips);
+
+  /// Separador + notas (de rodapé ou, com [endnote], de fim).
+  DomElement _renderNoteArea(
+    PageSetupTwips setup,
+    List<FootnoteArea> notes,
+    int? separatorY, {
+    bool endnote = false,
+  }) {
+    final element = document.createElement('div');
+    element.classes.add('$officeCssPrefix-footnotes');
+    if (endnote) element.classes.add('$officeCssPrefix-endnotes');
+    element.setAttribute('contenteditable', 'false');
+    element.setAttribute('data-model-length', '0');
+    final top = separatorY ?? notes.first.yTwips;
+    final bottom = notes.last.yTwips + notes.last.heightTwips;
+    element.setAttribute(
+        'style',
+        'position:absolute;'
+            'left:${_n(_px(setup.marginLeftTwips))}px;'
+            'top:${_n(_px(setup.marginTopTwips + top))}px;'
+            'width:${_n(_px(setup.columnWidthTwips))}px;'
+            'height:${_n(_px(bottom - top))}px;');
+    if (separatorY != null) {
+      final first = notes.first.yTwips;
+      final separator = document.createElement('div');
+      separator.classes.add('$officeCssPrefix-footnote-separator');
+      separator.setAttribute('aria-hidden', 'true');
+      // O separador padrão do Word: um traço de 2 polegadas (144 pt) no
+      // meio da linha reservada, alinhado à esquerda.
+      final width = setup.columnWidthTwips < 2880 ? setup.columnWidthTwips : 2880;
+      separator.setAttribute(
+          'style',
+          'position:absolute;left:0;'
+              'top:${_n(_px((first - top) ~/ 2))}px;'
+              'width:${_n(_px(width))}px;height:0;'
+              'border-top:${_n(pxPerPt * .5 < 1 ? 1 : pxPerPt * .5)}px solid #000;');
+      element.append(separator);
+    }
+    for (final note in notes) {
+      final noteElement = document.createElement('div');
+      noteElement.classes.add('$officeCssPrefix-footnote');
+      if (endnote) noteElement.classes.add('$officeCssPrefix-endnote');
+      noteElement.setAttribute('data-footnote-id', note.noteId);
+      noteElement.setAttribute('data-footnote-label', note.label);
+      noteElement.setAttribute(
+          'style',
+          'position:absolute;left:0;right:0;'
+              'top:${_n(_px(note.yTwips - top))}px;'
+              'height:${_n(_px(note.heightTwips))}px;');
+      for (final fragment in note.fragments) {
+        noteElement.append(_renderBlock(fragment,
+            availableTwips: setup.columnWidthTwips,
+            withMarker: true,
+            pageLeftTwips: setup.marginLeftTwips,
+            pageTopTwips: setup.marginTopTwips + note.yTwips));
+      }
+      element.append(noteElement);
+    }
+    return element;
+  }
+
   DomElement _renderRegion(
     List<BlockFragment> fragments,
     PageSetupTwips setup, {
@@ -313,7 +401,10 @@ class PageGraphDomRenderer {
 
     for (final fragment in fragments) {
       element.append(_renderBlock(fragment,
-          availableTwips: setup.contentWidthTwips, withMarker: false));
+          availableTwips: setup.contentWidthTwips,
+          withMarker: false,
+          pageLeftTwips: setup.marginLeftTwips,
+          pageTopTwips: top));
     }
     return element;
   }
@@ -513,6 +604,8 @@ class PageGraphDomRenderer {
     int topOffsetTwips = 0,
     int leftOffsetTwips = 0,
     bool projectedCopy = false,
+    int? pageLeftTwips,
+    int? pageTopTwips,
   }) {
     final element = document.createElement('div');
     element.classes.add('$officeCssPrefix-block');
@@ -662,6 +755,12 @@ class PageGraphDomRenderer {
         if (segment.textBox != null) {
           element.append(_renderTextBox(
             segment,
+            blockPageLeftTwips: pageLeftTwips == null
+                ? null
+                : pageLeftTwips + leftOffsetTwips + fragment.indentTwips,
+            blockPageTopTwips: pageTopTwips == null
+                ? null
+                : pageTopTwips + topOffsetTwips + fragment.yTwips,
             lineTopTwips: y,
             lineIndentTwips: line.indentTwips,
             blockWidthTwips: availableTwips - fragment.indentTwips,
@@ -751,6 +850,16 @@ class PageGraphDomRenderer {
       br.setAttribute('data-model-length', '1');
       return br;
     }
+    if (segment.isOpaqueInline && segment.commentId != null) {
+      // A marca do comentário: largura zero no fluxo; o balão é CSS.
+      final marker = document.createElement('span');
+      marker.classes.add('$officeCssPrefix-comment-ref');
+      marker.setAttribute('contenteditable', 'false');
+      marker.setAttribute('data-model-length', '1');
+      marker.setAttribute('data-comment-id', segment.commentId!);
+      marker.setAttribute('title', 'Comentário');
+      return marker;
+    }
     if (segment.isOpaqueInline) {
       final hidden = document.createElement('span');
       hidden.classes.add('$officeCssPrefix-opaque-inline');
@@ -789,15 +898,29 @@ class PageGraphDomRenderer {
       image.classes.add('$officeCssPrefix-image');
       image.setAttribute('src', segment.imageSrc!);
       image.setAttribute('data-model-length', '1');
+      final width = segment.widthTwips;
+      final height = segment.imageHeightTwips ?? segment.widthTwips;
       image.setAttribute(
           'style',
           'display:inline-block;vertical-align:baseline;'
-              'width:${_n(_px(segment.widthTwips))}px;'
-              'height:${_n(_px(segment.imageHeightTwips ?? segment.widthTwips))}px;');
+              '${_cropCss(segment.imageCrop, width, height)}');
       return image;
     }
     final span = document.createElement('span');
     span.classes.add('$officeCssPrefix-run');
+    final footnote = segment.footnote;
+    if (footnote != null) {
+      // O átomo ocupa UMA posição do modelo, qualquer que seja o número
+      // desenhado ("12" tem dois glifos): o mapa de posições lê o atributo.
+      span.classes.add(footnote.inNote
+          ? '$officeCssPrefix-footnote-number'
+          : '$officeCssPrefix-footnote-ref');
+      span.setAttribute('contenteditable', 'false');
+      span.setAttribute('data-model-length', '1');
+      span.setAttribute('data-footnote-id', footnote.noteId);
+      span.setAttribute('title',
+          '${footnote.endnote ? 'Nota de fim' : 'Nota de rodapé'} ${footnote.label}');
+    }
     if (segment.isDiscretionaryHyphen) {
       span.classes.add('$officeCssPrefix-discretionary-hyphen');
       span.setAttribute('contenteditable', 'false');
@@ -816,6 +939,8 @@ class PageGraphDomRenderer {
       css.write('position:relative;'
           'top:${_n(-style.baselineShiftPt * pxPerPt)}px;');
     }
+    final effect = style.effect;
+    if (effect != null) css.write(_textEffectCss(effect, style));
     if (style.bold) css.write('font-weight:bold;');
     if (style.italic) css.write('font-style:italic;');
     if (style.underline && style.strike) {
@@ -840,21 +965,39 @@ class PageGraphDomRenderer {
     required int blockWidthTwips,
     required int rightIndentTwips,
     int? blockContentPos,
+    int? blockPageLeftTwips,
+    int? blockPageTopTwips,
   }) {
     final box = segment.textBox!;
-    final width = box.widthTwips > 0 ? box.widthTwips : 1;
-    final height = box.heightTwips > 0 ? box.heightTwips : 1;
-    final usable = blockWidthTwips - rightIndentTwips;
-    final left = switch (box.positionHAlign?.toLowerCase()) {
-      'center' => (usable - width) ~/ 2 + box.offsetXTwips,
-      'right' => usable - width + box.offsetXTwips,
-      _ => lineIndentTwips + box.offsetXTwips,
-    };
+    if (box.isImage) {
+      return _renderFloatingImage(box,
+          lineTopTwips: lineTopTwips,
+          lineIndentTwips: lineIndentTwips,
+          blockWidthTwips: blockWidthTwips,
+          rightIndentTwips: rightIndentTwips,
+          blockContentPos: blockContentPos,
+          blockPageLeftTwips: blockPageLeftTwips,
+          blockPageTopTwips: blockPageTopTwips);
+    }
+    final shape = box.isShape;
+    final width = box.widthTwips > 0 ? box.widthTwips : (shape ? 0 : 1);
+    final height = box.heightTwips > 0 ? box.heightTwips : (shape ? 0 : 1);
+    final origin = _floatingOrigin(box,
+        width: width,
+        lineTopTwips: lineTopTwips,
+        lineIndentTwips: lineIndentTwips,
+        blockWidthTwips: blockWidthTwips,
+        rightIndentTwips: rightIndentTwips,
+        blockPageLeftTwips: blockPageLeftTwips,
+        blockPageTopTwips: blockPageTopTwips);
     final element = document.createElement('div');
     element.classes.add('$officeCssPrefix-text-box');
+    if (shape) element.classes.add('$officeCssPrefix-shape');
     element.setAttribute('contenteditable', 'false');
     element.setAttribute('data-model-length', '1');
     element.setAttribute('data-position-h-align', box.positionHAlign ?? 'left');
+    element.setAttribute('data-wrap', box.wrapMode.name);
+    if (box.shape != null) element.setAttribute('data-shape', box.shape!);
     // `docPos < 0` é a projeção REPETIDA de cabeçalho/rodapé: ela não
     // corresponde a nenhuma posição do corpo, e somar o offset de caractere
     // a -1 produziria uma posição positiva que apontaria para outro nó
@@ -868,23 +1011,31 @@ class PageGraphDomRenderer {
       element.setAttribute(
           'data-doc-pos', '${blockContentPos + box.charStartInBlock}');
     }
-    final background =
-        box.backgroundColor == null ? '' : 'background:${box.backgroundColor};';
-    final border = box.borderWidthTwips > 0
+    final background = shape || box.backgroundColor == null
+        ? ''
+        : 'background:${box.backgroundColor};';
+    final border = !shape && box.borderWidthTwips > 0
         ? 'border:${_n(_px(box.borderWidthTwips))}px solid ${box.borderColor};'
         : 'border:none;';
+    final transform = box.rotationDeg == 0
+        ? ''
+        : 'transform:rotate(${_n(box.rotationDeg)}deg);';
     final style = segment.style;
     element.setAttribute(
         'style',
-        'position:absolute;z-index:1;box-sizing:border-box;overflow:hidden;'
-            'left:${_n(_px(left))}px;'
-            'top:${_n(_px(lineTopTwips + box.offsetYTwips))}px;'
+        'position:absolute;z-index:${box.behindText ? -1 : 1};'
+            'box-sizing:border-box;'
+            'overflow:${shape ? 'visible' : 'hidden'};'
+            'left:${_n(_px(origin.left))}px;'
+            'top:${_n(_px(origin.top))}px;'
             'width:${_n(_px(width))}px;height:${_n(_px(height))}px;'
+            '$transform'
             'white-space:pre-wrap;'
             'font-family:${_cssFontFamily(style.family)};'
             'font-size:${_n(style.sizePt * pxPerPt)}px;'
             'line-height:${_n(style.sizePt * pxPerPt * 1.15)}px;'
             'color:${style.color};$background$border');
+    if (shape) element.append(_shapeArt(box, width, height));
     if (box.contentBlocks.isEmpty) {
       // Compatibilidade com snapshots anteriores à projeção rica.
       element.appendText(box.text);
@@ -898,13 +1049,14 @@ class PageGraphDomRenderer {
     final content = document.createElement('div');
     content.classes.add('$officeCssPrefix-text-box-content');
     content.setAttribute('aria-hidden', 'true');
+    final shift = officeTextBoxAnchorShiftTwips(box);
     content.setAttribute(
         'style',
         'position:absolute;overflow:hidden;'
             'left:${_n(_px(box.insetLeftTwips))}px;'
-            'top:${_n(_px(box.insetTopTwips))}px;'
+            'top:${_n(_px(box.insetTopTwips + shift))}px;'
             'width:${_n(_px(innerWidth))}px;'
-            'height:${_n(_px(innerHeight))}px;');
+            'height:${_n(_px(innerHeight - shift))}px;');
     for (final block in box.contentBlocks) {
       content.append(_renderBlock(
         block,
@@ -915,6 +1067,198 @@ class PageGraphDomRenderer {
     }
     element.append(content);
     return element;
+  }
+
+  /// Efeitos do WordArt em CSS: contorno (`-webkit-text-stroke`, com
+  /// `paint-order` para o traço não comer a letra), letra vazada, sombra e
+  /// brilho (`text-shadow`). Os valores vêm em pt.
+  String _textEffectCss(Map<String, Object?> effect, ResolvedRunStyle style) {
+    final css = StringBuffer();
+    double pt(String key, double fallback) =>
+        (effect[key] as num?)?.toDouble() ?? fallback;
+    String rgba(String hex, double alpha) {
+      if (alpha >= 1 || hex.length != 7) return hex;
+      final r = int.parse(hex.substring(1, 3), radix: 16);
+      final g = int.parse(hex.substring(3, 5), radix: 16);
+      final b = int.parse(hex.substring(5, 7), radix: 16);
+      return 'rgba($r,$g,$b,${_n(alpha)})';
+    }
+
+    if (effect['fill'] == 'none') css.write('color:transparent;');
+    final fillAlpha = effect['fillAlpha'];
+    if (fillAlpha is num && effect['fill'] is String) {
+      css.write('color:${rgba(effect['fill'] as String, fillAlpha.toDouble())};');
+    }
+    final outline = effect['outline'];
+    if (outline is String || effect['fill'] == 'none') {
+      final width = pt('outlineWidthPt', .75) * pxPerPt;
+      css.write('-webkit-text-stroke:${_n(width)}px '
+          '${outline is String ? outline : style.color};'
+          'paint-order:stroke fill;');
+    }
+    final shadows = <String>[];
+    final glow = effect['glow'];
+    if (glow is String) {
+      final r = pt('glowRadiusPt', 3) * pxPerPt;
+      final color = rgba(glow, pt('glowAlpha', .4));
+      shadows
+        ..add('0 0 ${_n(r)}px $color')
+        ..add('0 0 ${_n(r / 2)}px $color');
+    }
+    final shadow = effect['shadow'];
+    if (shadow is String) {
+      shadows.add('${_n(pt('shadowDxPt', 1) * pxPerPt)}px '
+          '${_n(pt('shadowDyPt', 1) * pxPerPt)}px '
+          '${_n(pt('shadowBlurPt', 0) * pxPerPt)}px '
+          '${rgba(shadow, pt('shadowAlpha', .6))}');
+    }
+    if (shadows.isNotEmpty) css.write('text-shadow:${shadows.join(',')};');
+    return css.toString();
+  }
+
+  /// A geometria da autoforma como `<img>` SVG atrás do texto da forma. Uma
+  /// imagem (e não um `<svg>` no DOM) porque o editor monta a página com
+  /// `createElement`, que no HTML não cria elementos SVG — e porque assim a
+  /// arte não captura cursor nem seleção.
+  DomElement _shapeArt(FloatingTextBoxLayout box, int width, int height) {
+    final w = _px(width), h = _px(height);
+    final strokeWidth = box.borderWidthTwips > 0 ? _px(box.borderWidthTwips) : 0.0;
+    final pad = strokeWidth * 4 + 8;
+    final svg = officeShapeSvg(
+      paths: officeShapePaths(
+        preset: box.shape,
+        customJson: box.shapePath,
+        w: w,
+        h: h,
+        flipH: box.flipH,
+        flipV: box.flipV,
+      ),
+      w: w,
+      h: h,
+      pad: pad,
+      fill: box.backgroundColor,
+      fillAlpha: box.backgroundAlpha ?? 1,
+      stroke: box.borderWidthTwips > 0 ? box.borderColor : null,
+      strokeWidth: strokeWidth,
+      lineDash: box.lineDash,
+      headEnd: box.headEnd,
+      tailEnd: box.tailEnd,
+    );
+    final art = document.createElement('img');
+    art.classes.add('$officeCssPrefix-shape-art');
+    art.setAttribute('alt', '');
+    art.setAttribute('draggable', 'false');
+    art.setAttribute('aria-hidden', 'true');
+    art.setAttribute('src',
+        'data:image/svg+xml;charset=utf-8,${Uri.encodeComponent(svg)}');
+    art.setAttribute(
+        'style',
+        'position:absolute;pointer-events:none;user-select:none;'
+            'max-width:none;'
+            'left:${_n(-pad)}px;top:${_n(-pad)}px;'
+            'width:${_n(w + 2 * pad)}px;height:${_n(h + 2 * pad)}px;');
+    return art;
+  }
+
+  /// Canto superior esquerdo de um objeto flutuante, em twips relativos ao
+  /// bloco âncora: pelo alinhamento/deslocamento a partir da linha, ou pela
+  /// FOLHA quando a âncora é relativa à página/margem.
+  ({int left, int top}) _floatingOrigin(
+    FloatingTextBoxLayout box, {
+    required int width,
+    required int lineTopTwips,
+    required int lineIndentTwips,
+    required int blockWidthTwips,
+    required int rightIndentTwips,
+    int? blockPageLeftTwips,
+    int? blockPageTopTwips,
+  }) {
+    final usable = blockWidthTwips - rightIndentTwips;
+    var left = switch (box.positionHAlign?.toLowerCase()) {
+      'center' => (usable - width) ~/ 2 + box.offsetXTwips,
+      'right' => usable - width + box.offsetXTwips,
+      _ => lineIndentTwips + box.offsetXTwips,
+    };
+    var top = lineTopTwips + box.offsetYTwips;
+    final setup = _pageSetup;
+    if (setup != null) {
+      final onPage = floatingPagePosition(box, setup);
+      if (onPage.left != null && blockPageLeftTwips != null) {
+        left = onPage.left! - blockPageLeftTwips;
+      }
+      if (onPage.top != null && blockPageTopTwips != null) {
+        top = onPage.top! - blockPageTopTwips;
+      }
+    }
+    return (left: left, top: top);
+  }
+
+  /// Imagem ancorada (`wp:anchor`): fora do fluxo, na posição do
+  /// DrawingML. "Atrás do texto" usa `z-index:-1` dentro do contexto de
+  /// empilhamento da folha e não captura o mouse — o clique tem de chegar ao
+  /// texto que passa por cima do timbre.
+  DomElement _renderFloatingImage(
+    FloatingTextBoxLayout box, {
+    required int lineTopTwips,
+    required int lineIndentTwips,
+    required int blockWidthTwips,
+    required int rightIndentTwips,
+    int? blockContentPos,
+    int? blockPageLeftTwips,
+    int? blockPageTopTwips,
+  }) {
+    final width = box.widthTwips > 0 ? box.widthTwips : 1;
+    final height = box.heightTwips > 0 ? box.heightTwips : 1;
+    final origin = _floatingOrigin(box,
+        width: width,
+        lineTopTwips: lineTopTwips,
+        lineIndentTwips: lineIndentTwips,
+        blockWidthTwips: blockWidthTwips,
+        rightIndentTwips: rightIndentTwips,
+        blockPageLeftTwips: blockPageLeftTwips,
+        blockPageTopTwips: blockPageTopTwips);
+    final left = origin.left, top = origin.top;
+    final element = document.createElement('img');
+    element.classes.add('$officeCssPrefix-floating-image');
+    element.setAttribute('src', box.imageSrc!);
+    element.setAttribute('alt', '');
+    element.setAttribute('draggable', 'false');
+    element.setAttribute('contenteditable', 'false');
+    element.setAttribute('data-model-length', '1');
+    element.setAttribute('data-wrap', box.wrapMode.name);
+    if (blockContentPos != null && blockContentPos >= 0) {
+      element.setAttribute(
+          'data-doc-pos', '${blockContentPos + box.charStartInBlock}');
+    }
+    element.setAttribute(
+        'style',
+        'position:absolute;'
+            'z-index:${box.behindText ? -1 : 1};'
+            '${box.behindText ? 'pointer-events:none;' : ''}'
+            'left:${_n(_px(left))}px;'
+            'top:${_n(_px(top))}px;'
+            '${_cropCss(box.imageCrop, width, height)}'
+            'max-width:none;user-select:none;');
+    return element;
+  }
+
+  /// Tamanho de uma `<img>` de [width]×[height] twips com o recorte
+  /// `a:srcRect`: a imagem inteira é ampliada, margens negativas devolvem a
+  /// caixa ao tamanho visível (o fluxo e o mapa de posições não mudam) e o
+  /// `clip-path` esconde o que foi recortado.
+  String _cropCss(ImageCrop? crop, int width, int height) {
+    if (crop == null) {
+      return 'width:${_n(_px(width))}px;height:${_n(_px(height))}px;';
+    }
+    final fullWidth = _px(width) / crop.visibleWidth;
+    final fullHeight = _px(height) / crop.visibleHeight;
+    final l = crop.left * fullWidth;
+    final t = crop.top * fullHeight;
+    final r = crop.right * fullWidth;
+    final b = crop.bottom * fullHeight;
+    return 'width:${_n(fullWidth)}px;height:${_n(fullHeight)}px;'
+        'margin:${_n(-t)}px ${_n(-r)}px ${_n(-b)}px ${_n(-l)}px;'
+        'clip-path:inset(${_n(t)}px ${_n(r)}px ${_n(b)}px ${_n(l)}px);';
   }
 
   void _anchor(DomElement element, PageFragment fragment) {

@@ -33,6 +33,8 @@ class OfficeWordEditorOptions {
     this.fontLoader,
     this.progressivePagination,
     this.spellcheck = false,
+    this.userName = 'Autor',
+    this.userInitials,
   });
 
   final OfficeWordMode mode;
@@ -104,4 +106,11 @@ class OfficeWordEditorOptions {
   ///
   /// O sublinhado em si é seguro em qualquer browser: é pintura, não DOM.
   final bool spellcheck;
+
+  /// Nome do usuário (Arquivo → Opções → "Nome de usuário" no Word): é o
+  /// autor gravado nos comentários novos (`w:author`).
+  final String userName;
+
+  /// Iniciais do usuário (`w:initials`). Null = derivadas de [userName].
+  final String? userInitials;
 }

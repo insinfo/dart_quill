@@ -95,7 +95,8 @@ OfficeWordStatistics officeWordStatistics(OfficeWordController controller,
       if (includeTextBoxes) {
         for (final segment in line.segments) {
           final box = segment.textBox;
-          if (box == null) continue;
+          // Imagem ancorada não tem linhas de texto.
+          if (box == null || box.isImage) continue;
           final position = block.docPos + box.charStartInBlock;
           if (!selectedPosition(position)) continue;
           lines += box.contentBlocks.isEmpty

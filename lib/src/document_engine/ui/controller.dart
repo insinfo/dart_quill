@@ -9,6 +9,8 @@ library;
 import 'dart:typed_data';
 
 import '../../platform/dom.dart';
+import '../layout/footnotes.dart' show OfficeFootnoteNumbering;
+import '../layout/layout_composer.dart' show LayoutSectionRegions;
 import '../layout/page_graph.dart';
 import '../model/index.dart';
 import '../office/font_library.dart';
@@ -18,6 +20,7 @@ import '../state/index.dart';
 import '../view/editor_view.dart';
 import 'document_history.dart';
 import 'header_footer.dart';
+import 'footnotes.dart' show OfficeFootnoteSession;
 import 'overlay.dart';
 import 'text_box_session.dart';
 import 'word_options.dart';
@@ -79,6 +82,15 @@ abstract interface class OfficeWordController {
   /// usuário teria de adivinhar que é um duplo clique que o coloca lá.
   OfficeTextBoxSession get textBoxSession;
 
+  /// A sessão de edição da nota de rodapé (duplo clique na nota).
+  OfficeFootnoteSession get footnoteSession;
+
+  /// Formato dos números das notas de rodapé do documento aberto.
+  OfficeFootnoteNumbering get footnoteNumbering;
+
+  /// Formato dos números das notas de FIM do documento aberto.
+  OfficeFootnoteNumbering get endnoteNumbering;
+
   /// `w:titlePg` — a primeira página usa as variantes `first`.
   bool get titlePage;
 
@@ -91,6 +103,21 @@ abstract interface class OfficeWordController {
 
   /// Qual região o compositor usa na página [pageIndex], e de onde ela veio.
   OfficeRegionRef regionForPage(int pageIndex, {required bool isHeader});
+
+  /// No modo de cabeçalhos POR SEÇÃO, a seção (0-based) da página; `null`
+  /// quando o documento usa o modelo global (uma seção só).
+  int? sectionIndexOfPage(int pageIndex);
+
+  /// Se a região [isHeader]/variante vista na página está "vinculada à
+  /// anterior" (sem conteúdo próprio na seção da página). Falso no modelo
+  /// global e na primeira seção.
+  bool isRegionLinkedToPrevious(int pageIndex, {required bool isHeader});
+
+  /// "Vincular ao Anterior" do Word para a região vista em [pageIndex].
+  /// Desvincular copia o conteúdo herdado para a seção da página; vincular
+  /// descarta o conteúdo próprio dela.
+  void setRegionLinkedToPrevious(int pageIndex,
+      {required bool isHeader, required bool linked});
 
   /// Substitui a região descrita por [ref] pelo documento [doc].
   ///
@@ -196,6 +223,8 @@ abstract interface class OfficeWordController {
     Map<String, dynamic>? sourceMap,
     String? sourceFileName,
     OfficeStyleCatalog? styleCatalog,
+    List<LayoutSectionRegions>? sectionRegions,
+    OfficeFootnoteNumbering? footnoteNumbering,
   });
 
   /// Prepares font and table geometry in cooperative slices before opening a
@@ -212,6 +241,8 @@ abstract interface class OfficeWordController {
     bool evenAndOddHeaders = false,
     bool honorRenderedPageBreaks = true,
     Map<String, int>? timings,
+    List<LayoutSectionRegions> sectionRegions = const [],
+    OfficeFootnoteNumbering footnoteNumbering = const OfficeFootnoteNumbering(),
   });
 
   Uint8List exportPdf();

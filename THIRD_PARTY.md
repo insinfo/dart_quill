@@ -19,9 +19,36 @@ reproduzido ao fim deste arquivo.
 | ProseMirror (history) | <https://github.com/ProseMirror/prosemirror-history> | linha 1.x | MIT | `lib/src/document_engine/history/` |
 | ProseMirror (commands) | <https://github.com/ProseMirror/prosemirror-commands> | linha 1.x | MIT | `lib/src/document_engine/commands/` |
 | ProseMirror (test-builder / schema-list) | <https://github.com/ProseMirror/prosemirror-test-builder> | linha 1.x | MIT | `lib/src/document_engine/test_builder/`, `lib/src/document_engine/schema_list/` |
+| Apache POI — POIFS (leitura OLE2/CFB) e `util.LittleEndian` | <https://github.com/apache/poi> | 5.x (trunk de 2026), via o port Dart `poe` do mesmo autor | Apache-2.0 | `lib/src/office/document/doc/poifs/` |
+| Apache POI — HWPF (modelo do Word 97–2003: FIB, piece table, bin tables/FKP, SPRMs, stylesheet, fontes, listas, seções, notas, cabeçalhos) e leitura de registros OfficeArt (`ddf`) | <https://github.com/apache/poi> | 5.x (trunk de 2026) | Apache-2.0 | `lib/src/office/document/doc/hwpf/` |
 
 O port ProseMirror chegou a este repositório pela vendorização do port Dart
 do projeto `docx_rendering` (mesmo autor), em 2026-08-02.
+
+O port do Apache POI (importação de `.doc`) é somente leitura: criptografia,
+macros/VBA e toda a escrita foram removidos. Cada arquivo portado abre com a
+classe Java de origem ("Port of org.apache.poi…"). As divergências
+deliberadas do Java (operando de `sprmPChgTabs` com `cb` de 1 byte, como no
+[MS-DOC]; PAP do parágrafo montado sobre o estilo com a cadeia `istdBase`
+resolvida, e não só o grpprl próprio do estilo) estão
+comentadas no próprio código. A conversão para WordprocessingML
+(`doc_to_docx.dart`, `docx_xml.dart`) é implementação própria, que segue o
+percurso do `AbstractWordConverter` do POI. O texto integral da Apache
+License 2.0 está em
+[lib/src/office/document/doc/LICENSE-APACHE-2.0.txt](lib/src/office/document/doc/LICENSE-APACHE-2.0.txt),
+e o aviso do POI está reproduzido no [NOTICE](NOTICE).
+
+## Dados linguísticos incorporados
+
+| Componente | Upstream | Versão de referência | Licença | Onde neste repositório |
+|---|---|---|---|---|
+| Padrões de hifenização do português (`hyph-pt`) | hyph-utf8 — <https://github.com/hyphenation/tex-hyphen> (`hyph-pt.pat.txt`, `hyph-pt.hyp.txt`) | 1.4 (2024-07-13) | BSD-3-Clause | `lib/src/document_engine/layout/hyphenation_pt.dart` (dados gerados; o algoritmo de Liang em `hyphenation.dart` é implementação própria) |
+
+Copyright (C) 1987, 1994, 1996, 2015 Pedro J. de Rezende; 1996, 2015
+J. Joao Dias Almeida; 2024 Leonardo Araujo e Aline Benevides. O texto
+integral da licença BSD-3-Clause do `hyph-pt` (com as cláusulas que citam a
+Universidade de Campinas e a Universidade do Minho) está reproduzido no
+cabeçalho de `hyphenation_pt.dart`.
 
 ## Testes derivados de upstream
 
@@ -29,6 +56,7 @@ do projeto `docx_rendering` (mesmo autor), em 2026-08-02.
 |---|---|---|
 | Suítes do ProseMirror (model/transform/state/history/commands) | MIT | `test/unit/document_engine/` (casos portados junto com os módulos) |
 | Goldens do Quill 2.0.3 e do quill-table-better 1.2.3 | BSD-3-Clause / MIT | `test/goldens/` |
+| Amostras do Apache POI (`test-data/document/*.doc` e `test-data/spreadsheet/noHeaderFooter47244.xls`, criadas para a suíte do POI) | Apache-2.0 | `test/assets/doc/` (exceto `textutil-paragraphs.doc`, gerado neste repositório com o `textutil` do macOS, e `word-mac-shapes-comments.doc`, gerado neste repositório com o Word para Mac a partir de um DOCX escrito à mão) |
 
 ## Implementação própria (sem upstream)
 

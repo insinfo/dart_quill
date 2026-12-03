@@ -157,10 +157,63 @@ void main() {
       () {
     expect(officeFormatFormula(30, '0,00'), '30,00');
     expect(officeFormatFormula(1234.5, '#.##0,00'), '1.234,50');
-    expect(officeFormatFormula(0.125, '0,00%'), '12,50%');
+    expect(officeFormatFormula(0.125, '0,0%'), '0,1%');
     expect(officeFormatFormula(-1234.5, r'R$ #.##0,00;(R$ #.##0,00)'),
         r'(R$ 1.234,50)');
     expect(() => officeFormatFormula(2, 'unsupported'), throwsFormatException);
+  });
+  test(
+      'custom numeric pictures match Word currency, optional digits and sections',
+      () {
+    const money = "R\$ #.##0,000;(R\$ #.##0,000);'zero'";
+    expect(officeFormatFormula(-1234.56789, money), r'(R$ 1.234,568)');
+    expect(officeFormatFormula(0, money), 'zero');
+    expect(officeFormatFormula(-12.3, r'R$ 0000,000'), r'R$ -0012,300');
+    expect(officeFormatFormula(12.3, r'R$ ####,###'), r'R$   12,3  ');
+    expect(officeFormatFormula(30, '#.##0,00'), '  30,00');
+    expect(officeFormatFormula(1.005, '0,00'), '1,01');
+    expect(officeFormatFormula(999.9999, '#.##0,000'), '1.000,000');
+    expect(officeFormatFormula(1e22, '0,00'), '10000000000000000000000,00');
+    expect(officeFormatFormula(1e-22, '0,000'), '0,000');
+  });
+  test('numeric pictures retain quoted literals, signs and empty zero results',
+      () {
+    expect(officeFormatFormula(12, "0 'itens; total'"), '12 itens; total');
+    expect(officeFormatFormula(-12, "'n- '0"), 'n- -12');
+    expect(officeFormatFormula(12, '+0,0'), '+12,0');
+    expect(officeFormatFormula(-12, '+0,0'), '-12,0');
+    expect(officeFormatFormula(0, '+0,0'), ' 0,0');
+    expect(officeFormatFormula(12, '-0'), ' 12');
+    expect(officeFormatFormula(-12, '0;(0)'), '(12)');
+    expect(officeFormatFormula(0, '0;(0);'), '');
+    expect(officeFormatFormula(0, "0;(0);''"), '');
+    expect(officeFormatFormula(0.125, "0,000'%'"), '0,125%');
+  });
+  test('invalid pictures are rejected before field code can be changed', () {
+    for (final format in [
+      "0;'open",
+      '0;0;0;0',
+      '0,0,0',
+      '0" \\* X',
+      '0\\#',
+      '0`sequence`',
+      '0x',
+      "0;0,0,0",
+      '0,${'0' * 21}'
+    ]) {
+      expect(() => officeFormatFormula(12, format), throwsFormatException,
+          reason: format);
+    }
+    expect(
+        () => officeFormatFormula(double.infinity, '0'), throwsFormatException);
+    final fragment = officeFormulaFragment(schema, '=0', '0;(0);', '', []);
+    final withField = (EditorState.create(EditorStateConfig(doc: doc)).tr
+          ..replaceWith(position, position, fragment))
+        .doc;
+    final field = officeFormulaFields(withField).single;
+    expect(field.resultFrom, field.resultTo);
+    expect(field.expression, '=0');
+    expect(field.numberFormat, '0;(0);');
   });
   test(
       'OOXML field fragments retain expression and format and evaluate dependent fields',

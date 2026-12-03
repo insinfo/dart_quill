@@ -58,16 +58,25 @@ final class OfficeRegionRef {
     required this.isHeader,
     required this.variant,
     required this.doc,
+    this.section,
   });
 
   final bool isHeader;
   final String? variant;
   final PMNode? doc;
 
+  /// No modo POR SEÇÃO, a seção que DEFINE esta região (a própria seção da
+  /// página ou a anterior de quem ela herda). Editar grava ali — como no
+  /// Word, onde mexer num cabeçalho "Igual ao anterior" muda o anterior.
+  /// `null` no modelo global.
+  final int? section;
+
   /// Identidade de DESTINO (não de conteúdo): duas refs iguais gravam no
   /// mesmo lugar.
   bool sameTarget(OfficeRegionRef other) =>
-      other.isHeader == isHeader && other.variant == variant;
+      other.isHeader == isHeader &&
+      other.variant == variant &&
+      other.section == section;
 }
 
 /// A sessão de edição de cabeçalho/rodapé. Uma por editor; inativa por
@@ -106,6 +115,7 @@ class OfficeHeaderFooterSession {
   // mesmo cabeçalho compartilham conteúdo e histórico.
   final Map<String, EditorState> _regionStates = {};
   String _stateKey(OfficeRegionRef ref) =>
+      '${ref.section == null ? '' : 's${ref.section}:'}'
       '${ref.isHeader ? 'header' : 'footer'}:${ref.variant ?? 'default'}';
 
   OfficeEditorView? _regionView;
@@ -130,11 +140,17 @@ class OfficeHeaderFooterSession {
   /// Rótulo da etiqueta, no vocabulário do Word.
   String get label {
     final base = _isHeader ? 'Cabeçalho' : 'Rodapé';
-    return switch (_ref?.variant) {
+    final variant = switch (_ref?.variant) {
       'first' => '$base da Primeira Página',
       'even' => '$base de Página Par',
       _ => base,
     };
+    // Word: "Cabeçalho -Seção 2-" e "Igual ao anterior" quando herdado.
+    final pageSection = controller.sectionIndexOfPage(_pageIndex);
+    if (pageSection == null) return variant;
+    final linked = _ref?.section != null && _ref!.section != pageSection;
+    return '$variant -Seção ${pageSection + 1}-'
+        '${linked ? ' (Igual ao Anterior)' : ''}';
   }
 
   // -- entrada e saída --------------------------------------------------------
@@ -518,7 +534,14 @@ class OfficeHeaderFooterSession {
         for (final line in fragment.lines) {
           for (final segment in line.segments) {
             final box = segment.textBox;
-            if (box == null) continue;
+            // Imagem atrás/na frente do texto (o brasão de fundo do timbre)
+            // não aumenta a região editável: ela pode cobrir a folha toda.
+            if (box == null ||
+                (box.isImage &&
+                    (box.behindText ||
+                        box.wrapMode == TextWrapMode.inFrontOfText))) {
+              continue;
+            }
             final boxEnd = y + box.offsetYTwips + box.heightTwips;
             if (boxEnd > bottom) bottom = boxEnd;
           }

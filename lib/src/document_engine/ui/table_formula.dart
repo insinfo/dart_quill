@@ -469,25 +469,143 @@ class _FormulaParser {
 }
 
 String officeFormatFormula(num value, String format) {
-  if (!officeFormulaFormats.contains(format))
-    throw const FormatException('Formato de número ainda não suportado.');
+  if (!value.isFinite)
+    throw const FormatException('Resultado fora do limite numérico.');
   if (format.isEmpty)
     return (value == value.truncateToDouble()
             ? value.toStringAsFixed(0)
             : value.toString())
         .replaceAll('.', ',');
-  final percent = format.contains('%'), currency = format.contains(r'R$');
-  final decimals = format.contains(',00') ? 2 : 0;
-  var text = ((percent ? value * 100 : value).abs()).toStringAsFixed(decimals);
-  final parts = text.split('.');
-  var integer = parts.first;
-  if (format.contains('#.##'))
-    integer =
-        integer.replaceAllMapped(RegExp(r'\d(?=(\d{3})+$)'), (m) => '${m[0]}.');
-  text = '$integer${decimals > 0 ? ',${parts.last}' : ''}${percent ? '%' : ''}';
-  if (currency) text = 'R\$ $text';
-  if (value < 0) text = currency ? '($text)' : '-$text';
-  return text;
+  final sections = _numberPictureSections(format);
+  final index = value < 0 && sections.length > 1
+      ? 1
+      : value == 0 && sections.length > 2
+          ? 2
+          : 0;
+  // Validate every section, including those not selected by the current value.
+  final pictures = sections.map(_NumberPicture.new).toList();
+  return pictures[index].render(value, autoSign: index == 0);
+}
+
+List<String> _numberPictureSections(String format) {
+  // These characters introduce field switches or unsupported SEQ pictures.
+  if (format.length > 4096 || RegExp(r'["\\`]').hasMatch(format))
+    throw const FormatException('Formato de número ainda não suportado.');
+  final sections = <String>[];
+  var quoted = false, start = 0;
+  for (var i = 0; i < format.length; i++) {
+    if (format[i] == "'") quoted = !quoted;
+    if (format[i] == ';' && !quoted) {
+      sections.add(format.substring(start, i));
+      start = i + 1;
+    }
+  }
+  sections.add(format.substring(start));
+  if (quoted || sections.length > 3)
+    throw const FormatException('Formato de número inválido.');
+  return sections;
+}
+
+/// Word numeric pictures use regional decimal/group separators. Unlike Excel,
+/// percent is literal and missing # digits occupy spaces, not zeroes.
+class _NumberPicture {
+  final tokens = <({String char, bool literal})>[];
+  late final int first, last;
+  late final String integerMask, fractionMask;
+  late final bool decimal, grouped;
+
+  _NumberPicture(String source) {
+    var quoted = false;
+    for (final char in source.split('')) {
+      if (char == "'") {
+        quoted = !quoted;
+      } else {
+        if (!quoted && char == 'x')
+          throw const FormatException('O formato com x ainda não é suportado.');
+        tokens.add((char: char, literal: quoted));
+      }
+    }
+    bool numeric(({String char, bool literal}) t) =>
+        !t.literal && '0#,.'.contains(t.char);
+    first = tokens.indexWhere(numeric);
+    last = tokens.lastIndexWhere(numeric);
+    if (first < 0) {
+      if (source.isNotEmpty && !source.contains("'"))
+        throw const FormatException('Formato de número inválido.');
+      integerMask = fractionMask = '';
+      decimal = grouped = false;
+      return;
+    }
+    final number = tokens.sublist(first, last + 1);
+    if (number.any((t) => !numeric(t)))
+      throw const FormatException('Formato de número ainda não suportado.');
+    final mask = number.map((t) => t.char).join();
+    if (!RegExp(r'^(?:[0#]+(?:\.[0#]+)*)?(?:,[0#]+)?$').hasMatch(mask))
+      throw const FormatException('Formato de número inválido.');
+    final parts = mask.split(',');
+    integerMask = parts.first.replaceAll('.', '');
+    fractionMask = parts.length == 2 ? parts.last : '';
+    decimal = parts.length == 2;
+    grouped = parts.first.contains('.');
+    if (fractionMask.length > 20)
+      throw const FormatException('Use no máximo 20 casas decimais.');
+  }
+
+  String render(num value, {required bool autoSign}) {
+    String affix(Iterable<({String char, bool literal})> chars) =>
+        chars.map((t) {
+          if (!t.literal && (t.char == '+' || t.char == '-')) {
+            if (value < 0) return '-';
+            return t.char == '+' && value > 0 ? '+' : ' ';
+          }
+          return t.char;
+        }).join();
+    if (first < 0) return affix(tokens);
+    // Decimal arithmetic avoids rounding 1.005 to 1.00 due to a binary double.
+    final digits = _fixedFormulaDigits(value.abs(), fractionMask.length);
+    var integer = digits.$1, fraction = digits.$2;
+    final required = integerMask.length - integerMask.indexOf('0');
+    final minimum = integerMask.contains('0') ? required : 0;
+    if (integer == '0' && minimum == 0) integer = '';
+    integer = integer.padLeft(minimum, '0');
+    final padding = math.max(0, integerMask.length - integer.length);
+    if (grouped)
+      integer = integer.replaceAllMapped(
+          RegExp(r'\d(?=(\d{3})+$)'), (m) => '${m[0]}.');
+    var visibleFraction = fraction.length;
+    while (visibleFraction > 0 &&
+        fraction[visibleFraction - 1] == '0' &&
+        fractionMask[visibleFraction - 1] == '#') {
+      visibleFraction--;
+    }
+    fraction = fraction.substring(0, visibleFraction).padRight(fraction.length);
+    final explicitSign =
+        tokens.any((t) => !t.literal && (t.char == '-' || t.char == '+'));
+    final sign = value < 0 && autoSign && !explicitSign ? '-' : '';
+    return '${affix(tokens.take(first))}${' ' * padding}$sign$integer'
+        '${decimal ? ',$fraction' : ''}${affix(tokens.skip(last + 1))}';
+  }
+}
+
+(String, String) _fixedFormulaDigits(num value, int precision) {
+  final parts = value.toString().toLowerCase().split('e');
+  final mantissa = parts.first.split('.');
+  final fraction = mantissa.length == 2 ? mantissa.last : '';
+  var digits = BigInt.parse('${mantissa.first}$fraction');
+  final shift = precision -
+      fraction.length +
+      (parts.length == 2 ? int.parse(parts.last) : 0);
+  if (shift >= 0) {
+    digits *= BigInt.from(10).pow(shift);
+  } else {
+    final divisor = BigInt.from(10).pow(-shift);
+    digits = (digits + divisor ~/ BigInt.two) ~/ divisor;
+  }
+  final text = digits.toString().padLeft(precision + 1, '0');
+  return (
+    text.substring(0, text.length - precision),
+    text.substring(text.length - precision)
+  );
 }
 
 Fragment officeFormulaFragment(Schema schema, String expression, String format,
@@ -510,7 +628,7 @@ Fragment officeFormulaFragment(Schema schema, String expression, String format,
         '<w:instrText xml:space="preserve"> ${XmlEscape.text(code)} </w:instrText>',
         'instruction'),
     marker('w:fldChar', '<w:fldChar w:fldCharType="separate"/>', 'separate'),
-    schema.text(result, marks),
+    if (result.isNotEmpty) schema.text(result, marks),
     marker('w:fldChar', '<w:fldChar w:fldCharType="end"/>', 'end'),
   ]);
 }
@@ -572,8 +690,10 @@ bool updateOfficeFormulas(OfficeWordController c) {
     tr.replaceWith(
         f.resultFrom,
         f.resultTo,
-        Fragment.from(state.schema
-            .text(change.text, state.doc.resolve(f.resultFrom).marks())));
+        change.text.isEmpty
+            ? Fragment.empty
+            : Fragment.from(state.schema
+                .text(change.text, state.doc.resolve(f.resultFrom).marks())));
   }
   c.dispatch(tr);
   c.dispatch(closeHistory(c.activeView.state.tr));

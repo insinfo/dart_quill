@@ -20,6 +20,18 @@ Resumo:
   lib/assets/office_word_icons.css) é derivada dos SVGs oficiais da ribbon
   e permanece sob CC BY-SA 4.0.
 
+- Apache POI (https://poi.apache.org) — Apache License 2.0.
+  Port em Dart (somente leitura) do POIFS e do HWPF, usado na importação de
+  documentos do Word 97–2003 (lib/src/office/document/doc/). Texto da
+  licença em lib/src/office/document/doc/LICENSE-APACHE-2.0.txt. Amostras
+  de teste do POI em test/assets/doc/. Aviso do upstream:
+
+    Apache POI
+    Copyright 2003-2026 The Apache Software Foundation
+
+    This product includes software developed at
+    The Apache Software Foundation (https://www.apache.org/).
+
 - Métricas de avanço derivadas de Carlito Regular
   (https://github.com/google/fonts/tree/main/ofl/carlito) — SIL Open Font
   License 1.1. Copyright 2013 The Carlito Project Authors; Reserved Font Name

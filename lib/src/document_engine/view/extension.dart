@@ -27,6 +27,7 @@ library;
 import '../commands/index.dart' as cmd;
 import '../history/history.dart' as history;
 import '../model/index.dart';
+import '../office/footnote_identity.dart';
 import '../office/text_box_identity.dart';
 import '../office/run_formatting.dart';
 import '../state/index.dart';
@@ -377,10 +378,20 @@ class OfficeTextBoxIdentityExtension extends OfficeExtensionBase {
   List<Plugin> get plugins => [officeTextBoxIdentityPlugin()];
 }
 
+/// Mantém o `noteId` das notas de rodapé único (cópias ganham id novo).
+class OfficeFootnoteIdentityExtension extends OfficeExtensionBase {
+  const OfficeFootnoteIdentityExtension();
+  @override
+  String get name => 'footnoteIdentity';
+  @override
+  List<Plugin> get plugins => [officeFootnoteIdentityPlugin()];
+}
+
 /// O conjunto padrão de um editor Office sobre o perfil Quill.
 List<OfficeExtension> officeDefaultExtensions(Schema schema) => [
       const OfficeHistoryExtension(),
       const OfficeTextBoxIdentityExtension(),
+      const OfficeFootnoteIdentityExtension(),
       const OfficeBaseKeymapExtension(),
       OfficeMarksExtension(schema),
     ];

@@ -30,6 +30,7 @@ import 'dart:typed_data';
 
 import '../../office/ce_opc.dart';
 import '../../office/ce_xml.dart';
+import '../../office/document/docx/drawing_ml.dart';
 import '../../office/document/docx/model.dart';
 import '../../office/document/docx/numbering.dart'
     show WpAbstractNum, WpNum, WpNumberingLevel;
@@ -38,8 +39,12 @@ import '../../office/document/docx/styles.dart';
 import 'numbering.dart';
 import '../../office/document/docx/writer.dart';
 import '../../office/document/zip/zip_archive.dart';
+import '../layout/comments.dart';
+import '../layout/footnotes.dart';
+import '../layout/layout_composer.dart' show LayoutSectionRegions;
 import '../layout/page_graph.dart';
 import '../model/index.dart';
+import '../transform/index.dart' show Transform;
 import 'ids.dart';
 import 'quill_codec.dart' show OfficeCompatibilityReport;
 import 'schema.dart';
@@ -720,6 +725,25 @@ final class _NodeJsonFrame {
   int nextChild = 0;
 }
 
+/// Mudanças de cabeçalho/rodapé de UMA seção, para a exportação.
+///
+/// Variante → árvore nova da região; `null` remove a referência própria da
+/// seção, que volta a ser "vinculada à anterior". [titlePage] liga/desliga
+/// a "Primeira página diferente" da seção (`w:titlePg`); `null` mantém.
+final class OfficeSectionRegionEdits {
+  const OfficeSectionRegionEdits({
+    this.headers = const {},
+    this.footers = const {},
+    this.titlePage,
+  });
+
+  final Map<String, PMNode?> headers;
+  final Map<String, PMNode?> footers;
+  final bool? titlePage;
+
+  bool get isEmpty => headers.isEmpty && footers.isEmpty && titlePage == null;
+}
+
 class OfficeDocxCodec {
   OfficeDocxCodec({Schema? schema}) : schema = schema ?? officeQuillSchema();
 
@@ -736,6 +760,31 @@ class OfficeDocxCodec {
   /// from the main document and each header/footer part.
   DocxFile? _activeFile;
   String? _activeWritePart;
+
+  // -- notas de rodapé (importação) ------------------------------------------
+  // `footnotes.xml` do pacote em importação: id → XML original e blocos.
+  final Map<String, ({String xml, List<WpBlock> blocks})> _footnoteSources =
+      {};
+  // Notas já convertidas (uma nota referenciada duas vezes vira um doc só).
+  final Map<String, PMNode> _importedFootnoteDocs = {};
+  String? _footnotesPart;
+  // O mesmo para `endnotes.xml` (notas de fim).
+  final Map<String, ({String xml, List<WpBlock> blocks})> _endnoteSources = {};
+  final Map<String, PMNode> _importedEndnoteDocs = {};
+  String? _endnotesPart;
+  // `comments.xml`: id → XML original, metadados e blocos.
+  final Map<String,
+          ({String xml, Map<String, String?> meta, List<WpBlock> blocks})>
+      _commentSources = {};
+  final Map<String, PMNode> _importedCommentDocs = {};
+  String? _commentsPart;
+  // Comentários importados que o usuário apagou: os marcadores de intervalo
+  // deles saem junto no save.
+  Set<String> _droppedCommentIds = const {};
+  // Algum run saiu com o estilo padrão `CommentReference` (chamada sem rPr
+  // próprio, ou o `w:annotationRef` de um comentário regenerado): o estilo
+  // precisa existir no pacote.
+  bool _usedCommentReferenceStyle = false;
 
   String _writePartOf(DocxFile file) => _activeWritePart ?? file.mainPartName;
 
@@ -1008,6 +1057,9 @@ class OfficeDocxCodec {
     _activeFile = docx;
     _styles = docx.styles;
     _counter = OfficeNumberingCounter(docx.numbering);
+    _loadFootnotes(docx);
+    _loadFootnotes(docx, endnote: true);
+    _loadComments(docx);
     _sectionBreaks.clear();
     _configureRenderedPageBreakHints(docx);
   }
@@ -1178,6 +1230,7 @@ class OfficeDocxCodec {
     required OfficeCompatibilityReport report,
     required List<OfficeSourceAnchor> anchors,
   }) {
+    _addIntermediateSectionRegions(docx, headers, footers, report);
     return OfficeDocxImport(
       snapshot: OfficeDocumentSnapshot(
         documentId: documentId,
@@ -1192,6 +1245,14 @@ class OfficeDocxCodec {
           'anchorHashMode': 'semantic-tables-v1',
           'expandedTocControls': true,
           'nodes': [for (final a in anchors) a.toJson()],
+          // Notas que viraram átomos editáveis: no save, uma delas sumir do
+          // documento significa que o usuário a apagou.
+          if (_importedFootnoteDocs.isNotEmpty)
+            'footnoteIds': _importedFootnoteDocs.keys.toList(),
+          if (_importedEndnoteDocs.isNotEmpty)
+            'endnoteIds': _importedEndnoteDocs.keys.toList(),
+          if (_importedCommentDocs.isNotEmpty)
+            'commentIds': _importedCommentDocs.keys.toList(),
         },
         interop: {'sourceFormat': 'docx'},
         resources: OfficeResourcesSnapshot(
@@ -1201,6 +1262,10 @@ class OfficeDocxCodec {
             'evenAndOddHeaders': docx.settings.evenAndOddHeaders,
             'defaultTabStopTwips': docx.settings.defaultTabStopTwips,
             'pageColor': _readPageColor(docx),
+            if (_readFootnotePr(docx) case final footnotePr?)
+              'footnotePr': footnotePr,
+            if (_readFootnotePr(docx, endnote: true) case final endnotePr?)
+              'endnotePr': endnotePr,
           },
           // TODAS as seções, na ordem: as quebras encontradas nos
           // parágrafos e, por último, a do fim do body — que governa a
@@ -1214,6 +1279,59 @@ class OfficeDocxCodec {
       anchors: anchors,
       styleCatalog: OfficeStyleCatalog.fromStyleSheet(docx.styles),
     );
+  }
+
+  /// Cabeçalhos/rodapés PRÓPRIOS das seções intermediárias.
+  ///
+  /// As chaves simples (`default`, `first`, `even`) continuam sendo as do
+  /// `sectPr` FINAL — o que todo consumidor antigo do snapshot lê. Uma seção
+  /// anterior que tenha referência própria entra como `s<índice>:<variante>`;
+  /// uma variante sem referência na seção é "vinculada à anterior" e não
+  /// gera chave (a lista explícita fica em `sections[i].headerTypes`).
+  void _addIntermediateSectionRegions(
+    DocxFile docx,
+    Map<String, Map<String, dynamic>> headers,
+    Map<String, Map<String, dynamic>> footers,
+    OfficeCompatibilityReport report,
+  ) {
+    if (_sectionBreaks.isEmpty) return;
+    final rels = docx.package.relationshipsFor(docx.mainPartName);
+    final parsed = <String, Map<String, dynamic>?>{};
+    Map<String, dynamic>? regionOfPart(String partName, String variant) =>
+        parsed.putIfAbsent(partName, () {
+          final xml = docx.package.partString(partName);
+          if (xml == null) {
+            report.add('docx-region-missing', 'parte ausente: $partName');
+            return null;
+          }
+          final notes = <String>[];
+          final blocks = DocxReader.parseStoryBlocks(
+              XmlDocument.parse(xml).rootElement,
+              notes: notes);
+          for (final note in notes) {
+            report.add('docx-fidelity-note', note);
+          }
+          final regions = _regionsOf(
+              {variant: WpHeaderFooter(partName: partName, blocks: blocks)},
+              report);
+          return regions[variant];
+        });
+    for (var index = 0; index < _sectionBreaks.length; index++) {
+      final section = _sectionBreaks[index];
+      for (final (refs, into) in [
+        (section.headerReferences, headers),
+        (section.footerReferences, footers),
+      ]) {
+        for (final ref in refs) {
+          final rel = rels.byId(ref.relId);
+          if (rel == null) continue;
+          final region = regionOfPart(
+              docx.package.resolveTarget(docx.mainPartName, rel.target),
+              ref.type);
+          if (region != null) into['s$index:${ref.type}'] = region;
+        }
+      }
+    }
   }
 
   /// Reconstrói o `.docx` a partir do snapshot — SEM os bytes originais.
@@ -1263,6 +1381,7 @@ class OfficeDocxCodec {
     bool? titlePage,
     bool? evenAndOddHeaders,
     OfficeStyleCatalog? styleCatalog,
+    Map<int, OfficeSectionRegionEdits> sectionRegions = const {},
   }) {
     // O pacote reconstruído é a base: todas as outras partes vêm dele
     // intocadas. Reabrir é o que devolve os blocos com o XML de origem.
@@ -1279,11 +1398,15 @@ class OfficeDocxCodec {
         docx,
         _anchorsOf(snapshot.sourceMap),
         doc,
+        footnoteIds: _footnoteIdsOf(snapshot.sourceMap),
+        endnoteIds: _footnoteIdsOf(snapshot.sourceMap, endnote: true),
+        commentIds: _commentIdsOf(snapshot.sourceMap),
         semanticTableAnchorHashes:
             _usesSemanticTableAnchorHashes(snapshot.sourceMap),
         pageSetup: pageSetup,
         sectionSetups: sectionSetups,
         styleCatalog: styleCatalog,
+        sectionRegions: sectionRegions,
       );
     } finally {
       _endSignatureOperation(signatures);
@@ -1307,6 +1430,7 @@ class OfficeDocxCodec {
     bool? titlePage,
     bool? evenAndOddHeaders,
     OfficeStyleCatalog? styleCatalog,
+    Map<int, OfficeSectionRegionEdits> sectionRegions = const {},
   }) {
     final signatures = _beginSignatureOperation();
     try {
@@ -1321,10 +1445,14 @@ class OfficeDocxCodec {
         docx,
         _anchorsOf(sourceMap),
         doc,
+        footnoteIds: _footnoteIdsOf(sourceMap),
+        endnoteIds: _footnoteIdsOf(sourceMap, endnote: true),
+        commentIds: _commentIdsOf(sourceMap),
         semanticTableAnchorHashes: _usesSemanticTableAnchorHashes(sourceMap),
         pageSetup: pageSetup,
         sectionSetups: sectionSetups,
         styleCatalog: styleCatalog,
+        sectionRegions: sectionRegions,
       );
     } finally {
       _endSignatureOperation(signatures);
@@ -1474,6 +1602,204 @@ class OfficeDocxCodec {
     return created;
   }
 
+  /// Aplica as edições de cabeçalho/rodapé POR SEÇÃO no pacote.
+  ///
+  /// Roda por último, sobre os blocos já exportados: a seção `i` é a que
+  /// termina no i-ésimo parágrafo com `w:sectPr` (a final mora no `body`).
+  /// Uma parte referenciada por mais de uma seção nunca é reescrita no lugar
+  /// — a edição de uma seção não pode vazar para outra; ela ganha uma parte
+  /// própria.
+  DocxFile _applySectionRegionEdits(
+    DocxFile docx,
+    Map<int, OfficeSectionRegionEdits> edits,
+  ) {
+    if (edits.values.every((edit) => edit.isEmpty)) return docx;
+    _activeFile = docx;
+    _prepareDrawingExport(docx);
+    final body = List<WpBlock>.of(docx.document.body);
+    final breaks = <int>[
+      for (var i = 0; i < body.length; i++)
+        if (body[i] is WpParagraph &&
+            (body[i] as WpParagraph).properties?.sectionBreak != null)
+          i,
+    ];
+    final finalIndex = breaks.length;
+    final rels = docx.package.relationshipsFor(docx.mainPartName);
+    String? partOf(String relId) {
+      final rel = rels.byId(relId);
+      return rel == null
+          ? null
+          : docx.package.resolveTarget(docx.mainPartName, rel.target);
+    }
+
+    final usage = <String, int>{};
+    void count(WpSectionProperties? section) {
+      if (section == null) return;
+      for (final ref in [
+        ...section.headerReferences,
+        ...section.footerReferences
+      ]) {
+        final part = partOf(ref.relId);
+        if (part != null) usage[part] = (usage[part] ?? 0) + 1;
+      }
+    }
+
+    for (final index in breaks) {
+      count((body[index] as WpParagraph).properties!.sectionBreak);
+    }
+    count(docx.document.section);
+
+    var finalSection = docx.document.section;
+    for (final entry in edits.entries) {
+      final index = entry.key;
+      final edit = entry.value;
+      if (edit.isEmpty) continue;
+      if (index < 0 || index > finalIndex) {
+        throw ArgumentError.value(index, 'section',
+            'seção inexistente (o documento tem ${finalIndex + 1})');
+      }
+      final XmlElement section;
+      XmlElement? paragraphRoot;
+      XmlElement? paragraphProperties;
+      WpParagraph? paragraph;
+      if (index == finalIndex) {
+        final base = finalSection ?? const WpSectionProperties();
+        section = XmlDocument.parse(base.geometryOverridden
+                ? DocxWriter.serializeSection(base)
+                : base.sourceXml ?? DocxWriter.serializeSection(base))
+            .rootElement;
+      } else {
+        paragraph = body[breaks[index]] as WpParagraph;
+        paragraphRoot =
+            XmlDocument.parse(DocxWriter.serializeBlock(paragraph)).rootElement;
+        paragraphProperties = paragraphRoot.firstChild('w:pPr')!;
+        section = paragraphProperties.firstChild('w:sectPr')!;
+      }
+      for (final (regions, kind, rootTag) in [
+        (edit.headers, 'header', 'w:hdr'),
+        (edit.footers, 'footer', 'w:ftr'),
+      ]) {
+        for (final region in regions.entries) {
+          _writeSectionRegion(docx, section, kind, rootTag, region.key,
+              region.value, usage, partOf);
+        }
+      }
+      if (edit.titlePage != null) _setTitlePage(section, edit.titlePage!);
+      if (index == finalIndex) {
+        finalSection = WpSectionProperties.fromXml(section);
+      } else {
+        body[breaks[index]] = WpParagraph(
+          properties: WpParagraphProperties.fromXml(paragraphProperties!),
+          attributes: paragraph!.attributes,
+          inlines: paragraph.inlines,
+          tocControl: paragraph.tocControl,
+          sourceXml: paragraphRoot!.toXmlString(),
+        );
+      }
+    }
+    return _editedFile(docx, body, section: finalSection);
+  }
+
+  void _writeSectionRegion(
+    DocxFile docx,
+    XmlElement section,
+    String kind,
+    String rootTag,
+    String type,
+    PMNode? content,
+    Map<String, int> usage,
+    String? Function(String relId) partOf,
+  ) {
+    if (!const {'default', 'first', 'even'}.contains(type)) {
+      throw ArgumentError.value(type, 'type', 'Variante de região inválida');
+    }
+    final qname = 'w:${kind}Reference';
+    final existing = [
+      for (final child in section.childElements)
+        if (child.qname == qname && child.getAttribute('w:type') == type) child
+    ];
+    if (content == null) {
+      // Vincular à anterior = a seção deixa de ter referência própria.
+      for (final element in existing) {
+        section.remove(element);
+      }
+      return;
+    }
+    String? partName;
+    if (existing.isNotEmpty) {
+      final relId = existing.first.getAttribute('r:id');
+      final current = relId == null ? null : partOf(relId);
+      if (current != null && (usage[current] ?? 0) <= 1) partName = current;
+    }
+    String original;
+    if (partName == null) {
+      for (final element in existing) {
+        section.remove(element);
+      }
+      partName = _createRelatedPart(
+          docx, kind, kind == 'header' ? RelType.header : RelType.footer);
+      final rel = docx.package.relationshipsFor(docx.mainPartName).items.last;
+      usage[partName] = 1;
+      final reference = XmlElement(qname, [
+        XmlAttribute('w:type', type),
+        XmlAttribute('r:id', rel.id),
+        XmlAttribute('xmlns:r',
+            'http://schemas.openxmlformats.org/officeDocument/2006/relationships'),
+      ]);
+      // CT_SectPr: referências primeiro; cabeçalhos antes dos rodapés.
+      final at = section.children.indexWhere((child) =>
+          child is XmlElement &&
+          child.qname != 'w:headerReference' &&
+          (kind == 'header' || child.qname != 'w:footerReference'));
+      section.insert(at < 0 ? section.children.length : at, reference);
+      original = '<$rootTag '
+          'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+          'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+          '></$rootTag>';
+    } else {
+      original = docx.package.partString(partName) ?? '';
+    }
+    final open = original.indexOf('<$rootTag');
+    final close = original.lastIndexOf('</$rootTag>');
+    if (open < 0 || close < 0) {
+      throw FormatException('Região inválida: $partName');
+    }
+    final bodyStart = original.indexOf('>', open);
+    final previousPart = _activeWritePart;
+    _activeWritePart = partName;
+    try {
+      final buffer = StringBuffer(original.substring(0, bodyStart + 1));
+      buffer.writeAll(DocxWriter.serializeBlockGroups(
+          [for (final block in content.children) _nodeToBlock(block)]));
+      buffer.write(original.substring(close));
+      final xml = kind == 'header'
+          ? OfficeDocxWatermarks.retainIn(original, buffer.toString())
+          : buffer.toString();
+      if (xml != original) docx.package.setPartString(partName, xml);
+    } finally {
+      _activeWritePart = previousPart;
+    }
+  }
+
+  /// Liga/desliga `w:titlePg` respeitando a ordem do CT_SectPr.
+  static void _setTitlePage(XmlElement section, bool enabled) {
+    final existing = section.firstChild('w:titlePg');
+    if (existing != null) section.remove(existing);
+    if (!enabled) return;
+    const following = {
+      'w:textDirection',
+      'w:bidi',
+      'w:rtlGutter',
+      'w:docGrid',
+      'w:printerSettings',
+      'w:sectPrChange'
+    };
+    final index = section.children.indexWhere(
+        (child) => child is XmlElement && following.contains(child.qname));
+    section.insert(index < 0 ? section.children.length : index,
+        XmlElement('w:titlePg'));
+  }
+
   /// Allocate a collision-free sibling part, relationship and content type.
   String _createRelatedPart(DocxFile docx, String kind, String relType) {
     final package = docx.package;
@@ -1582,6 +1908,7 @@ class OfficeDocxCodec {
     bool? evenAndOddHeaders,
     OfficeStyleCatalog? styleCatalog,
     Map<String, int>? timings,
+    Map<int, OfficeSectionRegionEdits> sectionRegions = const {},
   }) async {
     final signatures = _beginSignatureOperation();
     try {
@@ -1609,11 +1936,15 @@ class OfficeDocxCodec {
         docx,
         _anchorsOf(sourceMap),
         doc,
+        footnoteIds: _footnoteIdsOf(sourceMap),
+        endnoteIds: _footnoteIdsOf(sourceMap, endnote: true),
+        commentIds: _commentIdsOf(sourceMap),
         semanticTableAnchorHashes: _usesSemanticTableAnchorHashes(sourceMap),
         pageSetup: pageSetup,
         sectionSetups: sectionSetups,
         styleCatalog: styleCatalog,
         timings: timings,
+        sectionRegions: sectionRegions,
       );
     } finally {
       signatures.recordTimings(timings);
@@ -1629,10 +1960,18 @@ class OfficeDocxCodec {
     PageSetupTwips? pageSetup,
     List<PageSetupTwips>? sectionSetups,
     OfficeStyleCatalog? styleCatalog,
+    Map<int, OfficeSectionRegionEdits> sectionRegions = const {},
+    Iterable<String> footnoteIds = const [],
+    Iterable<String> endnoteIds = const [],
+    Iterable<String> commentIds = const [],
   }) {
     _activeFile = docx;
     _prepareDrawingExport(docx);
     _generatedListNumIds.clear();
+    doc = _normalizeFootnoteIds(docx, doc);
+    doc = _normalizeFootnoteIds(docx, doc, endnote: true);
+    _droppedCommentIds = _droppedCommentsOf(doc, commentIds);
+    _usedCommentReferenceStyle = false;
     final original = docx.document.body;
 
     // Reconstrução por ORDINAL. Anexar os blocos opacos no fim seria
@@ -1699,13 +2038,21 @@ class OfficeDocxCodec {
     }
 
     _applyStyleCatalog(docx, styleCatalog);
+    if (sectionRegions.isNotEmpty) documentChanged = true;
     return DocxWriter.write(
-        _editedFile(
-          docx,
-          blocks,
-          pageSetup: pageSetup,
-          sectionSetups: sectionSetups,
-        ),
+        _applyFootnotes(
+            _applySectionRegionEdits(
+                _editedFile(
+                  docx,
+                  blocks,
+                  pageSetup: pageSetup,
+                  sectionSetups: sectionSetups,
+                ),
+                sectionRegions),
+            doc,
+            importedIds: footnoteIds,
+            endnoteIds: endnoteIds,
+            commentIds: commentIds),
         invalidateRenderedPageBreaks: documentChanged || pageSetup != null ||
             (sectionSetups != null && (docx.document.section == null ||
              !_sameSectionGeometry(docx.document.section!, sectionSetups.last,
@@ -1721,10 +2068,18 @@ class OfficeDocxCodec {
     List<PageSetupTwips>? sectionSetups,
     OfficeStyleCatalog? styleCatalog,
     Map<String, int>? timings,
+    Map<int, OfficeSectionRegionEdits> sectionRegions = const {},
+    Iterable<String> footnoteIds = const [],
+    Iterable<String> endnoteIds = const [],
+    Iterable<String> commentIds = const [],
   }) async {
     _activeFile = docx;
     _prepareDrawingExport(docx);
     _generatedListNumIds.clear();
+    doc = _normalizeFootnoteIds(docx, doc);
+    doc = _normalizeFootnoteIds(docx, doc, endnote: true);
+    _droppedCommentIds = _droppedCommentsOf(doc, commentIds);
+    _usedCommentReferenceStyle = false;
     final patchWatch = Stopwatch()..start();
     final clock = _CooperativeImportClock(timings);
     final original = docx.document.body;
@@ -1806,8 +2161,17 @@ class OfficeDocxCodec {
     clock.finish();
     _applyStyleCatalog(docx, styleCatalog);
     await Future<void>.delayed(Duration.zero);
+    if (sectionRegions.isNotEmpty) documentChanged = true;
     return DocxWriter.writeAsync(
-      _editedFile(docx, blocks, pageSetup: pageSetup, sectionSetups: sectionSetups),
+      _applyFootnotes(
+          _applySectionRegionEdits(
+              _editedFile(docx, blocks,
+                  pageSetup: pageSetup, sectionSetups: sectionSetups),
+              sectionRegions),
+          doc,
+          importedIds: footnoteIds,
+          endnoteIds: endnoteIds,
+          commentIds: commentIds),
       timings: timings,
       invalidateRenderedPageBreaks: documentChanged || pageSetup != null ||
             (sectionSetups != null && (docx.document.section == null ||
@@ -1848,6 +2212,14 @@ class OfficeDocxCodec {
         final mark = OfficeDocxWatermarks.read(
             part == null ? null : docx.package.partString(part));
         return {..._sectionToJson(section),
+          // Variantes com referência PRÓPRIA nesta seção. As ausentes são
+          // "vinculadas à anterior" (herança do OOXML).
+          'headerTypes': [
+            for (final ref in section.headerReferences) ref.type
+          ],
+          'footerTypes': [
+            for (final ref in section.footerReferences) ref.type
+          ],
           if (mark != null) 'watermark': mark.toJson()};
       })(),
     ];
@@ -2046,6 +2418,59 @@ class OfficeDocxCodec {
       {
         for (final entry in regions.entries)
           entry.key: PMNode.fromJSON(schema, entry.value),
+      };
+
+  /// Cabeçalhos/rodapés POR SEÇÃO, com a herança do OOXML.
+  ///
+  /// Vazio quando o snapshot é anterior a este recurso (sem `headerTypes`
+  /// nas seções) — aí vale o modelo global ([regionVariantsOf]). Uma
+  /// variante listada em `headerTypes` sem conteúdo no snapshot é um
+  /// cabeçalho EXPLICITAMENTE vazio, que interrompe a herança.
+  static List<LayoutSectionRegions> sectionRegionsOf(
+    OfficeDocumentSnapshot snapshot,
+    Schema schema,
+  ) {
+    final sections = snapshot.resources.sections;
+    // Uma seção só: o modelo global já é exato (e é o caminho que a UI
+    // sempre usou); o modo por seção só entra quando há o que distinguir.
+    if (sections.length < 2 ||
+        sections.any((section) => section['headerTypes'] is! List)) {
+      return const [];
+    }
+    final last = sections.length - 1;
+    PMNode empty() => schema.node(
+        'doc', null, Fragment.from([schema.node('paragraph', null)]));
+    Map<String, PMNode> regions(
+        Map<String, Map<String, dynamic>> source, Object? types, int index) {
+      return {
+        for (final type in (types as List).cast<String>())
+          type: (() {
+            final json = source[index == last ? type : 's$index:$type'];
+            return json == null ? empty() : PMNode.fromJSON(schema, json);
+          })(),
+      };
+    }
+
+    return [
+      for (var i = 0; i < sections.length; i++)
+        LayoutSectionRegions(
+          headers: regions(snapshot.headers, sections[i]['headerTypes'], i),
+          footers: regions(snapshot.footers, sections[i]['footerTypes'], i),
+          titlePage: sections[i]['titlePage'] == true,
+        ),
+    ];
+  }
+
+  /// As variantes do `sectPr` FINAL, sem as chaves `s<i>:…` das seções
+  /// intermediárias — o que o modelo global de cabeçalho espera.
+  static Map<String, PMNode> finalSectionRegionVariantsOf(
+    Map<String, Map<String, dynamic>> regions,
+    Schema schema,
+  ) =>
+      {
+        for (final entry in regions.entries)
+          if (!entry.key.startsWith('s') || !entry.key.contains(':'))
+            entry.key: PMNode.fromJSON(schema, entry.value),
       };
 
   /// `w:titlePg` da primeira seção, que ativa a variante `first`.
@@ -2355,7 +2780,8 @@ class OfficeDocxCodec {
   /// (DrawingML em `mc:Choice`, VML em `mc:Fallback`), e atualizar só uma
   /// faria o texto mudar ou não conforme o leitor que abrisse o arquivo.
   String _textBoxRawXml(PMNode node, String rawXml) {
-    final xml = _textBoxRawXmlWithWrap(node, rawXml);
+    final xml =
+        _textBoxRawXmlWithShape(node, _textBoxRawXmlWithWrap(node, rawXml));
     final raw = node.attrs['textBoxDoc'];
     if (raw is! Map) return xml;
     final signature = node.attrs['textBoxSourceSignature'];
@@ -2372,7 +2798,299 @@ class OfficeDocxCodec {
     final content = StringBuffer();
     content.writeAll(DocxWriter.serializeBlockGroups(
         [for (var i = 0; i < doc.childCount; i++) _nodeToBlock(doc.child(i))]));
+    if (!xml.contains('<w:txbxContent')) {
+      // Forma importada SEM texto em que o usuário escreveu: o miolo ainda
+      // não existe no XML e tem de nascer dentro do `wps:wsp`.
+      if (doc.textContent.isEmpty) return xml;
+      return _insertTextBoxContent(xml, content.toString());
+    }
     return _replaceTextBoxContent(xml, content.toString());
+  }
+
+  /// Cria `wps:txbx/w:txbxContent` numa forma que não tinha texto. O
+  /// `wps:txbx` vem antes do `wps:bodyPr` pela sequência do `CT_WordprocessingShape`.
+  static String _insertTextBoxContent(String xml, String inner) {
+    final XmlElement root;
+    try {
+      root = XmlDocument.parse(xml).rootElement;
+    } on XmlParseException {
+      return xml;
+    }
+    final wsp = root.descendantsNamed('wps:wsp').firstOrNull;
+    if (wsp == null) return xml;
+    final body = wsp.firstChild('wps:bodyPr');
+    final index =
+        body == null ? wsp.children.length : wsp.children.indexOf(body);
+    final marker = 'DQ_TXBX_${xml.hashCode.abs()}';
+    wsp.insert(
+        index,
+        XmlElement('wps:txbx', const [], [
+          XmlElement('w:txbxContent', const [], [XmlText(marker)])
+        ]));
+    for (final cNv in wsp.childrenNamed('wps:cNvSpPr')) {
+      cNv.removeAttribute('txBox');
+    }
+    return root.toXmlString().replaceFirst(marker, inner);
+  }
+
+  /// Leva ao XML preservado o que o usuário mudou na FORMA: tamanho,
+  /// posição, rotação, espelhamento, preenchimento, contorno, geometria e
+  /// alinhamento vertical do texto.
+  ///
+  /// Nada é tocado quando a geometria atual tem a mesma assinatura da
+  /// importação (`shapeSourceSignature`): abrir e salvar devolve o objeto
+  /// byte a byte. Quando algo mudou, só os campos diferentes são operados,
+  /// na árvore do próprio arquivo — as extensões do produtor (sombras,
+  /// 3D, `wp14:sizeRelH`) sobrevivem.
+  static String _textBoxRawXmlWithShape(PMNode node, String rawXml) {
+    final source = node.attrs['shapeSourceSignature'];
+    if (source is! String) return rawXml;
+    final current = officeShapeSignature(node.attrs);
+    if (source == current) return rawXml;
+    Map<String, String> parse(String signature) => {
+          for (final part in signature.split(';'))
+            if (part.contains('='))
+              part.substring(0, part.indexOf('=')):
+                  part.substring(part.indexOf('=') + 1),
+        };
+    final before = parse(source);
+    final after = parse(current);
+    bool changed(String key) => before[key] != after[key];
+
+    final XmlElement root;
+    try {
+      root = XmlDocument.parse(rawXml).rootElement;
+    } on XmlParseException {
+      return rawXml;
+    }
+    int? twips(String key) {
+      final raw = node.attrs[key];
+      return raw is num ? raw.toInt() : int.tryParse('${raw ?? ''}');
+    }
+
+    String? hex(String key) {
+      final raw = node.attrs[key];
+      if (raw is! String) return null;
+      final value = raw.startsWith('#') ? raw.substring(1) : raw;
+      return RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(value)
+          ? value.toUpperCase()
+          : null;
+    }
+
+    final wsp = root.descendantsNamed('wps:wsp').firstOrNull;
+    final spPr = wsp?.firstChild('wps:spPr');
+    final xfrm = spPr?.firstChild('a:xfrm');
+
+    if (changed('width') || changed('height')) {
+      final cx = '${(twips('width') ?? 0) * officeEmuPerTwip}';
+      final cy = '${(twips('height') ?? 0) * officeEmuPerTwip}';
+      for (final extent in root.descendantsNamed('wp:extent')) {
+        extent.setAttribute('cx', cx);
+        extent.setAttribute('cy', cy);
+      }
+      final ext = xfrm?.firstChild('a:ext');
+      ext?.setAttribute('cx', cx);
+      ext?.setAttribute('cy', cy);
+      for (final shape in [
+        ...root.descendantsNamed('v:shape'),
+        ...root.descendantsNamed('v:rect'),
+        ...root.descendantsNamed('v:oval'),
+        ...root.descendantsNamed('v:roundrect'),
+      ]) {
+        final style = shape.getAttribute('style');
+        if (style == null) continue;
+        shape.setAttribute(
+            'style',
+            _setCssPt(_setCssPt(style, 'width', twips('width') ?? 0),
+                'height', twips('height') ?? 0));
+      }
+    }
+    for (final (key, qname, css) in [
+      ('offsetX', 'wp:positionH', 'margin-left'),
+      ('offsetY', 'wp:positionV', 'margin-top'),
+    ]) {
+      if (!changed(key)) continue;
+      final value = twips(key) ?? 0;
+      for (final position in root.descendantsNamed(qname)) {
+        // Uma âncora ALINHADA (`wp:align`) não tem deslocamento a mudar: o
+        // arrasto vira deslocamento absoluto a partir do mesmo referencial.
+        final align = position.firstChild('wp:align');
+        if (align != null) continue;
+        var offset = position.firstChild('wp:posOffset');
+        if (offset == null) {
+          offset = XmlElement('wp:posOffset');
+          position.add(offset);
+        }
+        offset.children
+          ..clear()
+          ..add(XmlText('${value * officeEmuPerTwip}'));
+      }
+      for (final shape in root.descendantsNamed('v:shape')) {
+        final style = shape.getAttribute('style');
+        if (style != null) {
+          shape.setAttribute('style', _setCssPt(style, css, value));
+        }
+      }
+    }
+    if (xfrm != null && (changed('rotation') || changed('flipH') || changed('flipV'))) {
+      final rotation = node.attrs['rotation'];
+      final deg = rotation is num ? rotation.toDouble() : 0.0;
+      if (deg == 0) {
+        xfrm.removeAttribute('rot');
+      } else {
+        xfrm.setAttribute('rot', '${((deg % 360) * 60000).round()}');
+      }
+      for (final flip in const ['flipH', 'flipV']) {
+        if (node.attrs[flip] == true) {
+          xfrm.setAttribute(flip, '1');
+        } else {
+          xfrm.removeAttribute(flip);
+        }
+      }
+    }
+    if (spPr != null && changed('shape')) {
+      final preset = node.attrs['shape'];
+      if (preset is String && RegExp(r'^[A-Za-z0-9]+$').hasMatch(preset)) {
+        var geometry = spPr.firstChild('a:prstGeom');
+        final custom = spPr.firstChild('a:custGeom');
+        if (geometry == null) {
+          geometry = XmlElement('a:prstGeom', const [], [XmlElement('a:avLst')]);
+          final at = custom == null
+              ? (xfrm == null ? 0 : spPr.children.indexOf(xfrm) + 1)
+              : spPr.children.indexOf(custom);
+          if (custom != null) spPr.remove(custom);
+          spPr.insert(at, geometry);
+        }
+        geometry.setAttribute('prst', preset);
+        // Os ajustes da geometria antiga não valem para a nova.
+        geometry.children
+          ..clear()
+          ..add(XmlElement('a:avLst'));
+      }
+    }
+    if (spPr != null && changed('background')) {
+      const fills = {
+        'a:noFill', 'a:solidFill', 'a:gradFill', 'a:pattFill', 'a:blipFill',
+        'a:grpFill',
+      };
+      var at = -1;
+      for (final child in spPr.childElements.toList()) {
+        if (fills.contains(child.qname)) {
+          at = spPr.children.indexOf(child);
+          spPr.remove(child);
+        }
+      }
+      if (at < 0) {
+        final geometry =
+            spPr.firstChild('a:prstGeom') ?? spPr.firstChild('a:custGeom');
+        at = geometry == null
+            ? (xfrm == null ? 0 : spPr.children.indexOf(xfrm) + 1)
+            : spPr.children.indexOf(geometry) + 1;
+      }
+      final fill = hex('background');
+      spPr.insert(
+          at,
+          fill == null
+              ? XmlElement('a:noFill')
+              : XmlElement('a:solidFill', const [], [
+                  XmlElement('a:srgbClr', [XmlAttribute('val', fill)])
+                ]));
+      for (final shape in root.descendantsNamed('v:shape')) {
+        if (fill == null) {
+          shape.setAttribute('filled', 'f');
+        } else {
+          shape
+            ..setAttribute('fillcolor', '#$fill')
+            ..removeAttribute('filled');
+        }
+      }
+    }
+    if (spPr != null &&
+        (changed('borderWidth') ||
+            changed('borderColor') ||
+            changed('lineDash') ||
+            changed('headEnd') ||
+            changed('tailEnd'))) {
+      var ln = spPr.firstChild('a:ln');
+      if (ln == null) {
+        ln = XmlElement('a:ln');
+        var at = spPr.children.length;
+        for (var i = 0; i < spPr.children.length; i++) {
+          final child = spPr.children[i];
+          if (child is XmlElement &&
+              const {
+                'a:effectLst', 'a:effectDag', 'a:scene3d', 'a:sp3d',
+                'a:extLst',
+              }.contains(child.qname)) {
+            at = i;
+            break;
+          }
+        }
+        spPr.insert(at, ln);
+      }
+      final width = twips('borderWidth') ?? 0;
+      final color = hex('borderColor') ?? '000000';
+      for (final child in ln.childElements.toList()) {
+        if (const {
+          'a:noFill', 'a:solidFill', 'a:gradFill', 'a:pattFill',
+          'a:prstDash', 'a:custDash', 'a:headEnd', 'a:tailEnd',
+        }.contains(child.qname)) {
+          ln.remove(child);
+        }
+      }
+      // Sequência do CT_LineProperties: preenchimento, traço, junção,
+      // pontas.
+      final head = <XmlNode>[];
+      if (width <= 0) {
+        ln.removeAttribute('w');
+        head.add(XmlElement('a:noFill'));
+      } else {
+        ln.setAttribute('w', '${width * officeEmuPerTwip}');
+        head.add(XmlElement('a:solidFill', const [], [
+          XmlElement('a:srgbClr', [XmlAttribute('val', color)])
+        ]));
+        final dash = node.attrs['lineDash'];
+        if (dash is String && dash.isNotEmpty) {
+          head.add(XmlElement('a:prstDash', [XmlAttribute('val', dash)]));
+        }
+      }
+      for (var i = head.length - 1; i >= 0; i--) {
+        ln.insert(0, head[i]);
+      }
+      for (final end in const ['headEnd', 'tailEnd']) {
+        final type = node.attrs[end];
+        if (type is String && type.isNotEmpty && type != 'none') {
+          ln.add(XmlElement('a:$end', [XmlAttribute('type', type)]));
+        }
+      }
+      for (final shape in root.descendantsNamed('v:shape')) {
+        if (width <= 0) {
+          shape.setAttribute('stroked', 'f');
+        } else {
+          shape
+            ..setAttribute('strokecolor', '#$color')
+            ..setAttribute('strokeweight', '${width / 20}pt')
+            ..removeAttribute('stroked');
+        }
+      }
+    }
+    if (changed('verticalAnchor')) {
+      final anchor = node.attrs['verticalAnchor'];
+      wsp?.firstChild('wps:bodyPr')?.setAttribute(
+          'anchor', anchor is String && anchor.isNotEmpty ? anchor : 't');
+    }
+    return root.toXmlString();
+  }
+
+  /// Troca (ou acrescenta) `[property]:NNpt` num `style` VML.
+  static String _setCssPt(String style, String property, int twips) {
+    final value = '$property:${twips / 20}pt';
+    final pattern = RegExp('(^|;)\\s*${RegExp.escape(property)}\\s*:[^;]*');
+    if (pattern.hasMatch(style)) {
+      return style.replaceFirstMapped(
+          pattern, (match) => '${match.group(1)}$value');
+    }
+    return style.isEmpty ? value : '$style;$value';
   }
 
   /// Reescreve a DISPOSIÇÃO DO TEXTO no XML preservado da caixa.
@@ -2571,7 +3289,29 @@ class OfficeDocxCodec {
       }
     }
 
-    return officeNewTextBoxXml(
+    final shape = node.attrs['shape'];
+    final rotation = node.attrs['rotation'];
+    final alpha = node.attrs['backgroundAlpha'];
+    final hasText = node.attrs['hasText'] != false ||
+        (doc != null && doc.textContent.isNotEmpty);
+    final generated = officeNewTextBoxXml(
+      shape: shape is String && shape.isNotEmpty ? shape : 'rect',
+      hasText: hasText,
+      name: shape is String && shape != 'rect'
+          ? (node.attrs['textWarp'] != null || _hasTextEffect(doc)
+              ? 'WordArt'
+              : 'Forma')
+          : 'Caixa de Texto',
+      rotationDeg: rotation is num ? rotation.toDouble() : 0,
+      flipH: node.attrs['flipH'] == true,
+      flipV: node.attrs['flipV'] == true,
+      lineDash: node.attrs['lineDash'] as String?,
+      headEnd: node.attrs['headEnd'] as String?,
+      tailEnd: node.attrs['tailEnd'] as String?,
+      fillAlpha: alpha is num ? alpha.toDouble() : null,
+      verticalAnchor: node.attrs['verticalAnchor'] as String?,
+      textWarp: node.attrs['textWarp'] as String?,
+      autoFit: node.attrs['autoFit'] == true,
       innerXml: content.toString(),
       shapeId: _docPrId++,
       widthTwips: twips('width', officeDefaultTextBoxWidthTwips),
@@ -2586,6 +3326,22 @@ class OfficeDocxCodec {
       borderColor: node.attrs['borderColor']?.toString(),
       fillColor: node.attrs['background']?.toString(),
     );
+    // O modo de disposição escolhido pelo usuário (Layout ▸ Quebra de
+    // Texto) vale também para o que nasceu no editor.
+    return _textBoxRawXmlWithWrap(node, generated);
+  }
+
+  static bool _hasTextEffect(PMNode? doc) {
+    if (doc == null) return false;
+    var found = false;
+    doc.descendants((child, _, __, ___) {
+      if (found) return false;
+      if (child.marks.any((mark) => mark.type.name == 'textEffect')) {
+        found = true;
+      }
+      return !found;
+    });
+    return found;
   }
 
   /// Troca o miolo de cada `<w:txbxContent>…</w:txbxContent>` por [inner].
@@ -2694,7 +3450,8 @@ class OfficeDocxCodec {
     final sizeOverride = size != null &&
             size.isFinite &&
             size > 0 &&
-            (size * 2).round() != inherited?.sizeHalfPoints
+            (size * 2).round() !=
+                (inherited?.sizeHalfPoints ?? _wordDefaultSizeHalfPoints)
         ? (size * 2).round()
         : null;
     final boldOverride =
@@ -2767,6 +3524,14 @@ class OfficeDocxCodec {
         }
         continue;
       }
+      if (child.type.name == officeFootnoteNodeName) {
+        inlines.add(_footnoteReferenceRun(child));
+        continue;
+      }
+      if (child.type.name == officeCommentNodeName) {
+        inlines.add(_commentReferenceRun(child));
+        continue;
+      }
       if (child.type.name == 'hardBreak') {
         inlines.add(
             WpRun(content: [WpBreak(child.attrs['breakType'] as String?)]));
@@ -2802,8 +3567,25 @@ class OfficeDocxCodec {
                   ) ??
                   xml;
             }
-            inlines.add(WpRun(content: [WpPreservedRunContent(qname, xml)]));
+            inlines.add(WpRun(
+                // O número dentro da nota precisa do estilo da referência
+                // (sobrescrito); um run nu sairia como texto normal no Word.
+                properties: qname == 'w:footnoteRef'
+                    ? _defaultFootnoteMarkProperties
+                    : qname == 'w:endnoteRef'
+                        ? _defaultEndnoteMarkProperties
+                        : qname == 'w:annotationRef'
+                            ? _annotationRefProperties()
+                            : null,
+                content: [WpPreservedRunContent(qname, xml)]));
           } else {
+            // Marcadores do intervalo de um comentário apagado saem junto.
+            final marker = _droppedCommentIds.isEmpty
+                ? null
+                : officeCommentMarkerOf(child);
+            if (marker != null && _droppedCommentIds.contains(marker.id)) {
+              continue;
+            }
             inlines.add(WpPreservedInline(qname, xml));
           }
         }
@@ -3333,6 +4115,7 @@ class OfficeDocxCodec {
     String? styleId, fontEastAsia;
     bool? caps, smallCaps, boldCs;
     int? sizeHalfPoints, spacingTwips;
+    String? textEffectsXml;
     WpShading? shading;
     for (final mark in marks) {
       switch (mark.type.name) {
@@ -3356,6 +4139,11 @@ class OfficeDocxCodec {
           }
         case 'letterSpacing':
           spacingTwips = _intValue(mark.attrs['twips']);
+        case 'textEffect':
+          final value = mark.attrs['value'];
+          if (value is Map && value['xml'] is String) {
+            textEffectsXml = value['xml'] as String;
+          }
         case 'color':
           color = _hex('${mark.attrs['value']}');
         case 'background':
@@ -3410,6 +4198,7 @@ class OfficeDocxCodec {
         boldCs == null &&
         sizeHalfPoints == null &&
         spacingTwips == null &&
+        textEffectsXml == null &&
         shading == null) {
       return null;
     }
@@ -3431,6 +4220,7 @@ class OfficeDocxCodec {
       shading: shading,
       vertAlign: vertAlign,
       spacingTwips: spacingTwips,
+      textEffectsXml: textEffectsXml,
     );
   }
 
@@ -3954,6 +4744,13 @@ class OfficeDocxCodec {
     if (value == null) return null;
     return {
       'styleId': value.styleId,
+      if (value.framePr != null)
+        'framePr': {
+          'dropCap': value.framePr!.dropCap,
+          'lines': value.framePr!.lines,
+          'hSpaceTwips': value.framePr!.hSpaceTwips,
+          'xml': value.framePr!.rawXml,
+        },
       if (value.numPr != null)
         'numPr': {
           'numId': value.numPr!.numId,
@@ -4003,8 +4800,17 @@ class OfficeDocxCodec {
     final indent = _asMap(map['indent']);
     final tabs = map['tabs'];
     final sectionXml = map['sectionBreakXml'];
+    final frame = _asMap(map['framePr']);
     return WpParagraphProperties(
       styleId: map['styleId'] as String?,
+      framePr: frame == null
+          ? null
+          : WpFramePr(
+              dropCap: frame['dropCap'] as String?,
+              lines: (frame['lines'] as num?)?.toInt(),
+              hSpaceTwips: (frame['hSpaceTwips'] as num?)?.toInt(),
+              rawXml: frame['xml'] as String?,
+            ),
       numPr: numPrMap == null
           ? null
           : WpNumPr(
@@ -4272,6 +5078,7 @@ class OfficeDocxCodec {
     bool? titlePage,
     bool? evenAndOddHeaders,
     OfficeStyleCatalog? styleCatalog,
+    Map<int, OfficeSectionRegionEdits> sectionRegions = const {},
   }) {
     final empty = DocxReader.createEmpty(stylesXml: OfficeStyleCatalog.newDocumentStylesXml());
     // New documents use current Word layout. Without compatibilityMode Word
@@ -4287,6 +5094,10 @@ class OfficeDocxCodec {
     _activeFile = empty;
     _prepareDrawingExport(empty);
     _generatedListNumIds.clear();
+    doc = _normalizeFootnoteIds(empty, doc);
+    doc = _normalizeFootnoteIds(empty, doc, endnote: true);
+    _droppedCommentIds = const {};
+    _usedCommentReferenceStyle = false;
     final sectionBlock = _sectionExporter(doc, sectionSetups);
     final blocks = <WpBlock>[
       for (var i = 0; i < doc.childCount; i++) sectionBlock(doc.child(i), _nodeToBlock(doc.child(i)))
@@ -4342,8 +5153,813 @@ class OfficeDocxCodec {
       }
       withRegions = _editedFile(withRegions, withRefs);
     }
+    withRegions = _applySectionRegionEdits(withRegions, sectionRegions);
+    withRegions = _applyFootnotes(withRegions, doc);
     return DocxWriter.write(pageSetup == null ? withRegions :
         _applyPageWatermark(withRegions, pageSetup.watermark));
+  }
+
+  // -- notas de rodapé e notas de fim ---------------------------------------
+  //
+  // As duas usam o mesmo átomo e o mesmo caminho; muda o vocabulário do
+  // pacote (`w:footnote`/`w:endnote`, `footnotes.xml`/`endnotes.xml`, os
+  // estilos) — ver [_NoteVocabulary].
+
+  /// O rPr da chamada/número de nota criada no editor: o estilo do Word e,
+  /// por garantia, o sobrescrito direto (o estilo pode não existir no
+  /// pacote de origem — e então é criado no save, ver [_ensureFootnoteStyles]).
+  static const WpRunProperties _defaultFootnoteMarkProperties =
+      WpRunProperties(styleId: 'FootnoteReference', vertAlign: 'superscript');
+  static const WpRunProperties _defaultEndnoteMarkProperties =
+      WpRunProperties(styleId: 'EndnoteReference', vertAlign: 'superscript');
+
+  static final RegExp _footnoteIdAttr = RegExp(r'w:id="(-?\d+)"');
+
+  Map<String, ({String xml, List<WpBlock> blocks})> _noteSources(
+          bool endnote) =>
+      endnote ? _endnoteSources : _footnoteSources;
+  Map<String, PMNode> _importedNoteDocs(bool endnote) =>
+      endnote ? _importedEndnoteDocs : _importedFootnoteDocs;
+
+  /// Lê `footnotes.xml` (ou `endnotes.xml`) via relacionamento do documento
+  /// principal.
+  void _loadFootnotes(DocxFile docx, {bool endnote = false}) {
+    final vocabulary = _NoteVocabulary.of(endnote);
+    final sources = _noteSources(endnote);
+    sources.clear();
+    _importedNoteDocs(endnote).clear();
+    if (endnote) {
+      _endnotesPart = null;
+    } else {
+      _footnotesPart = null;
+    }
+    final partName = _footnotesPartOf(docx, endnote: endnote);
+    if (partName == null) return;
+    final xml = docx.package.partString(partName);
+    if (xml == null) return;
+    if (endnote) {
+      _endnotesPart = partName;
+    } else {
+      _footnotesPart = partName;
+    }
+    final root = XmlDocument.parse(xml).rootElement;
+    for (final note in root.childElements) {
+      if (note.qname != vocabulary.element) continue;
+      final type = note.getAttribute('w:type');
+      if (type != null && type != 'normal') continue;
+      final id = note.getAttribute('w:id');
+      if (id == null) continue;
+      sources[id] = (
+        xml: note.toXmlString(),
+        blocks: DocxReader.parseStoryBlocks(note),
+      );
+    }
+  }
+
+  static String? _footnotesPartOf(DocxFile docx, {bool endnote = false}) {
+    final rel = docx.package
+        .relationshipsFor(docx.mainPartName)
+        .firstOfType(_NoteVocabulary.of(endnote).relType);
+    return rel == null
+        ? null
+        : docx.package.resolveTarget(docx.mainPartName, rel.target);
+  }
+
+  /// `w:footnoteReference`/`w:endnoteReference` → átomo `footnote` com a
+  /// nota inteira dentro. Null quando a nota não existe no pacote: a
+  /// referência continua opaca (preservada), em vez de virar uma nota vazia.
+  PMNode? _footnoteNodeFor(
+    String referenceXml,
+    WpRunProperties? properties,
+    List<Mark> marks,
+    OfficeCompatibilityReport report, {
+    bool endnote = false,
+  }) {
+    final id = _footnoteIdAttr.firstMatch(referenceXml)?.group(1);
+    if (id == null) return null;
+    final source = _noteSources(endnote)[id];
+    if (source == null) {
+      report.add(
+          endnote ? 'docx-endnote-missing' : 'docx-footnote-missing',
+          'nota $id ausente em ${endnote ? 'endnotes' : 'footnotes'}.xml');
+      return null;
+    }
+    final custom = RegExp(r'w:customMarkFollows="([^"]*)"')
+        .firstMatch(referenceXml)
+        ?.group(1);
+    final doc = _importedNoteDocs(endnote).putIfAbsent(
+        id, () => _footnoteDocOf(id, source.blocks, report, endnote: endnote));
+    return schema.node(
+      officeFootnoteNodeName,
+      {
+        'noteId': endnote ? 'e$id' : id,
+        'noteDoc': doc.toJSON(),
+        'kind': endnote ? officeEndnoteKind : null,
+        'customMark':
+            custom == '1' || custom == 'true' || custom == 'on' ? true : null,
+        'refRun': _runPropertiesToJson(properties),
+        'word': source.xml,
+        'noteSignature': _nodeSignature(doc),
+      },
+      null,
+      marks,
+    );
+  }
+
+  PMNode _footnoteDocOf(
+    String id,
+    List<WpBlock> blocks,
+    OfficeCompatibilityReport report, {
+    bool endnote = false,
+  }) {
+    // A numeração de listas do CORPO não pode avançar por causa de um item
+    // de lista dentro de uma nota.
+    final savedCounter = _counter;
+    _counter = OfficeNumberingCounter(_activeFile!.numbering);
+    final part = endnote ? _endnotesPart! : _footnotesPart!;
+    try {
+      final nodes = <PMNode>[
+        for (var i = 0; i < blocks.length; i++)
+          if (_blockToNode(blocks[i], report, '${endnote ? 'en' : 'fn'}$id-b$i',
+                  fromPart: part)
+              case final node?)
+            node,
+      ];
+      if (nodes.isEmpty) nodes.add(schema.node('paragraph'));
+      return schema.node('doc', null, Fragment.fromArray(nodes));
+    } finally {
+      _counter = savedCounter;
+    }
+  }
+
+  /// `w:footnotePr` (ou `w:endnotePr`) de settings.xml e do sectPr final (o
+  /// da seção vence).
+  static Map<String, dynamic>? _readFootnotePr(DocxFile docx,
+      {bool endnote = false}) {
+    final tag = endnote ? 'w:endnotePr' : 'w:footnotePr';
+    String? format;
+    int? start;
+    void scan(String? xml) {
+      if (xml == null) return;
+      final block = RegExp('<$tag\\b[^>]*>(.*?)</$tag>', dotAll: true)
+          .firstMatch(xml);
+      if (block == null) return;
+      final body = block.group(1)!;
+      final fmt = RegExp(r'<w:numFmt\b[^>]*w:val="([^"]+)"').firstMatch(body);
+      final first = RegExp(r'<w:numStart\b[^>]*w:val="(\d+)"').firstMatch(body);
+      if (fmt != null) format = fmt.group(1);
+      if (first != null) start = int.tryParse(first.group(1)!);
+    }
+
+    final rel = docx.package
+        .relationshipsFor(docx.mainPartName)
+        .firstOfType(RelType.settings);
+    if (rel != null) {
+      scan(docx.package.partString(
+          docx.package.resolveTarget(docx.mainPartName, rel.target)));
+    }
+    scan(docx.document.section?.sourceXml);
+    if (format == null && start == null) return null;
+    return {
+      'format': format ?? (endnote ? 'lowerRoman' : 'decimal'),
+      'start': start ?? 1,
+    };
+  }
+
+  /// A chamada exportada. O rPr original volta quando existia.
+  WpRun _footnoteReferenceRun(PMNode node) {
+    final endnote = officeIsEndnote(node);
+    final id = officeNoteXmlId(node);
+    final custom = node.attrs['customMark'] == true;
+    final qname = endnote ? 'w:endnoteReference' : 'w:footnoteReference';
+    return WpRun(
+      properties: _runPropertiesFromJson(node.attrs['refRun']) ??
+          (endnote
+              ? _defaultEndnoteMarkProperties
+              : _defaultFootnoteMarkProperties),
+      content: [
+        WpPreservedRunContent(
+          qname,
+          '<$qname${custom ? ' w:customMarkFollows="1"' : ''}'
+              ' w:id="${XmlEscape.attribute(id)}"/>',
+        ),
+      ],
+    );
+  }
+
+  /// IDs que as notas do documento NÃO podem usar: separadores e afins do
+  /// `footnotes.xml`/`endnotes.xml` existente.
+  static Set<int> _reservedFootnoteIds(DocxFile docx, {bool endnote = false}) {
+    final partName = _footnotesPartOf(docx, endnote: endnote);
+    final xml = partName == null ? null : docx.package.partString(partName);
+    final reserved = <int>{};
+    if (xml == null) return reserved;
+    final element = _NoteVocabulary.of(endnote).element;
+    for (final note in XmlDocument.parse(xml).rootElement.childElements) {
+      if (note.qname != element) continue;
+      final type = note.getAttribute('w:type');
+      if (type == null || type == 'normal') continue;
+      final id = int.tryParse(note.getAttribute('w:id') ?? '');
+      if (id != null) reserved.add(id);
+    }
+    return reserved;
+  }
+
+  /// IDs inteiros, únicos e fora dos reservados. Uma nota COPIADA (mesmo
+  /// `noteId` duas vezes) ganha um id novo — o OOXML exige uma nota por
+  /// referência. Notas de rodapé e de fim são normalizadas separadamente
+  /// ([endnote]).
+  PMNode _normalizeFootnoteIds(DocxFile docx, PMNode doc,
+      {bool endnote = false}) {
+    final notes = [
+      for (final note in officeFootnotesIn(doc))
+        if (officeIsEndnote(note) == endnote) note,
+    ];
+    if (notes.isEmpty) return doc;
+    final reserved = _reservedFootnoteIds(docx, endnote: endnote);
+    final used = <int>{};
+    var needsFix = false;
+    var next = 1;
+    for (final value in reserved) {
+      if (value >= next) next = value + 1;
+    }
+    for (final note in notes) {
+      final id = int.tryParse(officeNoteXmlId(note));
+      if (id != null && id >= next) next = id + 1;
+    }
+    for (final note in notes) {
+      final id = int.tryParse(officeNoteXmlId(note));
+      if (id == null || id < 1 || reserved.contains(id) || !used.add(id)) {
+        needsFix = true;
+      }
+    }
+    if (!needsFix) return doc;
+    used.clear();
+    final replacements = <int, String>{};
+    doc.descendants((node, pos, parent, index) {
+      if (node.type.name != officeFootnoteNodeName) return true;
+      if (officeIsEndnote(node) != endnote) return false;
+      final id = int.tryParse(officeNoteXmlId(node));
+      if (id == null || id < 1 || reserved.contains(id) || !used.add(id)) {
+        final fresh = next++;
+        used.add(fresh);
+        replacements[pos] = endnote ? 'e$fresh' : '$fresh';
+      }
+      return false;
+    });
+    final tr = Transform(doc);
+    replacements.forEach((pos, id) {
+      final node = tr.doc.nodeAt(pos)!;
+      tr.setNodeMarkup(pos, null, {...node.attrs, 'noteId': id}, node.marks);
+    });
+    return tr.doc;
+  }
+
+  /// Notas de rodapé, notas de fim e comentários.
+  DocxFile _applyFootnotes(
+    DocxFile docx,
+    PMNode doc, {
+    Iterable<String> importedIds = const [],
+    Iterable<String> endnoteIds = const [],
+    Iterable<String> commentIds = const [],
+  }) =>
+      _applyComments(
+        _applyNotes(
+          _applyNotes(docx, doc, importedIds: importedIds),
+          doc,
+          importedIds: endnoteIds,
+          endnote: true,
+        ),
+        doc,
+        importedIds: commentIds,
+      );
+
+  /// Reescreve `footnotes.xml` (ou `endnotes.xml`) a partir dos átomos do
+  /// documento.
+  ///
+  /// Nota intocada (assinatura do `noteDoc` igual à da importação) volta
+  /// com o XML ORIGINAL; nota nova ou editada é serializada do modelo.
+  /// Separadores ficam como estão. Uma nota importada que sumiu do documento
+  /// foi apagada pelo usuário e sai do pacote — texto apagado não pode
+  /// continuar escondido no arquivo.
+  DocxFile _applyNotes(
+    DocxFile docx,
+    PMNode doc, {
+    Iterable<String> importedIds = const [],
+    bool endnote = false,
+  }) {
+    final vocabulary = _NoteVocabulary.of(endnote);
+    final notes = [
+      for (final note in officeFootnotesIn(doc))
+        if (officeIsEndnote(note) == endnote) note,
+    ];
+    var partName = _footnotesPartOf(docx, endnote: endnote);
+    if (notes.isEmpty && partName == null) return docx;
+    final original =
+        partName == null ? null : docx.package.partString(partName);
+
+    final specials = <String>[];
+    final existing = <String, String>{};
+    if (original != null) {
+      for (final note in XmlDocument.parse(original).rootElement.childElements) {
+        if (note.qname != vocabulary.element) continue;
+        final type = note.getAttribute('w:type');
+        final id = note.getAttribute('w:id') ?? '';
+        if (type != null && type != 'normal') {
+          specials.add(note.toXmlString());
+        } else {
+          existing[id] = note.toXmlString();
+        }
+      }
+    }
+
+    // Referências que o modelo não representa (blocos opacos) mantêm as
+    // suas notas.
+    final referencedElsewhere = <String>{};
+    final referencePattern =
+        RegExp('<${vocabulary.reference}\\b[^>]*w:id="(-?\\d+)"');
+    for (final block in docx.document.body) {
+      if (block is! WpPreservedBlock) continue;
+      for (final match in referencePattern.allMatches(block.xml)) {
+        referencedElsewhere.add(match.group(1)!);
+      }
+    }
+    final imported = importedIds.toSet();
+
+    var changed = original == null;
+    if (partName == null) {
+      partName = _createRelatedPart(docx, vocabulary.part, vocabulary.relType);
+      final element = vocabulary.element;
+      specials.addAll([
+        '<$element w:type="separator" w:id="-1"><w:p><w:pPr>'
+            '<w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>'
+            '<w:r><w:separator/></w:r></w:p></$element>',
+        '<$element w:type="continuationSeparator" w:id="0"><w:p><w:pPr>'
+            '<w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>'
+            '<w:r><w:continuationSeparator/></w:r></w:p></$element>',
+      ]);
+    }
+
+    final written = <String>[];
+    final writtenIds = <String>{};
+    var generated = false;
+    final previousPart = _activeWritePart;
+    _activeWritePart = partName;
+    try {
+      for (final note in notes) {
+        final id = officeNoteXmlId(note);
+        if (!writtenIds.add(id)) continue;
+        final content = officeFootnoteContent(note);
+        final word = note.attrs['word'];
+        final unchanged = word is String &&
+            word.startsWith('<${vocabulary.element}') &&
+            note.attrs['noteSignature'] == _nodeSignature(content);
+        if (unchanged) {
+          final xml = word.replaceFirst(_footnoteIdAttr, 'w:id="$id"');
+          if (existing[id] != xml) changed = true;
+          written.add(xml);
+          continue;
+        }
+        changed = true;
+        generated = true;
+        final blocks = [for (final block in content.children) _nodeToBlock(block)];
+        written.add('<${vocabulary.element} w:id="${XmlEscape.attribute(id)}">'
+            '${DocxWriter.serializeBlockGroups(blocks).join()}'
+            '</${vocabulary.element}>');
+      }
+    } finally {
+      _activeWritePart = previousPart;
+    }
+    for (final entry in existing.entries) {
+      if (writtenIds.contains(entry.key)) continue;
+      final keep = referencedElsewhere.contains(entry.key) ||
+          !imported.contains(entry.key);
+      if (keep) {
+        written.add(entry.value);
+      } else {
+        changed = true;
+      }
+    }
+    if (!changed) return docx;
+
+    final root = vocabulary.root;
+    final String prefix;
+    if (original != null && original.contains('<$root')) {
+      final open = original.indexOf('<$root');
+      prefix = original.substring(0, original.indexOf('>', open) + 1);
+    } else {
+      prefix = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+          '<$root '
+          'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+          'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">';
+    }
+    docx.package.setPartString(
+        partName, '$prefix${specials.join()}${written.join()}</$root>');
+    if (generated) _ensureFootnoteStyles(docx, endnote: endnote);
+    return docx;
+  }
+
+  /// "Texto de nota de rodapé" e "Ref. de nota de rodapé" (ou os de nota de
+  /// fim) — os estilos que o Word cria na primeira nota. Sem eles,
+  /// `w:pStyle`/`w:rStyle` apontariam para nada.
+  void _ensureFootnoteStyles(DocxFile docx, {bool endnote = false}) {
+    final rel = docx.package
+        .relationshipsFor(docx.mainPartName)
+        .firstOfType(RelType.styles);
+    if (rel == null) return;
+    final partName = docx.package.resolveTarget(docx.mainPartName, rel.target);
+    final xml = docx.package.partString(partName);
+    if (xml == null || !xml.contains('</w:styles>')) return;
+    final textId = endnote ? 'EndnoteText' : 'FootnoteText';
+    final refId = endnote ? 'EndnoteReference' : 'FootnoteReference';
+    final word = endnote ? 'endnote' : 'footnote';
+    final additions = StringBuffer();
+    if (!xml.contains('w:styleId="$textId"')) {
+      additions.write('<w:style w:type="paragraph" w:styleId="$textId">'
+          '<w:name w:val="$word text"/><w:basedOn w:val="Normal"/>'
+          '<w:uiPriority w:val="99"/><w:unhideWhenUsed/>'
+          '<w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>'
+          '<w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr></w:style>');
+    }
+    if (!xml.contains('w:styleId="$refId"')) {
+      additions.write('<w:style w:type="character" '
+          'w:styleId="$refId">'
+          '<w:name w:val="$word reference"/>'
+          '<w:uiPriority w:val="99"/><w:unhideWhenUsed/>'
+          '<w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>');
+    }
+    if (additions.isEmpty) return;
+    final at = xml.lastIndexOf('</w:styles>');
+    docx.package.setPartString(
+        partName, '${xml.substring(0, at)}$additions${xml.substring(at)}');
+  }
+
+  /// Formato de numeração das notas gravado no snapshot (`w:footnotePr`).
+  static OfficeFootnoteNumbering footnoteNumberingOf(
+          OfficeDocumentSnapshot snapshot) =>
+      OfficeFootnoteNumbering.fromJson(
+          snapshot.resources.settings['footnotePr']);
+
+  /// Formato de numeração das notas de FIM (`w:endnotePr`; romanos
+  /// minúsculos quando o arquivo não declara).
+  static OfficeFootnoteNumbering endnoteNumberingOf(
+          OfficeDocumentSnapshot snapshot) =>
+      OfficeFootnoteNumbering.fromJson(
+          snapshot.resources.settings['endnotePr'],
+          defaultFormat: 'lowerRoman');
+
+  static List<String> _footnoteIdsOf(Map<String, dynamic> sourceMap,
+      {bool endnote = false}) {
+    final raw = sourceMap[endnote ? 'endnoteIds' : 'footnoteIds'];
+    return raw is List ? [for (final id in raw) '$id'] : const [];
+  }
+
+
+  // -- comentários -----------------------------------------------------------
+
+  static const WpRunProperties _commentMarkProperties =
+      WpRunProperties(styleId: 'CommentReference');
+
+  /// Lê `comments.xml` (via relacionamento do documento principal).
+  void _loadComments(DocxFile docx) {
+    _commentSources.clear();
+    _importedCommentDocs.clear();
+    _commentsPart = null;
+    final partName = _commentsPartOf(docx);
+    if (partName == null) return;
+    final xml = docx.package.partString(partName);
+    if (xml == null) return;
+    _commentsPart = partName;
+    final root = XmlDocument.parse(xml).rootElement;
+    for (final comment in root.childElements) {
+      if (comment.qname != 'w:comment') continue;
+      final id = comment.getAttribute('w:id');
+      if (id == null) continue;
+      _commentSources[id] = (
+        xml: comment.toXmlString(),
+        meta: {
+          'author': comment.getAttribute('w:author'),
+          'initials': comment.getAttribute('w:initials'),
+          'date': comment.getAttribute('w:date'),
+        },
+        blocks: DocxReader.parseStoryBlocks(comment),
+      );
+    }
+  }
+
+  static String? _commentsPartOf(DocxFile docx) {
+    final rel = docx.package
+        .relationshipsFor(docx.mainPartName)
+        .firstOfType(RelType.comments);
+    return rel == null
+        ? null
+        : docx.package.resolveTarget(docx.mainPartName, rel.target);
+  }
+
+  /// `w:commentReference` → átomo `comment` com o texto dentro. Null quando
+  /// o comentário não existe no pacote (a referência fica opaca).
+  PMNode? _commentNodeFor(
+    String referenceXml,
+    WpRunProperties? properties,
+    List<Mark> marks,
+    OfficeCompatibilityReport report,
+  ) {
+    final id = _footnoteIdAttr.firstMatch(referenceXml)?.group(1);
+    if (id == null) return null;
+    final source = _commentSources[id];
+    if (source == null) {
+      report.add('docx-comment-missing', 'comentário $id ausente em comments.xml');
+      return null;
+    }
+    final doc = _importedCommentDocs.putIfAbsent(id, () {
+      final savedCounter = _counter;
+      _counter = OfficeNumberingCounter(_activeFile!.numbering);
+      try {
+        final nodes = <PMNode>[
+          for (var i = 0; i < source.blocks.length; i++)
+            if (_blockToNode(source.blocks[i], report, 'cm$id-b$i',
+                    fromPart: _commentsPart!)
+                case final node?)
+              node,
+        ];
+        if (nodes.isEmpty) nodes.add(schema.node('paragraph'));
+        return schema.node('doc', null, Fragment.fromArray(nodes));
+      } finally {
+        _counter = savedCounter;
+      }
+    });
+    return schema.node(
+      officeCommentNodeName,
+      {
+        'commentId': id,
+        'author': source.meta['author'],
+        'initials': source.meta['initials'],
+        'date': source.meta['date'],
+        'noteDoc': doc.toJSON(),
+        'refRun': _runPropertiesToJson(properties),
+        'word': source.xml,
+        'noteSignature': _nodeSignature(doc),
+      },
+      null,
+      marks,
+    );
+  }
+
+  WpRunProperties _annotationRefProperties() {
+    _usedCommentReferenceStyle = true;
+    return _commentMarkProperties;
+  }
+
+  WpRun _commentReferenceRun(PMNode node) {
+    final id = '${node.attrs['commentId'] ?? 0}';
+    final own = _runPropertiesFromJson(node.attrs['refRun']);
+    if (own == null) _usedCommentReferenceStyle = true;
+    return WpRun(
+      properties: own ?? _commentMarkProperties,
+      content: [
+        WpPreservedRunContent('w:commentReference',
+            '<w:commentReference w:id="${XmlEscape.attribute(id)}"/>'),
+      ],
+    );
+  }
+
+  static Set<String> _droppedCommentsOf(
+      PMNode doc, Iterable<String> importedIds) {
+    if (importedIds.isEmpty) return const {};
+    final live = {
+      for (final comment in officeCommentsIn(doc)) '${comment.attrs['commentId']}',
+    };
+    return importedIds.where((id) => !live.contains(id)).toSet();
+  }
+
+  static List<String> _commentIdsOf(Map<String, dynamic> sourceMap) {
+    final raw = sourceMap['commentIds'];
+    return raw is List ? [for (final id in raw) '$id'] : const [];
+  }
+
+  /// Reescreve `comments.xml` a partir dos átomos: comentário intocado volta
+  /// com o XML original; novo ou editado é serializado do modelo (mantendo
+  /// autor, data e o `w14:paraId` que o `commentsExtended.xml` referencia).
+  /// Comentário importado que sumiu foi apagado e sai do pacote, inclusive
+  /// das partes de extensão (respostas/resolvido).
+  DocxFile _applyComments(
+    DocxFile docx,
+    PMNode doc, {
+    Iterable<String> importedIds = const [],
+  }) {
+    final comments = officeCommentsIn(doc);
+    if (_usedCommentReferenceStyle) {
+      _usedCommentReferenceStyle = false;
+      _ensureCommentStyles(docx);
+    }
+    var partName = _commentsPartOf(docx);
+    if (comments.isEmpty && partName == null) return docx;
+    final original =
+        partName == null ? null : docx.package.partString(partName);
+    final existing = <String, String>{};
+    if (original != null) {
+      for (final comment
+          in XmlDocument.parse(original).rootElement.childElements) {
+        if (comment.qname != 'w:comment') continue;
+        existing[comment.getAttribute('w:id') ?? ''] = comment.toXmlString();
+      }
+    }
+    final referencedElsewhere = <String>{};
+    for (final block in docx.document.body) {
+      if (block is! WpPreservedBlock) continue;
+      for (final match in RegExp(r'<w:commentReference\b[^>]*w:id="(-?\d+)"')
+          .allMatches(block.xml)) {
+        referencedElsewhere.add(match.group(1)!);
+      }
+    }
+    final imported = importedIds.toSet();
+    var changed = original == null;
+    partName ??= _createRelatedPart(docx, 'comments', RelType.comments);
+
+    final written = <String>[];
+    final writtenIds = <String>{};
+    final removedParaIds = <String>{};
+    var generated = false;
+    final previousPart = _activeWritePart;
+    _activeWritePart = partName;
+    try {
+      for (final comment in comments) {
+        final id = '${comment.attrs['commentId'] ?? ''}';
+        if (id.isEmpty || !writtenIds.add(id)) continue;
+        final content = officeCommentContent(comment);
+        final word = comment.attrs['word'];
+        if (word is String &&
+            comment.attrs['noteSignature'] == _nodeSignature(content)) {
+          final xml = word.replaceFirst(_footnoteIdAttr, 'w:id="$id"');
+          if (existing[id] != xml) changed = true;
+          written.add(xml);
+          continue;
+        }
+        changed = true;
+        generated = true;
+        written.add(_commentXml(comment, content, id, word as String?));
+      }
+    } finally {
+      _activeWritePart = previousPart;
+    }
+    for (final entry in existing.entries) {
+      if (writtenIds.contains(entry.key)) continue;
+      final keep = referencedElsewhere.contains(entry.key) ||
+          !imported.contains(entry.key);
+      if (keep) {
+        written.add(entry.value);
+      } else {
+        changed = true;
+        for (final match
+            in RegExp(r'w14:paraId="([0-9A-Fa-f]+)"').allMatches(entry.value)) {
+          removedParaIds.add(match.group(1)!);
+        }
+      }
+    }
+    if (!changed) return docx;
+
+    final String prefix;
+    if (original != null && original.contains('<w:comments')) {
+      final open = original.indexOf('<w:comments');
+      prefix = original.substring(0, original.indexOf('>', open) + 1);
+    } else {
+      prefix = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+          '<w:comments '
+          'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+          'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">';
+    }
+    docx.package.setPartString(partName, '$prefix${written.join()}</w:comments>');
+    if (removedParaIds.isNotEmpty) {
+      _dropCommentExtensions(docx, removedParaIds);
+    }
+    if (generated) _ensureCommentStyles(docx);
+    return docx;
+  }
+
+  /// `<w:comment>` serializado do modelo. Um comentário editado conserva o
+  /// `w14:paraId` do último parágrafo original (é a chave das respostas e
+  /// do "resolvido" em `commentsExtended.xml`).
+  String _commentXml(PMNode comment, PMNode content, String id, String? word) {
+    String attr(String name, Object? value) {
+      final text = value == null ? '' : '$value';
+      return text.isEmpty ? '' : ' $name="${XmlEscape.attribute(text)}"';
+    }
+
+    final blocks = [for (final block in content.children) _nodeToBlock(block)];
+    var body = DocxWriter.serializeBlockGroups(blocks).join();
+    if (!body.contains('<w:annotationRef')) {
+      // O Word espera a marca no início do texto do comentário.
+      final open = RegExp(r'<w:p\b[^>]*>(\s*<w:pPr>.*?</w:pPr>)?', dotAll: true)
+          .firstMatch(body);
+      if (open != null) {
+        body = '${body.substring(0, open.end)}'
+            '<w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr>'
+            '<w:annotationRef/></w:r>${body.substring(open.end)}';
+      }
+    }
+    final paraIds = word == null
+        ? const <String>[]
+        : [
+            for (final match in RegExp(r'<w:p\b[^>]*w14:paraId="([0-9A-Fa-f]+)"')
+                .allMatches(word))
+              match.group(1)!,
+          ];
+    if (paraIds.isNotEmpty) {
+      final last = body.lastIndexOf(RegExp(r'<w:p[ >]'));
+      if (last >= 0) {
+        body = '${body.substring(0, last)}<w:p w14:paraId="${paraIds.last}"'
+            '${body.substring(last + 4)}';
+      }
+    }
+    final ns = paraIds.isEmpty
+        ? ''
+        : ' xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"';
+    return '<w:comment w:id="${XmlEscape.attribute(id)}"'
+        '${attr('w:author', comment.attrs['author'] ?? 'Autor')}'
+        '${attr('w:date', comment.attrs['date'])}'
+        '${attr('w:initials', comment.attrs['initials'])}$ns>'
+        '$body</w:comment>';
+  }
+
+  /// Tira de `commentsExtended.xml`/`commentsIds.xml`/`commentsExtensible.xml`
+  /// as entradas dos comentários apagados.
+  void _dropCommentExtensions(DocxFile docx, Set<String> paraIds) {
+    final package = docx.package;
+    final rels = package.relationshipsFor(docx.mainPartName);
+    final durableIds = <String>{};
+    for (final rel in rels.items) {
+      final type = rel.type;
+      if (!type.endsWith('/commentsExtended') &&
+          !type.endsWith('/commentsIds') &&
+          !type.endsWith('/commentsExtensible')) {
+        continue;
+      }
+      final partName = package.resolveTarget(docx.mainPartName, rel.target);
+      var xml = package.partString(partName);
+      if (xml == null) continue;
+      if (type.endsWith('/commentsIds')) {
+        for (final id in paraIds) {
+          final entry = RegExp('<w16cid:commentId\\b[^>]*w16cid:paraId="$id"[^>]*/>')
+              .firstMatch(xml!);
+          if (entry == null) continue;
+          final durable = RegExp(r'w16cid:durableId="([^"]+)"')
+              .firstMatch(entry.group(0)!)
+              ?.group(1);
+          if (durable != null) durableIds.add(durable);
+          xml = xml.replaceFirst(entry.group(0)!, '');
+        }
+      } else if (type.endsWith('/commentsExtended')) {
+        for (final id in paraIds) {
+          xml = xml!.replaceAll(
+              RegExp('<w15:commentEx\\b[^>]*w15:paraId="$id"[^>]*/>'), '');
+        }
+      }
+      package.setPartString(partName, xml!);
+    }
+    if (durableIds.isEmpty) return;
+    for (final rel in rels.items) {
+      if (!rel.type.endsWith('/commentsExtensible')) continue;
+      final partName = package.resolveTarget(docx.mainPartName, rel.target);
+      var xml = package.partString(partName);
+      if (xml == null) continue;
+      for (final id in durableIds) {
+        xml = xml!.replaceAll(
+            RegExp('<w16cex:commentExtensible\\b[^>]*w16cex:durableId="$id"'
+                '[^>]*?(/>|>.*?</w16cex:commentExtensible>)', dotAll: true),
+            '');
+      }
+      package.setPartString(partName, xml!);
+    }
+  }
+
+  /// "Texto de comentário" e "Referência de comentário".
+  void _ensureCommentStyles(DocxFile docx) {
+    final rel = docx.package
+        .relationshipsFor(docx.mainPartName)
+        .firstOfType(RelType.styles);
+    if (rel == null) return;
+    final partName = docx.package.resolveTarget(docx.mainPartName, rel.target);
+    final xml = docx.package.partString(partName);
+    if (xml == null || !xml.contains('</w:styles>')) return;
+    final additions = StringBuffer();
+    if (!xml.contains('w:styleId="CommentText"')) {
+      additions.write('<w:style w:type="paragraph" w:styleId="CommentText">'
+          '<w:name w:val="annotation text"/><w:basedOn w:val="Normal"/>'
+          '<w:uiPriority w:val="99"/><w:unhideWhenUsed/>'
+          '<w:pPr><w:spacing w:line="240" w:lineRule="auto"/></w:pPr>'
+          '<w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr></w:style>');
+    }
+    if (!xml.contains('w:styleId="CommentReference"')) {
+      additions.write('<w:style w:type="character" '
+          'w:styleId="CommentReference">'
+          '<w:name w:val="annotation reference"/>'
+          '<w:uiPriority w:val="99"/><w:semiHidden/><w:unhideWhenUsed/>'
+          '<w:rPr><w:sz w:val="16"/><w:szCs w:val="16"/></w:rPr></w:style>');
+    }
+    if (additions.isEmpty) return;
+    final at = xml.lastIndexOf('</w:styles>');
+    docx.package.setPartString(
+        partName, '${xml.substring(0, at)}$additions${xml.substring(at)}');
   }
 
   // -- corpo -----------------------------------------------------------------
@@ -4787,7 +6403,11 @@ class OfficeDocxCodec {
     if (paragraph.text.isEmpty && markRunProperties != null) {
       rPr = _effectiveRunProperties(rPr, markRunProperties);
     }
-    final size = rPr?.sizeHalfPoints;
+    // Sem `w:sz` em toda a cascata (docDefaults, estilos), o tamanho do
+    // Word é 10 pt — o padrão do OOXML. Cair no padrão do compositor (12 pt)
+    // deixava os modelos antigos da AGU (Normal = Arial sem tamanho) com um
+    // terço de páginas a mais.
+    final size = rPr?.sizeHalfPoints ?? _wordDefaultSizeHalfPoints;
     final spacing = pPr?.spacing;
     final numPr = pPr?.numPr;
     final numberingIndent = numPr?.numId == null || numPr!.numId == 0
@@ -4795,11 +6415,32 @@ class OfficeDocxCodec {
         : _activeFile?.numbering.levelOf(numPr.numId!, numPr.ilvl)?.indent;
     WpIndent? indent = pPr?.indent;
     if (numberingIndent != null) {
-      indent =
-          indent == null ? numberingIndent : numberingIndent.mergedWith(indent);
+      final direct = paragraph.properties;
+      if (direct?.numPr?.numId != null) {
+        // Numeração aplicada DIRETAMENTE no parágrafo: o recuo do nível vence
+        // o do estilo (só o recuo direto vence o do nível) — é o que o Word
+        // faz. Com a precedência invertida, um estilo "Nível 2" com recuo de
+        // 16 cm deixava a lista do TR da SEAD-PI sem largura: uma palavra
+        // por linha, 194 páginas em vez de 31. Numeração herdada do estilo
+        // continua abaixo do recuo do próprio estilo.
+        final styleIndent = _effectiveParagraphProperties(
+          direct!.styleId == null ? null : _styleOnly(direct.styleId!),
+          tableBase:
+              _paragraphPropertiesFromJson(tableText?['paragraph']),
+        )?.indent;
+        var resolved = styleIndent == null
+            ? numberingIndent
+            : styleIndent.mergedWith(numberingIndent);
+        if (direct.indent != null) resolved = resolved.mergedWith(direct.indent!);
+        indent = resolved;
+      } else {
+        indent = indent == null
+            ? numberingIndent
+            : numberingIndent.mergedWith(indent);
+      }
     }
     return {
-      if (size != null) 'sizePt': size / 2.0,
+      'sizePt': size / 2.0,
       if (rPr?.bold != null) 'bold': rPr!.bold,
       if (rPr?.fontAscii != null || rPr?.fontHAnsi != null)
         'family': rPr!.fontAscii ?? rPr.fontHAnsi,
@@ -4836,6 +6477,14 @@ class OfficeDocxCodec {
       if (effectiveStyleId != null) 'wordStyleId': effectiveStyleId,
     };
   }
+
+  /// Propriedades só com o estilo — para resolver a cascata SEM a
+  /// formatação direta.
+  /// `w:sz` implícito do OOXML quando nenhum nível da cascata o define.
+  static const int _wordDefaultSizeHalfPoints = 20;
+
+  WpParagraphProperties _styleOnly(String styleId) =>
+      WpParagraphProperties(styleId: styleId);
 
   WpParagraphProperties? _effectiveParagraphProperties(
       WpParagraphProperties? direct, {WpParagraphProperties? tableBase}) {
@@ -5151,11 +6800,56 @@ class OfficeDocxCodec {
                   'wrapDistBottom': textBox.wrapDistBottomEmu == null
                       ? null
                       : emuToTwips(textBox.wrapDistBottomEmu!),
+                  'positionHRelativeFrom': textBox.positionHRelativeFrom,
+                  'positionVAlign': textBox.positionVAlign,
+                  'shape': textBox.shapePreset,
+                  'shapePath': textBox.customGeometry,
+                  'hasText': textBox.hasText ? null : false,
+                  'rotation':
+                      textBox.rotationDeg == 0 ? null : textBox.rotationDeg,
+                  'flipH': textBox.flipH ? true : null,
+                  'flipV': textBox.flipV ? true : null,
+                  'lineDash': textBox.lineDash,
+                  'headEnd': textBox.headEnd,
+                  'tailEnd': textBox.tailEnd,
+                  'backgroundAlpha': textBox.fillAlpha,
+                  'fontColor': textBox.fontColorHex == null
+                      ? null
+                      : '#${textBox.fontColorHex}',
+                  'verticalAnchor': textBox.verticalAnchor,
+                  'textWarp': textBox.textWarp,
+                  'autoFit': textBox.autoFit ? true : null,
                   'word': textBox.rawXml,
                 },
                 null,
                 marks));
+            // A assinatura da GEOMETRIA como veio do arquivo: é ela que diz
+            // à exportação se a forma foi movida, redimensionada ou
+            // repintada (e só então o XML preservado é operado).
+            final created = inline.removeLast();
+            inline.add(created.type.create(
+              {
+                ...created.attrs,
+                'shapeSourceSignature': officeShapeSignature(created.attrs),
+              },
+              created.content,
+              created.marks,
+            ));
           case WpPreservedRunContent preserved:
+            final footnote = preserved.qname == 'w:footnoteReference'
+                ? _footnoteNodeFor(preserved.xml, run.properties, marks, report)
+                : preserved.qname == 'w:endnoteReference'
+                    ? _footnoteNodeFor(
+                        preserved.xml, run.properties, marks, report,
+                        endnote: true)
+                    : preserved.qname == 'w:commentReference'
+                        ? _commentNodeFor(
+                            preserved.xml, run.properties, marks, report)
+                        : null;
+            if (footnote != null) {
+              inline.add(footnote);
+              continue;
+            }
             if (fromPart != _activeFile?.mainPartName &&
                 OfficeDocxWatermarks.isWatermarkOnlyParagraph(preserved.xml)) continue;
             inline.add(schema.node(
@@ -5393,6 +7087,17 @@ class OfficeDocxCodec {
     if (effective?.color != null && effective!.color != 'auto') {
       marks
           .add(schema.marks['color']!.create({'value': '#${effective.color}'}));
+    }
+    final effects = effective?.textEffectsXml;
+    final effectType = schema.marks['textEffect'];
+    if (effects != null && effectType != null) {
+      marks.add(effectType.create({
+        'value': {
+          'xml': effects,
+          ...?resolveTextEffects(
+              effects, _activeFile?.theme ?? DrawingTheme.office),
+        }
+      }));
     }
     final background =
         _highlightColor(effective?.highlight) ?? effective?.shading?.fill;
@@ -5674,4 +7379,21 @@ class OfficeDocxCodec {
         node,
         ignoreSourceSignature: true,
       );
+}
+
+
+/// O vocabulário OOXML de um tipo de nota.
+final class _NoteVocabulary {
+  const _NoteVocabulary._(this.endnote);
+
+  static _NoteVocabulary of(bool endnote) =>
+      endnote ? const _NoteVocabulary._(true) : const _NoteVocabulary._(false);
+
+  final bool endnote;
+
+  String get element => endnote ? 'w:endnote' : 'w:footnote';
+  String get root => endnote ? 'w:endnotes' : 'w:footnotes';
+  String get reference => endnote ? 'w:endnoteReference' : 'w:footnoteReference';
+  String get relType => endnote ? RelType.endnotes : RelType.footnotes;
+  String get part => endnote ? 'endnotes' : 'footnotes';
 }

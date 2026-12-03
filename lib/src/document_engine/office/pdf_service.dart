@@ -100,12 +100,15 @@ class OfficePdfService {
       baseFontSizePt: baseFontSizePt,
       fonts: fonts,
       // O timbre e a numeração de página fazem parte do documento assinado.
-      headerVariants:
-          OfficeDocxCodec.regionVariantsOf(snapshot.headers, schema),
-      footerVariants:
-          OfficeDocxCodec.regionVariantsOf(snapshot.footers, schema),
+      headerVariants: OfficeDocxCodec.finalSectionRegionVariantsOf(
+          snapshot.headers, schema),
+      footerVariants: OfficeDocxCodec.finalSectionRegionVariantsOf(
+          snapshot.footers, schema),
+      sectionRegions: OfficeDocxCodec.sectionRegionsOf(snapshot, schema),
       titlePage: OfficeDocxCodec.titlePageOf(snapshot),
       evenAndOddHeaders: OfficeDocxCodec.evenAndOddHeadersOf(snapshot),
+      footnoteNumbering: OfficeDocxCodec.footnoteNumberingOf(snapshot),
+      endnoteNumbering: OfficeDocxCodec.endnoteNumberingOf(snapshot),
     ).compose(PMNode.fromJSON(schema, snapshot.body));
     return fromPageGraph(graph);
   }

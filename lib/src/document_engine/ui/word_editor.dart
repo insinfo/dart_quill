@@ -51,11 +51,15 @@ import '../diagnostics/open_document_timing.dart';
 import '../layout/dom_position_map.dart';
 import '../layout/dom_renderer.dart';
 import '../layout/fonts.dart';
+import '../layout/footnotes.dart';
 import '../layout/layout_composer.dart';
 import '../layout/page_graph.dart';
 import '../model/index.dart';
 import '../office/docx_codec.dart';
 import '../office/font_library.dart';
+import '../office/json_document.dart';
+import '../office/template_fields.dart';
+import '../transform/index.dart' show Transform;
 import '../office/style_catalog.dart';
 import '../office/pdf_service.dart';
 import '../office/snapshot.dart';
@@ -70,6 +74,8 @@ import '../view/editor_view.dart';
 import '../view/extension.dart';
 import 'context_menu.dart';
 import 'controller.dart';
+import 'comments.dart';
+import 'footnotes.dart';
 import 'dialogs/link_dialog.dart';
 import 'dialogs/font_dialog.dart';
 import 'find_replace.dart';
@@ -163,6 +169,8 @@ export 'cover_page.dart'
         officeCoverAuthorPlaceholder;
 export 'text_box_insert.dart' show insertTextBox;
 export 'text_box_session.dart' show OfficeTextBoxSession, OfficeTextBoxRef;
+export 'footnotes.dart';
+export 'comments.dart';
 export 'word_options.dart';
 
 class OfficeWordEditor implements OfficeWordController {
@@ -227,6 +235,8 @@ class OfficeWordEditor implements OfficeWordController {
       OfficeHeaderFooterSession(this, onChanged: _refresh);
   late final OfficeTextBoxSession _textBox =
       OfficeTextBoxSession(this, onChanged: _refresh);
+  late final OfficeFootnoteSession _footnote =
+      OfficeFootnoteSession(this, onChanged: _refresh);
   OfficeSelectionQuickbar? _quickbar;
   OfficeContextMenu? _contextMenu;
   DomEventListener? _contextMenuListener;
@@ -276,6 +286,25 @@ class OfficeWordEditor implements OfficeWordController {
   bool _headerFooterFlagsDirty = false;
   bool _titlePage = false;
   bool _evenAndOddHeaders = false;
+
+  /// Cabeçalhos/rodapés POR SEÇÃO. Vazio = o modelo global acima, que é o
+  /// de documentos de uma seção só.
+  List<LayoutSectionRegions> _sectionRegions = const [];
+
+  /// Formato dos números das notas de rodapé (`w:footnotePr` do arquivo).
+  OfficeFootnoteNumbering _footnoteNumbering = const OfficeFootnoteNumbering();
+  OfficeFootnoteNumbering get footnoteNumbering => _footnoteNumbering;
+
+  /// Formato dos números das notas de FIM (`w:endnotePr` do arquivo).
+  OfficeFootnoteNumbering _endnoteNumbering = officeDefaultEndnoteNumbering;
+  @override
+  OfficeFootnoteNumbering get endnoteNumbering => _endnoteNumbering;
+
+  /// Regiões por seção alteradas na sessão (`seção|h|variante` ou
+  /// `seção|f|variante`) e seções cuja "Primeira página diferente" mudou —
+  /// só elas são reescritas no DOCX.
+  final Set<String> _editedSectionRegions = {};
+  final Set<int> _editedSectionTitlePages = {};
   OfficeDocumentSnapshot? _sourceSnapshot;
   Uint8List? _sourceDocxBytes;
   Map<String, dynamic>? _sourceMap;
@@ -318,7 +347,10 @@ class OfficeWordEditor implements OfficeWordController {
 
   @override
   OfficeEditorView get activeView =>
-      _textBox.boxView ?? _headerFooter.regionView ?? _view;
+      _textBox.boxView ??
+      _footnote.noteView ??
+      _headerFooter.regionView ??
+      _view;
   @override
   OfficeHeaderFooterSession get headerFooter => _headerFooter;
 
@@ -326,7 +358,18 @@ class OfficeWordEditor implements OfficeWordController {
   @override
   OfficeTextBoxSession get textBoxSession => _textBox;
   @override
-  bool get titlePage => _titlePage;
+  OfficeFootnoteSession get footnoteSession => _footnote;
+  @override
+  bool get titlePage {
+    if (_sectionRegions.isEmpty) return _titlePage;
+    final section = sectionIndexOfPage(
+            _headerFooter.isActive ? _headerFooter.pageIndex : 0) ??
+        0;
+    return _sectionRegions[section].titlePage;
+  }
+
+  /// Os cabeçalhos/rodapés por seção em vigor (vazio no modelo global).
+  List<LayoutSectionRegions> get sectionRegions => _sectionRegions;
   @override
   bool get evenAndOddHeaders => _evenAndOddHeaders;
   @override
@@ -446,6 +489,10 @@ class OfficeWordEditor implements OfficeWordController {
         if (_footer != null) _footer!,
         ..._headerVariants.values,
         ..._footerVariants.values,
+        for (final section in _sectionRegions) ...[
+          ...section.headers.values,
+          ...section.footers.values,
+        ],
       ],
     );
   }
@@ -511,6 +558,7 @@ class OfficeWordEditor implements OfficeWordController {
   @override
   Uint8List exportPdf() {
     _textBox.flush();
+    _footnote.flush();
     _headerFooter.flush();
     return OfficePdfService(title: documentBaseName, fonts: fontSet)
         .fromPageGraph(_view.pageGraph)
@@ -520,6 +568,7 @@ class OfficeWordEditor implements OfficeWordController {
   @override
   Future<Uint8List> exportPdfAsync({Map<String, int>? timings}) async {
     _textBox.flush();
+    _footnote.flush();
     _headerFooter.flush();
     return (await OfficePdfService(title: documentBaseName, fonts: fontSet)
             .fromPageGraphAsync(
@@ -592,6 +641,7 @@ class OfficeWordEditor implements OfficeWordController {
   @override
   Uint8List exportDocx() {
     _textBox.flush();
+    _footnote.flush();
     final codec = OfficeDocxCodec(schema: _schema);
     final pageSetupOverride = _pageSetupDirty ? _setup : null;
     final sourceBytes = _sourceDocxBytes;
@@ -607,9 +657,10 @@ class OfficeWordEditor implements OfficeWordController {
             _editedRegions(_header, _headerVariants, _editedHeaderVariants),
         footers:
             _editedRegions(_footer, _footerVariants, _editedFooterVariants),
-        titlePage: _headerFooterFlagsDirty ? _titlePage : null,
+        titlePage: _exportTitlePage,
         evenAndOddHeaders: _headerFooterFlagsDirty ? _evenAndOddHeaders : null,
         styleCatalog: _styleCatalog,
+        sectionRegions: _sectionRegionEdits(),
       );
     }
     final source = _sourceSnapshot;
@@ -623,7 +674,8 @@ class OfficeWordEditor implements OfficeWordController {
                 _footer ?? _regionOf(options.footerText), _footerVariants),
             titlePage: _titlePage,
             evenAndOddHeaders: _evenAndOddHeaders,
-            styleCatalog: _styleCatalog)
+            styleCatalog: _styleCatalog,
+            sectionRegions: _sectionRegionEdits())
         : codec.exportEdited(
             source,
             _view.state.doc,
@@ -633,16 +685,58 @@ class OfficeWordEditor implements OfficeWordController {
                 _editedRegions(_header, _headerVariants, _editedHeaderVariants),
             footers:
                 _editedRegions(_footer, _footerVariants, _editedFooterVariants),
-            titlePage: _headerFooterFlagsDirty ? _titlePage : null,
+            titlePage: _exportTitlePage,
             evenAndOddHeaders:
                 _headerFooterFlagsDirty ? _evenAndOddHeaders : null,
             styleCatalog: _styleCatalog,
+            sectionRegions: _sectionRegionEdits(),
           );
+  }
+
+  /// `w:titlePg` global só vale no modelo global; por seção, cada seção
+  /// grava o seu em [_sectionRegionEdits].
+  bool? get _exportTitlePage => _sectionRegions.isNotEmpty
+      ? null
+      : (_headerFooterFlagsDirty ? _titlePage : null);
+
+  /// As edições por seção desta sessão, no formato do exportador.
+  Map<int, OfficeSectionRegionEdits> _sectionRegionEdits() {
+    if (_sectionRegions.isEmpty) return const {};
+    final headers = <int, Map<String, PMNode?>>{};
+    final footers = <int, Map<String, PMNode?>>{};
+    for (final key in _editedSectionRegions) {
+      final parts = key.split('|');
+      final section = int.parse(parts[0]);
+      if (section >= _sectionRegions.length) continue;
+      final isHeader = parts[1] == 'h';
+      final variant = parts[2];
+      final own = isHeader
+          ? _sectionRegions[section].headers
+          : _sectionRegions[section].footers;
+      (isHeader ? headers : footers).putIfAbsent(section, () => {})[variant] =
+          own[variant];
+    }
+    return {
+      for (final section in {
+        ...headers.keys,
+        ...footers.keys,
+        ..._editedSectionTitlePages
+      })
+        if (section < _sectionRegions.length)
+          section: OfficeSectionRegionEdits(
+            headers: headers[section] ?? const {},
+            footers: footers[section] ?? const {},
+            titlePage: _editedSectionTitlePages.contains(section)
+                ? _sectionRegions[section].titlePage
+                : null,
+          ),
+    };
   }
 
   @override
   Future<Uint8List> exportDocxAsync({Map<String, int>? timings}) async {
     _textBox.flush();
+    _footnote.flush();
     final sourceBytes = _sourceDocxBytes;
     final sourceMap = _sourceMap;
     if (sourceBytes != null && sourceMap != null) {
@@ -656,13 +750,182 @@ class OfficeWordEditor implements OfficeWordController {
             _editedRegions(_header, _headerVariants, _editedHeaderVariants),
         footers:
             _editedRegions(_footer, _footerVariants, _editedFooterVariants),
-        titlePage: _headerFooterFlagsDirty ? _titlePage : null,
+        titlePage: _exportTitlePage,
         evenAndOddHeaders: _headerFooterFlagsDirty ? _evenAndOddHeaders : null,
         styleCatalog: _styleCatalog,
         timings: timings,
+        sectionRegions: _sectionRegionEdits(),
       );
     }
     return exportDocx();
+  }
+
+  /// O documento atual como snapshot persistível — autocontido, com todas as
+  /// partes do pacote, pronto para [officeSnapshotToJson].
+  ///
+  /// Passa pelo MESMO caminho do Save DOCX (o writer preservador), e por
+  /// isso o JSON nunca diverge do arquivo que o usuário baixaria: cabeçalhos,
+  /// seções, estilos e partes não modeladas entram exatamente como no
+  /// `.docx`.
+  Future<OfficeDocumentSnapshot> exportSnapshot() async {
+    final bytes = await exportDocxAsync();
+    final imported = await OfficeDocxCodec(schema: _schema).importAsync(
+      bytes,
+      documentId: _documentBaseName,
+    );
+    return imported.snapshot;
+  }
+
+  /// O documento atual em JSON, com binários embutidos (base64) ou
+  /// separados (referências + [OfficeJsonDocument.assets]).
+  Future<OfficeJsonDocument> exportJson({
+    OfficeJsonAssetMode mode = OfficeJsonAssetMode.embedded,
+  }) async =>
+      officeSnapshotToJson(await exportSnapshot(), mode: mode);
+
+  /// Abre um snapshot persistido (de [exportSnapshot] ou do importador DOCX)
+  /// como documento novo, com seções, regiões e estilos.
+  void openSnapshot(OfficeDocumentSnapshot snapshot, {String? fileName}) {
+    final document = PMNode.fromJSON(_schema, snapshot.body);
+    final headerVariants =
+        OfficeDocxCodec.finalSectionRegionVariantsOf(snapshot.headers, _schema);
+    final footerVariants =
+        OfficeDocxCodec.finalSectionRegionVariantsOf(snapshot.footers, _schema);
+    final emptyRegion = _schema.node('doc', null,
+        Fragment.from([_schema.node('paragraph', null, Fragment.empty)]));
+    openDocument(
+      document,
+      setup: OfficeDocxCodec.pageSetupOf(snapshot),
+      sections: OfficeDocxCodec.pageSetupsOf(snapshot),
+      header: headerVariants['default'] ?? emptyRegion,
+      footer: footerVariants['default'] ?? emptyRegion,
+      headerVariants: headerVariants,
+      footerVariants: footerVariants,
+      titlePage: OfficeDocxCodec.titlePageOf(snapshot),
+      evenAndOddHeaders: OfficeDocxCodec.evenAndOddHeadersOf(snapshot),
+      sourceSnapshot: snapshot,
+      sourceFileName: fileName ?? '${snapshot.documentId}.docx',
+      sectionRegions: OfficeDocxCodec.sectionRegionsOf(snapshot, _schema),
+    );
+  }
+
+  /// Abre um JSON salvo por [exportJson]. No modo separado, [loadAsset]
+  /// busca cada binário referenciado (uma vez por id).
+  Future<void> openJson(
+    Object json, {
+    OfficeJsonAssetLoader? loadAsset,
+    Map<String, Uint8List> assets = const {},
+    String? fileName,
+  }) async {
+    final snapshot = loadAsset == null
+        ? officeSnapshotFromJson(json, assets: assets)
+        : await officeSnapshotFromJsonAsync(json, loadAsset: loadAsset);
+    openSnapshot(snapshot, fileName: fileName);
+  }
+
+  /// Os nomes das lacunas de modelo (`{{orgao}}`, `MERGEFIELD`) no corpo e
+  /// em todos os cabeçalhos/rodapés, na ordem do documento.
+  List<String> templateFieldNames({
+    OfficeTemplateSyntax syntax = OfficeTemplateSyntax.braces,
+  }) =>
+      officeTemplateFieldNames(
+        _view.state.doc,
+        extra: [
+          ..._allRegions(_header, _headerVariants).values,
+          ..._allRegions(_footer, _footerVariants).values,
+          for (final section in _sectionRegions) ...[
+            ...section.headers.values,
+            ...section.footers.values,
+          ],
+        ],
+        syntax: syntax,
+      );
+
+  /// Preenche as lacunas do corpo (UMA transação — um Ctrl+Z desfaz tudo) e
+  /// das regiões. Devolve quantas lacunas foram preenchidas.
+  int fillTemplateFields(
+    Map<String, String> values, {
+    OfficeTemplateSyntax syntax = OfficeTemplateSyntax.braces,
+    OfficeTemplateMissing missing = OfficeTemplateMissing.keep,
+  }) {
+    if (_disposed) return 0;
+    _textBox.flush();
+    _footnote.flush();
+    if (missing == OfficeTemplateMissing.error) {
+      // Valida TUDO antes de tocar em qualquer raiz: um erro no rodapé não
+      // pode deixar o corpo preenchido pela metade.
+      final names = templateFieldNames(syntax: syntax).toSet();
+      final absent = names.difference(values.keys.toSet());
+      if (absent.isNotEmpty) throw OfficeTemplateMissingValues(absent);
+    }
+    final tr = _view.state.tr;
+    var filled =
+        officeFillTemplateInto(tr, values, syntax: syntax, missing: missing);
+    if (tr.docChanged) _view.dispatch(tr);
+    var regionsChanged = false;
+    for (var section = 0; section < _sectionRegions.length; section++) {
+      for (final isHeader in const [true, false]) {
+        final own = isHeader
+            ? _sectionRegions[section].headers
+            : _sectionRegions[section].footers;
+        for (final entry in own.entries) {
+          final regionTr = Transform(entry.value);
+          final count = officeFillTemplateInto(regionTr, values,
+              syntax: syntax, missing: missing);
+          if (count == 0) continue;
+          filled += count;
+          regionsChanged = true;
+          setRegionDocument(
+            OfficeRegionRef(
+              isHeader: isHeader,
+              variant: entry.key,
+              doc: entry.value,
+              section: section,
+            ),
+            regionTr.doc,
+          );
+        }
+      }
+    }
+    for (final isHeader in _sectionRegions.isEmpty
+        ? const [true, false]
+        : const <bool>[]) {
+      final regions = isHeader
+          ? _allRegions(_header, _headerVariants)
+          : _allRegions(_footer, _footerVariants);
+      final hasVariants =
+          (isHeader ? _headerVariants : _footerVariants).isNotEmpty;
+      for (final entry in regions.entries) {
+        final regionTr = Transform(entry.value);
+        final count = officeFillTemplateInto(regionTr, values,
+            syntax: syntax, missing: missing);
+        if (count == 0) continue;
+        filled += count;
+        regionsChanged = true;
+        setRegionDocument(
+          OfficeRegionRef(
+            isHeader: isHeader,
+            variant: hasVariants ? entry.key : null,
+            doc: entry.value,
+          ),
+          regionTr.doc,
+        );
+      }
+    }
+    if (regionsChanged) _remountPreservingState();
+    return filled;
+  }
+
+  /// Insere o marcador de uma lacuna (`{{nome}}`) na seleção atual.
+  void insertTemplateField(
+    String name, {
+    OfficeTemplateSyntax syntax = OfficeTemplateSyntax.braces,
+  }) {
+    if (_disposed) return;
+    final view = activeView;
+    final state = view.state;
+    view.dispatch(state.tr.insertText(
+        syntax.marker(name), state.selection.from, state.selection.to));
   }
 
   /// As regiões editadas na sessão, por chave de variante, para a
@@ -796,6 +1059,7 @@ class OfficeWordEditor implements OfficeWordController {
     _view.setProjectionScale(96 / 72 * _zoom);
     _headerFooter.regionView?.setProjectionScale(96 / 72 * _zoom);
     _textBox.boxView?.setProjectionScale(96 / 72 * _zoom);
+    _footnote.noteView?.setProjectionScale(96 / 72 * _zoom);
     _refresh();
   }
 
@@ -875,6 +1139,9 @@ class OfficeWordEditor implements OfficeWordController {
 
   @override
   OfficeRegionRef regionForPage(int pageIndex, {required bool isHeader}) {
+    if (_sectionRegions.isNotEmpty) {
+      return _sectionRegionRefForPage(pageIndex, isHeader: isHeader);
+    }
     final variants = isHeader ? _headerVariants : _footerVariants;
     // A ordem tem de ser a MESMA de `LayoutComposer._regionForPage`: se a UI
     // resolvesse a variante por outra regra, o usuário editaria um cabeçalho
@@ -900,10 +1167,146 @@ class OfficeWordEditor implements OfficeWordController {
     );
   }
 
+  /// A variante que a página mostra no modo por seção — a MESMA regra de
+  /// `LayoutComposer._sectionRegionForPage`.
+  String _sectionVariantForPage(int pageIndex, int section) {
+    final pages = _view.pageGraph.pages;
+    var firstOfSection = pageIndex;
+    for (final page in pages) {
+      if (page.sectionIndex == section) {
+        firstOfSection = page.index;
+        break;
+      }
+    }
+    if (_sectionRegions[section].titlePage && pageIndex == firstOfSection) {
+      return 'first';
+    }
+    if (_evenAndOddHeaders && (pageIndex + 1).isEven) return 'even';
+    return 'default';
+  }
+
+  OfficeRegionRef _sectionRegionRefForPage(int pageIndex,
+      {required bool isHeader}) {
+    final section = sectionIndexOfPage(pageIndex) ?? 0;
+    final variant = _sectionVariantForPage(pageIndex, section);
+    final owner = officeSectionRegionOwner(_sectionRegions, section, variant,
+        isHeader: isHeader);
+    if (owner == null) {
+      // Ninguém define a variante: a edição cria a região NA seção da
+      // página (no Word, digitar num cabeçalho vazio da seção 3 não muda as
+      // seções 1 e 2).
+      return OfficeRegionRef(
+        isHeader: isHeader,
+        variant: variant,
+        doc: _schema.node(
+            'doc', null, Fragment.from([_schema.node('paragraph', null)])),
+        section: section,
+      );
+    }
+    final own = isHeader
+        ? _sectionRegions[owner].headers
+        : _sectionRegions[owner].footers;
+    return OfficeRegionRef(
+      isHeader: isHeader,
+      variant: variant,
+      doc: own[variant],
+      section: owner,
+    );
+  }
+
+  @override
+  int? sectionIndexOfPage(int pageIndex) {
+    if (_sectionRegions.isEmpty || !_viewReady) return null;
+    final pages = _view.pageGraph.pages;
+    if (pages.isEmpty) return 0;
+    final page = pages[pageIndex.clamp(0, pages.length - 1)];
+    return page.sectionIndex.clamp(0, _sectionRegions.length - 1);
+  }
+
+  @override
+  bool isRegionLinkedToPrevious(int pageIndex, {required bool isHeader}) {
+    final section = sectionIndexOfPage(pageIndex);
+    if (section == null || section == 0) return false;
+    final variant = _sectionVariantForPage(pageIndex, section);
+    final own = isHeader
+        ? _sectionRegions[section].headers
+        : _sectionRegions[section].footers;
+    return !own.containsKey(variant);
+  }
+
+  @override
+  void setRegionLinkedToPrevious(int pageIndex,
+      {required bool isHeader, required bool linked}) {
+    if (_disposed) return;
+    final section = sectionIndexOfPage(pageIndex);
+    if (section == null || section == 0) return;
+    if (isRegionLinkedToPrevious(pageIndex, isHeader: isHeader) == linked) {
+      return;
+    }
+    final variant = _sectionVariantForPage(pageIndex, section);
+    final wasActive = _headerFooter.isActive;
+    final wasHeader = _headerFooter.isHeader;
+    _textBox.flush();
+    _footnote.flush();
+    if (wasActive) _headerFooter.exit();
+    final current = _sectionRegions[section];
+    final own = Map<String, PMNode>.of(
+        isHeader ? current.headers : current.footers);
+    if (linked) {
+      own.remove(variant);
+    } else {
+      // Desvincular COPIA o que a seção herdava: o usuário parte do mesmo
+      // cabeçalho e só então o altera — exatamente o que o Word faz.
+      final inherited = officeResolveSectionRegion(
+          _sectionRegions, section - 1, variant,
+          isHeader: isHeader);
+      own[variant] = inherited ??
+          _schema.node(
+              'doc', null, Fragment.from([_schema.node('paragraph', null)]));
+    }
+    _replaceSectionRegions(
+        section,
+        isHeader
+            ? current.copyWith(headers: Map.unmodifiable(own))
+            : current.copyWith(footers: Map.unmodifiable(own)));
+    _editedSectionRegions.add('$section|${isHeader ? 'h' : 'f'}|$variant');
+    _renderedPageBreakHintsValid = false;
+    _markDirty();
+    _remountPreservingState();
+    if (wasActive) _headerFooter.enter(header: wasHeader, pageIndex: pageIndex);
+  }
+
+  void _replaceSectionRegions(int section, LayoutSectionRegions value) {
+    _sectionRegions = List.unmodifiable([
+      for (var i = 0; i < _sectionRegions.length; i++)
+        i == section ? value : _sectionRegions[i],
+    ]);
+  }
+
   @override
   void setRegionDocument(OfficeRegionRef ref, PMNode doc,
       {bool recompose = false}) {
     if (_disposed) return;
+    final targetSection = ref.section;
+    if (targetSection != null &&
+        targetSection < _sectionRegions.length &&
+        ref.variant != null) {
+      final current = _sectionRegions[targetSection];
+      final own = Map<String, PMNode>.of(
+          ref.isHeader ? current.headers : current.footers);
+      own[ref.variant!] = doc;
+      _replaceSectionRegions(
+          targetSection,
+          ref.isHeader
+              ? current.copyWith(headers: Map.unmodifiable(own))
+              : current.copyWith(footers: Map.unmodifiable(own)));
+      _editedSectionRegions
+          .add('$targetSection|${ref.isHeader ? 'h' : 'f'}|${ref.variant}');
+      _renderedPageBreakHintsValid = false;
+      _markDirty();
+      if (recompose) _remountPreservingState();
+      return;
+    }
     final variant = ref.variant;
     (ref.isHeader ? _editedHeaderVariants : _editedFooterVariants)
         .add(variant ?? 'default');
@@ -939,6 +1342,31 @@ class OfficeWordEditor implements OfficeWordController {
   @override
   void setHeaderFooterFlags({bool? titlePage, bool? evenAndOddHeaders}) {
     if (_disposed) return;
+    if (_sectionRegions.isNotEmpty && titlePage != null) {
+      // "Primeira Página Diferente" é da SEÇÃO da página em edição.
+      final section = sectionIndexOfPage(
+              _headerFooter.isActive ? _headerFooter.pageIndex : 0) ??
+          0;
+      if (_sectionRegions[section].titlePage != titlePage) {
+        final wasActive = _headerFooter.isActive;
+        final wasHeader = _headerFooter.isHeader;
+        final pageIndex = _headerFooter.pageIndex;
+        _textBox.flush();
+        _footnote.flush();
+        if (wasActive) _headerFooter.exit();
+        _replaceSectionRegions(section,
+            _sectionRegions[section].copyWith(titlePage: titlePage));
+        _editedSectionTitlePages.add(section);
+        _renderedPageBreakHintsValid = false;
+        _markDirty();
+        _remountPreservingState();
+        if (wasActive) {
+          _headerFooter.enter(header: wasHeader, pageIndex: pageIndex);
+        }
+      }
+      if (evenAndOddHeaders == null) return;
+      titlePage = null;
+    }
     if ((titlePage == null || titlePage == _titlePage) &&
         (evenAndOddHeaders == null || evenAndOddHeaders == _evenAndOddHeaders))
       return;
@@ -946,6 +1374,7 @@ class OfficeWordEditor implements OfficeWordController {
     final wasHeader = _headerFooter.isHeader;
     final pageIndex = _headerFooter.pageIndex;
     _textBox.flush();
+    _footnote.flush();
     if (wasActive) _headerFooter.exit();
     _recordPageSettings(_pageSettings.copyWith(
         titlePage: titlePage,
@@ -1016,6 +1445,8 @@ class OfficeWordEditor implements OfficeWordController {
     Map<String, dynamic>? sourceMap,
     String? sourceFileName,
     OfficeStyleCatalog? styleCatalog,
+    List<LayoutSectionRegions>? sectionRegions,
+    OfficeFootnoteNumbering? footnoteNumbering,
   }) {
     if (_disposed) return;
     ribbon_actions.stopHighlightPainter(this);
@@ -1026,6 +1457,7 @@ class OfficeWordEditor implements OfficeWordController {
     // sessão viva editaria uma região que não existe mais.
     _headerFooter.dispose();
     _textBox.dispose();
+    _footnote.dispose();
     _bodyEditable = true;
     host.classes.remove('dq-office-app-hf');
     // Só um novo DOCX inicia outro ciclo de validade. Abrir Delta ou outro
@@ -1058,6 +1490,27 @@ class OfficeWordEditor implements OfficeWordController {
             (key, value) => MapEntry(key, officeIdentifyTextBoxes(value))));
     _titlePage = titlePage;
     _evenAndOddHeaders = evenAndOddHeaders;
+    Map<String, PMNode> identified(Map<String, PMNode> regions) =>
+        Map<String, PMNode>.unmodifiable(regions.map(
+            (key, value) => MapEntry(key, officeIdentifyTextBoxes(value))));
+    _sectionRegions = sectionRegions == null || sectionRegions.length < 2
+        ? const []
+        : List<LayoutSectionRegions>.unmodifiable([
+            for (final section in sectionRegions)
+              section.copyWith(
+                headers: identified(section.headers),
+                footers: identified(section.footers),
+              ),
+          ]);
+    _editedSectionRegions.clear();
+    _editedSectionTitlePages.clear();
+    _footnoteNumbering = footnoteNumbering ??
+        (sourceSnapshot == null
+            ? const OfficeFootnoteNumbering()
+            : OfficeDocxCodec.footnoteNumberingOf(sourceSnapshot));
+    _endnoteNumbering = sourceSnapshot == null
+        ? officeDefaultEndnoteNumbering
+        : OfficeDocxCodec.endnoteNumberingOf(sourceSnapshot);
     _sourceSnapshot = sourceSnapshot;
     _sourceDocxBytes =
         sourceDocxBytes == null ? null : Uint8List.fromList(sourceDocxBytes);
@@ -1114,6 +1567,8 @@ class OfficeWordEditor implements OfficeWordController {
     bool evenAndOddHeaders = false,
     bool honorRenderedPageBreaks = true,
     Map<String, int>? timings,
+    List<LayoutSectionRegions> sectionRegions = const [],
+    OfficeFootnoteNumbering footnoteNumbering = const OfficeFootnoteNumbering(),
   }) async {
     if (_disposed) return 0;
     // A new import replaces the prior table working set. Measurements remain
@@ -1129,6 +1584,8 @@ class OfficeWordEditor implements OfficeWordController {
       footerVariants: footerVariants,
       titlePage: titlePage,
       evenAndOddHeaders: evenAndOddHeaders,
+      sectionRegions: sectionRegions,
+      footnoteNumbering: footnoteNumbering,
       fonts: fontSet,
       measurementCache: _layoutMeasurementCache,
       tableCache: _layoutTableCache,
@@ -1140,6 +1597,10 @@ class OfficeWordEditor implements OfficeWordController {
       if (footer != null) footer,
       ...headerVariants.values,
       ...footerVariants.values,
+      for (final section in sectionRegions) ...[
+        ...section.headers.values,
+        ...section.footers.values,
+      ],
     ]);
     final tableTimings = <String, int>{};
     final tableYields = await composer.prewarmTableLayoutsAsync(
@@ -1224,6 +1685,7 @@ class OfficeWordEditor implements OfficeWordController {
       // antes da região fazia o deslocamento da rolagem entrar duas vezes.
       _headerFooter.reposition();
       _textBox.reposition();
+      _footnote.reposition();
       _restoreRegionAfterPagination();
       _objectAdorner.refresh();
       _tableAdorner.refresh();
@@ -1243,6 +1705,7 @@ class OfficeWordEditor implements OfficeWordController {
       // sai), então o gesto continua não valendo para ribbon e réguas.
       host.addEventListener('dblclick', _handleDoubleClick);
       host.addEventListener('pointerdown', _textBox.handlePointerDown);
+      host.addEventListener('pointerdown', _footnote.handlePointerDown);
     }
 
     if (options.mode != OfficeWordMode.view) {
@@ -1345,6 +1808,7 @@ class OfficeWordEditor implements OfficeWordController {
           _ribbon?.refreshLayout();
           _headerFooter.reposition();
           _textBox.reposition();
+          _footnote.reposition();
           _restoreRegionAfterPagination();
           _objectAdorner.refresh();
           _tableAdorner.refresh();
@@ -1384,6 +1848,10 @@ class OfficeWordEditor implements OfficeWordController {
         footerVariants: _footerVariants,
         titlePage: _titlePage,
         evenAndOddHeaders: _evenAndOddHeaders,
+        sectionRegions: _sectionRegions,
+        footnoteNumbering: _footnoteNumbering,
+        endnoteNumbering: _endnoteNumbering,
+        showComments: true,
         fonts: fontSet,
         measurementCache: _layoutMeasurementCache,
         tableCache: _layoutTableCache,
@@ -1411,7 +1879,10 @@ class OfficeWordEditor implements OfficeWordController {
       _view.pinDocumentPosition(_headerFooter.bodyAnchor);
     }
     documentHistory.resolveWithoutActivation = (root, redo) {
-      if (root != 'body' || (!_headerFooter.isActive && !_textBox.isActive)) {
+      if (root != 'body' ||
+          (!_headerFooter.isActive &&
+              !_textBox.isActive &&
+              !_footnote.isActive)) {
         return null;
       }
       // Ler a transação inversa não a aplica. Eventos mistos (por exemplo,
@@ -1426,11 +1897,13 @@ class OfficeWordEditor implements OfficeWordController {
     };
     documentHistory.afterRun = () {
       _textBox.flush(focus: false);
+      _footnote.flush(focus: false);
       activeView.focus();
       _revealHistorySelection();
     };
     documentHistory.attach(_view, 'body', activate: () {
       _textBox.exit();
+      _footnote.exit();
       _headerFooter.exit();
       return _view;
     });
@@ -1459,6 +1932,7 @@ class OfficeWordEditor implements OfficeWordController {
     if (_viewReady && !_mountingView && _headerFooter.isActive) {
       _headerFooter.reposition();
       _textBox.reposition();
+      _footnote.reposition();
       _restoreRegionAfterPagination();
       officeTableBorderPen(this).refresh();
       _hRuler?.positionMarkers();
@@ -1578,6 +2052,7 @@ class OfficeWordEditor implements OfficeWordController {
     _canvas.scrollTop = (_canvas.scrollTop + delta).round().clamp(0, 1 << 30);
     _headerFooter.reposition();
     _textBox.reposition();
+    _footnote.reposition();
     _restoreRegionAfterPagination();
   }
 
@@ -1616,6 +2091,43 @@ class OfficeWordEditor implements OfficeWordController {
       event.stopPropagation();
       ribbon_actions.cycleCase(this);
       return;
+    }
+    // Ctrl+Alt+F: Inserir Nota de Rodapé (o atalho do Word). No macOS o
+    // Option transforma a tecla em "ƒ"; o keyCode continua sendo o do F.
+    if ((event.ctrlKey || event.metaKey) && event.altKey && !event.shiftKey &&
+        (event.key.toLowerCase() == 'f' || event.key == 'ƒ' ||
+            event.keyCode == 70) &&
+        _insideProjection(event) &&
+        options.mode != OfficeWordMode.view) {
+      if (officeInsertFootnote(this) != null) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+    }
+    // Ctrl+Alt+M: Novo Comentário. No macOS o Option produz "µ".
+    if ((event.ctrlKey || event.metaKey) && event.altKey && !event.shiftKey &&
+        (event.key.toLowerCase() == 'm' || event.key == 'µ' ||
+            event.keyCode == 77) &&
+        _insideProjection(event) &&
+        options.mode != OfficeWordMode.view) {
+      if (officeInsertComment(this) != null) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+    }
+    // Ctrl+Alt+D: Inserir Nota de Fim. No macOS o Option produz "∂".
+    if ((event.ctrlKey || event.metaKey) && event.altKey && !event.shiftKey &&
+        (event.key.toLowerCase() == 'd' || event.key == '∂' ||
+            event.keyCode == 68) &&
+        _insideProjection(event) &&
+        options.mode != OfficeWordMode.view) {
+      if (officeInsertEndnote(this) != null) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
     }
     if (event.key == 'F9' && !event.ctrlKey && !event.metaKey && !event.altKey &&
         !event.shiftKey && _insideProjection(event) &&
@@ -1676,6 +2188,10 @@ class OfficeWordEditor implements OfficeWordController {
     // A CAIXA vem antes: uma caixa desenhada sobre a faixa do cabeçalho é
     // clicada por cima dele, e é nela que o duplo clique cai no Word.
     if (_textBox.handleDoubleClick(event)) {
+      event.preventDefault();
+      return;
+    }
+    if (_footnote.handleDoubleClick(event)) {
       event.preventDefault();
       return;
     }
@@ -1769,6 +2285,7 @@ class OfficeWordEditor implements OfficeWordController {
       _canvas,
       _headerFooter.regionView?.host,
       _textBox.boxView?.host,
+      _footnote.noteView?.host,
     ]) {
       if (root == null) continue;
       DomNode? current = target;
@@ -1886,6 +2403,8 @@ class OfficeWordEditor implements OfficeWordController {
     // ela reacompanha a página exatamente como os adornos.
     _headerFooter.reposition();
     _textBox.reposition();
+    _footnote.reposition();
+    officeCommentsPaneRefresh(this);
     _restoreRegionAfterPagination();
     officeTableBorderPen(this).refresh();
     _hRuler?.positionMarkers();
@@ -1941,6 +2460,7 @@ class OfficeWordEditor implements OfficeWordController {
     _tableAdorner.clear();
     _headerFooter.dispose();
     _textBox.dispose();
+    _footnote.dispose();
     _ribbon?.dispose();
     _overlay.dispose();
     _view.dispose();

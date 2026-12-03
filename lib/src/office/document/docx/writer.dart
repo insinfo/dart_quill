@@ -276,6 +276,8 @@ class DocxWriter {
     _writeOnOff(buffer, 'w:keepNext', pPr.keepNext);
     _writeOnOff(buffer, 'w:keepLines', pPr.keepLines);
     _writeOnOff(buffer, 'w:pageBreakBefore', pPr.pageBreakBefore);
+    // CT_PPr: framePr entre pageBreakBefore e widowControl.
+    if (pPr.framePr != null) buffer.write(pPr.framePr!.toXml());
     _writeOnOff(buffer, 'w:widowControl', pPr.widowControl);
     final numPr = pPr.numPr;
     if (numPr != null) {
@@ -403,6 +405,9 @@ class DocxWriter {
     if (rPr.vertAlign != null) {
       buffer.write('<w:vertAlign w:val="${rPr.vertAlign}"/>');
     }
+    // Os efeitos `w14` vêm DEPOIS de todo o rPr do schema de 2006: o Word
+    // os lê como extensão e recusa a ordem inversa.
+    if (rPr.textEffectsXml != null) buffer.write(rPr.textEffectsXml);
     final content = buffer.toString();
     return content.isEmpty ? '' : '<w:rPr>$content</w:rPr>';
   }

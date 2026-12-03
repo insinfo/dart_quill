@@ -26,6 +26,14 @@ class RelType {
       'http://schemas.openxmlformats.org/officeDocument/2006/relationships/header';
   static const footer =
       'http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer';
+  static const footnotes =
+      'http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes';
+  static const endnotes =
+      'http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes';
+  static const comments =
+      'http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments';
+  static const commentsExtended =
+      'http://schemas.microsoft.com/office/2011/relationships/commentsExtended';
   static const image =
       'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image';
   static const hyperlink =

@@ -25,3 +25,6 @@ resources/
 # reprodutibilidade nenhuma. O oráculo versionado é o PDF que o Word exporta
 # em resources/word_reference/.
 doc/referencias-ui/
+
+# macOS
+.DS_Store

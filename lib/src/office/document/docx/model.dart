@@ -1,4 +1,5 @@
 import '../../ce_xml.dart';
+import 'drawing_ml.dart';
 
 /// Modelo WordprocessingML tipado (roteiro_editor_profissional, F2.1).
 ///
@@ -206,7 +207,13 @@ class WpRunProperties {
   /// remove um valor herdado e positivo expande o avanço dos caracteres.
   final int? spacingTwips;
 
+  /// Efeitos de texto do Word 2010+ (`w14:textOutline`, `w14:textFill`,
+  /// `w14:shadow`, `w14:glow`, `w14:reflection`…) — o que faz o WordArt —
+  /// como XML verbatim, cada elemento com a própria declaração `xmlns:w14`.
+  final String? textEffectsXml;
+
   const WpRunProperties({
+    this.textEffectsXml,
     this.styleId,
     this.fontAscii,
     this.fontHAnsi,
@@ -249,6 +256,7 @@ class WpRunProperties {
       shading: WpShading.fromXml(el.firstChild('w:shd')),
       vertAlign: _val(el.firstChild('w:vertAlign')),
       spacingTwips: _intVal(el.firstChild('w:spacing')),
+      textEffectsXml: textEffectsXmlOf(el),
     );
   }
 
@@ -272,6 +280,7 @@ class WpRunProperties {
         shading: other.shading ?? shading,
         vertAlign: other.vertAlign ?? vertAlign,
         spacingTwips: other.spacingTwips ?? spacingTwips,
+        textEffectsXml: other.textEffectsXml ?? textEffectsXml,
       );
 }
 
@@ -308,8 +317,50 @@ class WpNumPr {
       );
 }
 
+/// `w:framePr`: moldura de parágrafo. O caso que o editor DESENHA é a
+/// letra capitular (`@w:dropCap` = `drop` ou `margin`); as demais molduras
+/// (parágrafo posicionado por x/y) voltam ao arquivo intactas por [rawXml].
+class WpFramePr {
+  const WpFramePr({this.dropCap, this.lines, this.hSpaceTwips, this.rawXml});
+
+  /// `drop` (no texto), `margin` (na margem) ou `none`/null.
+  final String? dropCap;
+
+  /// Quantas linhas a capitular ocupa (`w:lines`, padrão 1).
+  final int? lines;
+
+  /// Distância horizontal entre a capitular e o texto (`w:hSpace`).
+  final int? hSpaceTwips;
+
+  /// O elemento original, para molduras que não são capitular.
+  final String? rawXml;
+
+  bool get isDropCap => dropCap == 'drop' || dropCap == 'margin';
+
+  static WpFramePr? fromXml(XmlElement? el) {
+    if (el == null) return null;
+    return WpFramePr(
+      dropCap: el.getAttribute('w:dropCap'),
+      lines: int.tryParse(el.getAttribute('w:lines') ?? ''),
+      hSpaceTwips: int.tryParse(el.getAttribute('w:hSpace') ?? ''),
+      rawXml: el.toXmlString(),
+    );
+  }
+
+  String toXml() {
+    if (!isDropCap && rawXml != null) return rawXml!;
+    return '<w:framePr w:dropCap="${dropCap ?? 'drop'}" '
+        'w:lines="${lines ?? 3}"'
+        '${hSpaceTwips == null ? '' : ' w:hSpace="$hSpaceTwips"'} '
+        'w:wrap="around" w:vAnchor="text" w:hAnchor="text"/>';
+  }
+}
+
 class WpParagraphProperties {
   final String? styleId; // w:pStyle
+
+  /// `w:framePr` (letra capitular ou moldura posicionada).
+  final WpFramePr? framePr;
   final WpNumPr? numPr;
   final String? jc; // left | center | right | both | ...
   final WpSpacing? spacing;
@@ -336,6 +387,7 @@ class WpParagraphProperties {
 
   const WpParagraphProperties({
     this.styleId,
+    this.framePr,
     this.numPr,
     this.jc,
     this.spacing,
@@ -379,6 +431,7 @@ class WpParagraphProperties {
     }
     return WpParagraphProperties(
       styleId: _val(el.firstChild('w:pStyle')),
+      framePr: WpFramePr.fromXml(el.firstChild('w:framePr')),
       numPr: numPr,
       jc: _val(el.firstChild('w:jc')),
       spacing: WpSpacing.fromXml(el.firstChild('w:spacing')),
@@ -404,6 +457,7 @@ class WpParagraphProperties {
   WpParagraphProperties mergedWith(WpParagraphProperties other) =>
       WpParagraphProperties(
         styleId: other.styleId ?? styleId,
+        framePr: other.framePr ?? framePr,
         numPr: numPr == null
             ? other.numPr
             : other.numPr == null
@@ -547,7 +601,65 @@ class WpTextBox extends WpRunContent {
   final List<WpBlock> blocks;
   final String rawXml;
 
+  /// `wp:positionH/@relativeFrom` (`column`, `page`, `margin`…).
+  final String? positionHRelativeFrom;
+
+  /// `wp:positionV/wp:align` (`top`, `center`, `bottom`…).
+  final String? positionVAlign;
+
+  /// Geometria: `a:prstGeom/@prst` (`rect`, `ellipse`, `rightArrow`…).
+  /// `null` com [customGeometry] presente quer dizer `a:custGeom`.
+  final String? shapePreset;
+
+  /// `a:custGeom` normalizado (ver `customGeometryJson`).
+  final String? customGeometry;
+
+  /// `false` para uma autoforma SEM `w:txbxContent` (seta, linha, elipse
+  /// vazia): ela é desenhada, mas não tem miolo editável de origem.
+  final bool hasText;
+
+  /// `a:xfrm/@rot` em graus e os espelhamentos.
+  final double rotationDeg;
+  final bool flipH;
+  final bool flipV;
+
+  /// `a:ln/a:prstDash/@val`, `a:headEnd/@type`, `a:tailEnd/@type`.
+  final String? lineDash;
+  final String? headEnd;
+  final String? tailEnd;
+
+  /// Alpha do preenchimento (0..1) quando não é opaco.
+  final double? fillAlpha;
+
+  /// Cor padrão do texto da forma (`wps:style/a:fontRef`).
+  final String? fontColorHex;
+
+  /// `wps:bodyPr/@anchor`: `t`, `ctr` ou `b`.
+  final String? verticalAnchor;
+
+  /// `wps:bodyPr/a:prstTxWarp/@prst` — o "Transformar" do WordArt.
+  final String? textWarp;
+
+  /// `a:spAutoFit`: a caixa cresce com o texto.
+  final bool autoFit;
+
   WpTextBox({
+    this.positionHRelativeFrom,
+    this.positionVAlign,
+    this.shapePreset,
+    this.customGeometry,
+    this.hasText = true,
+    this.rotationDeg = 0,
+    this.flipH = false,
+    this.flipV = false,
+    this.lineDash,
+    this.headEnd,
+    this.tailEnd,
+    this.fillAlpha,
+    this.fontColorHex,
+    this.verticalAnchor,
+    this.textWarp,
+    this.autoFit = false,
     this.positionHAlign,
     this.positionVRelativeFrom,
     this.offsetXEmu,

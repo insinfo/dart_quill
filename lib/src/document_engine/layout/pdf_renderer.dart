@@ -7,6 +7,7 @@
 /// embutidas CID entram quando o TextShaper chegar).
 library;
 
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../../office/document/fonts/font_registry.dart';
@@ -17,6 +18,7 @@ import '../../office/document/pdf/pdf_writer.dart';
 import 'fonts.dart';
 import 'page_graph.dart';
 import 'pdf_standard_widths.dart';
+import 'shape_geometry.dart';
 
 double _twipsToPt(int twips) => twips / 20.0;
 
@@ -175,6 +177,9 @@ class PageGraphPdfRenderer {
       // precisa estar embutida, senão o cabeçalho sai em branco.
       page.header.forEach(collect);
       page.footer.forEach(collect);
+      for (final note in [...page.footnotes, ...page.endnotes]) {
+        note.fragments.forEach(collect);
+      }
       for (final fragment in page.fragments) {
         switch (fragment) {
           case BlockFragment():
@@ -282,6 +287,13 @@ class PageGraphPdfRenderer {
   void _addPage(PdfWriter writer, _PdfImageRegistry images, PageLayout page) {
     final setup = page.setup;
     final pageHeightPt = _twipsToPt(setup.heightTwips);
+    // Três camadas, na ordem de pintura do Word: a FOLHA (cor e
+    // marca-d'água), os objetos "atrás do texto" (o brasão de fundo do
+    // timbre) e, por cima, o conteúdo. Os objetos de trás só são conhecidos
+    // depois de compor as linhas que os ancoram, então vão para um fluxo
+    // próprio que é emitido antes do conteúdo.
+    final chrome = PdfContentBuilder(pageHeightPt: pageHeightPt, k: 1);
+    final behind = PdfContentBuilder(pageHeightPt: pageHeightPt, k: 1);
     final builder = PdfContentBuilder(pageHeightPt: pageHeightPt, k: 1);
     final xObjects = <String, int>{};
     final floatingTextBoxes = <_PdfFloatingTextBoxPaint>[];
@@ -295,10 +307,10 @@ class PageGraphPdfRenderer {
     // marcado na tela e limpo no PDF assinado — a divergência mais cara que
     // este projeto pode ter.
     if (_shouldPaintPdfBackground(setup.pageColor)) {
-      builder.fillRect(0, 0, _twipsToPt(setup.widthTwips), pageHeightPt,
+      chrome.fillRect(0, 0, _twipsToPt(setup.widthTwips), pageHeightPt,
           setup.pageColor!);
     }
-    _renderWatermark(writer, builder, setup, pageHeightPt);
+    _renderWatermark(writer, chrome, setup, pageHeightPt);
 
     // Cabeçalho e rodapé são medidos a partir da BORDA da página, como no
     // Word — não a partir da margem do corpo. Eles entram primeiro no
@@ -322,6 +334,38 @@ class PageGraphPdfRenderer {
           top: top + _twipsToPt(fragment.yTwips),
           available: contentWidth - _twipsToPt(fragment.indentTwips),
           withMarker: false,
+          images: images,
+          xObjects: xObjects,
+          floatingTextBoxes: floatingTextBoxes,
+        );
+      }
+    }
+
+    // Notas de rodapé: o separador (traço de 2" do Word) e as notas, no pé
+    // do corpo — as mesmas coordenadas que o DOM usa.
+    for (final (separatorY, notes) in [
+      (page.footnoteSeparatorYTwips, page.footnotes),
+      (page.endnoteSeparatorYTwips, page.endnotes),
+    ]) {
+      if (separatorY != null && notes.isNotEmpty) {
+        final lineY = contentTop +
+            _twipsToPt(separatorY + (notes.first.yTwips - separatorY) ~/ 2);
+        final width =
+            setup.columnWidthTwips < 2880 ? setup.columnWidthTwips : 2880;
+        builder.strokeLine(contentX, lineY, contentX + _twipsToPt(width), lineY,
+            widthPx: .5);
+      }
+    }
+    for (final note in [...page.footnotes, ...page.endnotes]) {
+      for (final fragment in note.fragments) {
+        _renderBlock(
+          writer,
+          builder,
+          fragment,
+          x: contentX + _twipsToPt(fragment.indentTwips),
+          top: contentTop + _twipsToPt(note.yTwips + fragment.yTwips),
+          available: _twipsToPt(setup.columnWidthTwips - fragment.indentTwips),
+          withMarker: true,
           images: images,
           xObjects: xObjects,
           floatingTextBoxes: floatingTextBoxes,
@@ -364,8 +408,9 @@ class PageGraphPdfRenderer {
     for (final paint in floatingTextBoxes) {
       _renderTextBox(
         writer,
-        builder,
+        paint.segment.textBox!.behindText ? behind : builder,
         paint.segment,
+        setup: setup,
         lineOriginX: paint.lineOriginX,
         lineAvailable: paint.lineAvailable,
         lineTop: paint.lineTop,
@@ -379,7 +424,7 @@ class PageGraphPdfRenderer {
     writer.addPage(
       widthPt: _twipsToPt(setup.widthTwips),
       heightPt: pageHeightPt,
-      content: builder.build(),
+      content: [...chrome.build(), ...behind.build(), ...builder.build()],
       xObjects: xObjects,
     );
   }
@@ -715,15 +760,21 @@ class PageGraphPdfRenderer {
           if (image != null && width > 0 && height > 0) {
             xObjects[image.name] = image.objectId;
             final imageTop = baseline - height;
-            builder.drawImage(
-              image.name,
-              cursorX,
-              imageTop,
-              width,
-              height,
-              clipTop: y,
-              clipBottom: y + _twipsToPt(line.heightTwips),
-            );
+            final crop = segment.imageCrop;
+            if (crop != null) {
+              _drawCroppedImage(
+                  builder, image.name, cursorX, imageTop, width, height, crop);
+            } else {
+              builder.drawImage(
+                image.name,
+                cursorX,
+                imageTop,
+                width,
+                height,
+                clipTop: y,
+                clipBottom: y + _twipsToPt(line.heightTwips),
+              );
+            }
           }
           // O U+FFFC em `text` existe apenas para offsets estáveis no modelo.
           // A caixa continua avançando mesmo se a data URI for inválida, mas
@@ -859,8 +910,59 @@ class PageGraphPdfRenderer {
     required double baseline,
     double wordSpacingTwips = 0,
     double? targetWidthPt,
+    String? colorOverride,
+    bool plain = false,
   }) {
     if (text.isEmpty) return;
+    final effect = plain ? null : style.effect;
+    if (effect != null) {
+      void again({double dx = 0, double dy = 0, String? color}) =>
+          _drawRunText(writer, builder, text, style,
+              x: x + dx,
+              baseline: baseline + dy,
+              wordSpacingTwips: wordSpacingTwips,
+              targetWidthPt: targetWidthPt,
+              colorOverride: color,
+              plain: true);
+      final shadow = effect['shadow'];
+      if (shadow is String) {
+        // Sem ExtGState de transparência, a sombra é a cor já misturada ao
+        // papel — o mesmo tom que o Word mostra sobre fundo branco.
+        final alpha = (effect['shadowAlpha'] as num?)?.toDouble() ?? .6;
+        again(
+          dx: (effect['shadowDxPt'] as num?)?.toDouble() ?? 1,
+          dy: (effect['shadowDyPt'] as num?)?.toDouble() ?? 1,
+          color: officeShadeColor(shadow, 1 + (1 - alpha)),
+        );
+      }
+      final glow = effect['glow'];
+      if (glow is String) {
+        final r = (effect['glowRadiusPt'] as num?)?.toDouble() ?? 3;
+        final alpha = (effect['glowAlpha'] as num?)?.toDouble() ?? .4;
+        builder.textEffect(
+          strokeColor: officeShadeColor(glow, 1 + (1 - alpha)),
+          strokeWidthPx: r * 2,
+          paint: () => again(
+              color: officeShadeColor(glow, 1 + (1 - alpha))),
+        );
+      }
+      final outline = effect['outline'];
+      final hollow = effect['fill'] == 'none';
+      if (outline is String || hollow) {
+        builder.textEffect(
+          strokeColor: outline is String ? outline : style.color,
+          strokeWidthPx:
+              (effect['outlineWidthPt'] as num?)?.toDouble() ?? .75,
+          fill: !hollow,
+          paint: () => again(color: colorOverride),
+        );
+        return;
+      }
+      if (shadow is String || glow is String) {
+        again(color: colorOverride);
+        return;
+      }
+    }
     final pair = _faceAndCidFor(style);
     if (pair != null) {
       final (face, cid) = pair;
@@ -881,7 +983,7 @@ class PageGraphPdfRenderer {
               ),
         x: x,
         baselineY: baseline,
-        color: style.color,
+        color: colorOverride ?? style.color,
       );
     } else {
       final font = standardFontFor(
@@ -892,7 +994,7 @@ class PageGraphPdfRenderer {
         winAnsiText: encodeWinAnsi(text),
         x: x,
         baselineY: baseline,
-        color: style.color,
+        color: colorOverride ?? style.color,
         characterSpacingPx: _twipsToPt(style.letterSpacingTwips) +
             _standardFontFitPt(
                 text, style, font, wordSpacingTwips, targetWidthPt),
@@ -982,6 +1084,24 @@ class PageGraphPdfRenderer {
     );
   }
 
+  /// Desenha a imagem inteira AMPLIADA de modo que só a parte visível do
+  /// `a:srcRect` caia na caixa, e recorta a caixa.
+  void _drawCroppedImage(PdfContentBuilder builder, String name, double left,
+      double top, double width, double height, ImageCrop? crop) {
+    if (crop == null) {
+      builder.drawImage(name, left, top, width, height);
+      return;
+    }
+    final fullWidth = width / crop.visibleWidth;
+    final fullHeight = height / crop.visibleHeight;
+    builder.drawImage(name, left - crop.left * fullWidth,
+        top - crop.top * fullHeight, fullWidth, fullHeight,
+        clipLeft: left,
+        clipRight: left + width,
+        clipTop: top,
+        clipBottom: top + height);
+  }
+
   void _renderTextBox(
     PdfWriter writer,
     PdfContentBuilder builder,
@@ -991,24 +1111,167 @@ class PageGraphPdfRenderer {
     required double lineTop,
     required _PdfImageRegistry images,
     required Map<String, int> xObjects,
+    PageSetupTwips? setup,
   }) {
     final box = segment.textBox!;
-    final width = _twipsToPt(box.widthTwips > 0 ? box.widthTwips : 1);
-    final height = _twipsToPt(box.heightTwips > 0 ? box.heightTwips : 1);
+    if (box.isImage) {
+      // Imagem ancorada: mesma geometria do DOM (`_renderFloatingImage`).
+      final width = _twipsToPt(box.widthTwips > 0 ? box.widthTwips : 1);
+      final height = _twipsToPt(box.heightTwips > 0 ? box.heightTwips : 1);
+      var left = switch (box.positionHAlign?.toLowerCase()) {
+        'center' => lineOriginX + (lineAvailable - width) / 2 +
+            _twipsToPt(box.offsetXTwips),
+        'right' => lineOriginX + lineAvailable - width +
+            _twipsToPt(box.offsetXTwips),
+        _ => lineOriginX + _twipsToPt(box.offsetXTwips),
+      };
+      var top = lineTop + _twipsToPt(box.offsetYTwips);
+      if (setup != null) {
+        final onPage = floatingPagePosition(box, setup);
+        if (onPage.left != null) left = _twipsToPt(onPage.left!);
+        if (onPage.top != null) top = _twipsToPt(onPage.top!);
+      }
+      final image = images.resolve(box.imageSrc!);
+      if (image != null) {
+        xObjects[image.name] = image.objectId;
+        _drawCroppedImage(builder, image.name, left, top, width, height,
+            box.imageCrop);
+      }
+      return;
+    }
+    final width =
+        _twipsToPt(box.widthTwips > 0 ? box.widthTwips : (box.isShape ? 0 : 1));
+    final height = _twipsToPt(
+        box.heightTwips > 0 ? box.heightTwips : (box.isShape ? 0 : 1));
     final offsetX = _twipsToPt(box.offsetXTwips);
-    final left = switch (box.positionHAlign?.toLowerCase()) {
+    var left = switch (box.positionHAlign?.toLowerCase()) {
       'center' => lineOriginX + (lineAvailable - width) / 2 + offsetX,
       'right' => lineOriginX + lineAvailable - width + offsetX,
       _ => lineOriginX + offsetX,
     };
-    final top = lineTop + _twipsToPt(box.offsetYTwips);
-    if (_shouldPaintPdfBackground(box.backgroundColor)) {
-      builder.fillRect(left, top, width, height, box.backgroundColor!);
+    var top = lineTop + _twipsToPt(box.offsetYTwips);
+    if (setup != null) {
+      // Âncora relativa à página/margem: o MESMO cálculo do DOM.
+      final onPage = floatingPagePosition(box, setup);
+      if (onPage.left != null) left = _twipsToPt(onPage.left!);
+      if (onPage.top != null) top = _twipsToPt(onPage.top!);
     }
-    if (box.borderWidthTwips > 0) {
-      builder.strokeRect(left, top, width, height,
-          color: box.borderColor, widthPx: _twipsToPt(box.borderWidthTwips));
+
+    void paint() {
+      if (box.isShape) {
+        _paintShape(builder, box, left, top, width, height);
+      } else {
+        if (_shouldPaintPdfBackground(box.backgroundColor)) {
+          builder.fillRect(left, top, width, height, box.backgroundColor!);
+        }
+        if (box.borderWidthTwips > 0) {
+          builder.strokeRect(left, top, width, height,
+              color: box.borderColor,
+              widthPx: _twipsToPt(box.borderWidthTwips));
+        }
+      }
+      _paintTextBoxContent(writer, builder, segment, box,
+          left: left,
+          top: top,
+          height: height,
+          images: images,
+          xObjects: xObjects);
     }
+
+    if (box.rotationDeg == 0) {
+      paint();
+      return;
+    }
+    // Rotação em torno do CENTRO da forma, com o texto junto — como no Word.
+    final radians = box.rotationDeg * math.pi / 180;
+    final cos = math.cos(radians), sin = math.sin(radians);
+    final cx = left + width / 2, cy = top + height / 2;
+    builder.transformed(
+      a: cos,
+      b: sin,
+      c: -sin,
+      d: cos,
+      e: cx - cos * cx + sin * cy,
+      f: cy - sin * cx - cos * cy,
+      paint: paint,
+    );
+  }
+
+  /// A geometria da autoforma (preenchimento, contorno, pontas de seta).
+  void _paintShape(PdfContentBuilder builder, FloatingTextBoxLayout box,
+      double left, double top, double width, double height) {
+    final paths = officeShapePaths(
+      preset: box.shape,
+      customJson: box.shapePath,
+      w: width,
+      h: height,
+      flipH: box.flipH,
+      flipV: box.flipV,
+    );
+    final strokeWidth = _twipsToPt(box.borderWidthTwips);
+    final stroke = box.borderWidthTwips > 0 ? box.borderColor : null;
+    var fill = _shouldPaintPdfBackground(box.backgroundColor)
+        ? box.backgroundColor
+        : null;
+    final alpha = box.backgroundAlpha;
+    if (fill != null && alpha != null && alpha < 1) {
+      fill = officeShadeColor(fill, 1 + (1 - alpha));
+    }
+    final dash = officeDashPattern(box.lineDash)
+        ?.map((d) => d * strokeWidth)
+        .toList();
+    List<(String, List<double>)> ops(ShapePath path) => [
+          for (final c in path.commands)
+            switch (c) {
+              ShapeMoveTo(:final x, :final y) => ('m', [left + x, top + y]),
+              ShapeLineTo(:final x, :final y) => ('l', [left + x, top + y]),
+              ShapeCubicTo(:final x1, :final y1, :final x2, :final y2,
+                      :final x, :final y) =>
+                ('c', [
+                  left + x1, top + y1, left + x2, top + y2, left + x,
+                  top + y,
+                ]),
+              ShapeClose() => ('h', <double>[]),
+            }
+        ];
+    for (final path in paths) {
+      builder.path(
+        ops(path),
+        fill: path.fill && fill != null
+            ? officeShadeColor(fill, path.shade)
+            : null,
+        stroke: path.stroke ? stroke : null,
+        widthPx: strokeWidth,
+        dashPx: dash,
+      );
+    }
+    if (stroke == null) return;
+    for (final end in officeLineEnds(paths,
+        headEnd: box.headEnd,
+        tailEnd: box.tailEnd,
+        lineWidth: strokeWidth,
+        minSize: 4.5)) {
+      builder.path(
+        ops(end),
+        fill: end.fill ? stroke : null,
+        stroke: end.fill ? null : stroke,
+        widthPx: strokeWidth,
+      );
+    }
+  }
+
+  /// O texto de dentro da caixa/forma, já com o alinhamento vertical.
+  void _paintTextBoxContent(
+    PdfWriter writer,
+    PdfContentBuilder builder,
+    LineSegment segment,
+    FloatingTextBoxLayout box, {
+    required double left,
+    required double top,
+    required double height,
+    required _PdfImageRegistry images,
+    required Map<String, int> xObjects,
+  }) {
     if (box.contentBlocks.isNotEmpty) {
       final innerWidthTwips =
           box.widthTwips - box.insetLeftTwips - box.insetRightTwips;
@@ -1017,12 +1280,13 @@ class PageGraphPdfRenderer {
       if (innerWidthTwips <= 0 || innerHeightTwips <= 0) return;
 
       final innerLeft = left + _twipsToPt(box.insetLeftTwips);
-      final innerTop = top + _twipsToPt(box.insetTopTwips);
+      final shift = officeTextBoxAnchorShiftTwips(box);
+      final innerTop = top + _twipsToPt(box.insetTopTwips + shift);
       final nestedTextBoxes = <_PdfFloatingTextBoxPaint>[];
       for (final block in box.contentBlocks) {
         // The DOM clips the projected subtree to the DrawingML body box.
         // Whole blocks starting outside that box must likewise stay hidden.
-        if (block.yTwips >= innerHeightTwips) break;
+        if (block.yTwips + shift >= innerHeightTwips) break;
         final availableTwips = innerWidthTwips - block.indentTwips;
         if (availableTwips <= 0) continue;
         _renderBlock(
@@ -1052,7 +1316,6 @@ class PageGraphPdfRenderer {
       }
       return;
     }
-
     // Compatibilidade com PageGraphs/snapshots anteriores à projeção rica.
     var baseline = top + segment.style.sizePt + 2;
     for (final line in box.text.split('\n')) {

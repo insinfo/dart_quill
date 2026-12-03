@@ -274,19 +274,98 @@ class PdfContentBuilder {
 
   /// Posiciona um XObject de imagem ([resourceName], ex.: `Im1`) no retângulo
   /// dado em px do canvas.
+  ///
+  /// [clipLeft]/[clipRight] (e [clipTop]/[clipBottom]) recortam o desenho
+  /// — é assim que um `a:srcRect` mostra só o miolo da imagem.
   void drawImage(String resourceName, double x, double y, double w, double h,
-      {double? clipTop, double? clipBottom}) {
+      {double? clipTop,
+      double? clipBottom,
+      double? clipLeft,
+      double? clipRight}) {
     if (w <= 0 || h <= 0) return;
     _ops.writeln('q');
-    if (clipTop != null && clipBottom != null) {
-      _ops.writeln('${_n(_x(x))} ${_n(_y(clipBottom))} '
-          '${_n(w * k)} ${_n((clipBottom - clipTop) * k)} re W n');
+    if ((clipTop != null && clipBottom != null) ||
+        clipLeft != null ||
+        clipRight != null) {
+      final top = clipTop ?? y;
+      final bottom = clipBottom ?? y + h;
+      final left = clipLeft ?? x;
+      final right = clipRight ?? x + w;
+      _ops.writeln('${_n(_x(left))} ${_n(_y(bottom))} '
+          '${_n((right - left) * k)} ${_n((bottom - top) * k)} re W n');
     }
     _ops
       ..writeln('${_n(w * k)} 0 0 ${_n(h * k)} '
           '${_n(_x(x))} ${_n(_y(y + h))} cm')
       ..writeln('/$resourceName Do')
       ..writeln('Q');
+  }
+
+  /// Caminho vetorial (autoformas): [commands] em px do canvas, cada um
+  /// `('m', [x, y])`, `('l', [x, y])`, `('c', [x1, y1, x2, y2, x, y])` ou
+  /// `('h', [])`. Preenche com [fill] (regra par-ímpar, que é como o
+  /// DrawingML recorta o furo da rosca e da moldura) e/ou contorna com
+  /// [stroke].
+  void path(
+    List<(String, List<double>)> commands, {
+    String? fill,
+    String? stroke,
+    double widthPx = 1,
+    List<double>? dashPx,
+  }) {
+    if (commands.isEmpty || (fill == null && stroke == null)) return;
+    if (fill != null) _setFill(fill);
+    if (stroke != null) {
+      _setStroke(stroke);
+      _setLineWidth(widthPx);
+      _setDash(dashPx);
+    }
+    for (final (op, v) in commands) {
+      switch (op) {
+        case 'm':
+          _ops.writeln('${_n(_x(v[0]))} ${_n(_y(v[1]))} m');
+        case 'l':
+          _ops.writeln('${_n(_x(v[0]))} ${_n(_y(v[1]))} l');
+        case 'c':
+          _ops.writeln('${_n(_x(v[0]))} ${_n(_y(v[1]))} '
+              '${_n(_x(v[2]))} ${_n(_y(v[3]))} '
+              '${_n(_x(v[4]))} ${_n(_y(v[5]))} c');
+        case 'h':
+          _ops.writeln('h');
+      }
+    }
+    _ops.writeln(fill != null && stroke != null
+        ? 'B*'
+        : fill != null
+            ? 'f*'
+            : 'S');
+  }
+
+  /// Texto com CONTORNO (WordArt): o que [paint] desenhar sai com o modo de
+  /// renderização `Tr` 2 (preenche e contorna) ou 1 (só contorno, letra
+  /// vazada). O estado fica isolado em `q`/`Q`.
+  void textEffect({
+    required String strokeColor,
+    required double strokeWidthPx,
+    bool fill = true,
+    required void Function() paint,
+  }) {
+    _ops.writeln('q');
+    _setStroke(strokeColor);
+    _setLineWidth(strokeWidthPx);
+    _setDash(null);
+    _ops.writeln('1 j ${fill ? 2 : 1} Tr');
+    try {
+      paint();
+    } finally {
+      _ops.writeln('Q');
+      _fillColor = null;
+      _strokeColor = null;
+      _lineWidth = null;
+      _dashed = true;
+      _characterSpacingPt = double.nan;
+      _wordSpacingPt = double.nan;
+    }
   }
 
   /// Estado gráfico manual (para rotação de marca d'água etc.).

@@ -54,7 +54,7 @@ void main() {
       );
       final fatalIssues = app
           .issuesSince(issueStart)
-          .where((issue) => issue['severity'] == 'error')
+          .where(OfficeE2eApp.isFatalIssue)
           .toList();
 
       expect(imported.metrics['totalPages'], document.pages);

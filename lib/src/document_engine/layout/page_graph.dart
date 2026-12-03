@@ -278,7 +278,12 @@ class ResolvedRunStyle {
     this.letterSpacingTwips = 0,
     this.scriptBaseSizePt,
     this.baselineShiftPt = 0,
+    this.effect,
   });
+
+  /// Efeitos do WordArt já resolvidos (contorno, preenchimento, sombra,
+  /// brilho): as chaves de `resolveTextEffects`. `null` = texto comum.
+  final Map<String, Object?>? effect;
 
   /// The source size remains in the model; script glyphs use [sizePt].
   /// Preserve the original line metrics and a positive-up baseline shift.
@@ -372,7 +377,57 @@ class FloatingTextBoxLayout {
     this.wrapDistRightTwips = 0,
     this.wrapDistBottomTwips = 0,
     this.charStartInBlock = 0,
+    this.imageSrc,
+    this.positionHRelativeFrom,
+    this.imageCrop,
+    this.positionVAlign,
+    this.shape,
+    this.shapePath,
+    this.rotationDeg = 0,
+    this.flipH = false,
+    this.flipV = false,
+    this.lineDash,
+    this.headEnd,
+    this.tailEnd,
+    this.backgroundAlpha,
+    this.verticalAnchor,
   });
+
+  /// `wp:positionV/wp:align` (`top`, `center`, `bottom`).
+  final String? positionVAlign;
+
+  /// Geometria preset da autoforma (`null` = retângulo da caixa de texto).
+  final String? shape;
+
+  /// `a:custGeom` normalizado (JSON de `customGeometryJson`).
+  final String? shapePath;
+
+  final double rotationDeg;
+  final bool flipH;
+  final bool flipV;
+
+  /// `a:prstDash` (`dash`, `sysDot`, `lgDash`…).
+  final String? lineDash;
+
+  /// Pontas de linha (`triangle`, `arrow`, `stealth`, `diamond`, `oval`).
+  final String? headEnd;
+  final String? tailEnd;
+
+  /// Opacidade do preenchimento (0..1); `null` = opaco.
+  final double? backgroundAlpha;
+
+  /// `t` | `ctr` | `b`.
+  final String? verticalAnchor;
+
+  /// Desenhada como forma (geometria/rotação/pontas), não como o retângulo
+  /// com borda CSS da caixa de texto clássica.
+  bool get isShape =>
+      (shape != null && shape != 'rect') ||
+      shapePath != null ||
+      rotationDeg != 0 ||
+      headEnd != null ||
+      tailEnd != null ||
+      (lineDash != null && lineDash != 'solid');
 
   final String text;
   final int widthTwips;
@@ -424,6 +479,130 @@ class FloatingTextBoxLayout {
   /// `data-doc-pos` do nó — e sem isso não há como um duplo clique saber
   /// QUAL caixa abrir.
   final int charStartInBlock;
+
+  /// Imagem ancorada (`wp:anchor` com `pic:pic`): a caixa É a imagem.
+  ///
+  /// Uma imagem flutuante fica fora do fluxo exatamente como uma caixa de
+  /// texto — largura zero na linha, posição pelo `wp:positionH/V`, a mesma
+  /// disposição de texto — e por isso reaproveita esta estrutura em vez de
+  /// medir como um caractere gigante. Medida como inline, a logomarca de
+  /// fundo de um timbre (uma folha A4 inteira, atrás do texto) empurrava o
+  /// corpo para fora da página e cada parágrafo virava uma página.
+  final String? imageSrc;
+
+  /// `wp:positionH/@relativeFrom` (`page`, `margin`, `column`, ...).
+  ///
+  /// Com `page`/`margin`, o renderer que conhece a origem do bloco na folha
+  /// posiciona pela FOLHA; sem isso, o deslocamento vale a partir da linha.
+  final String? positionHRelativeFrom;
+
+  bool get isImage => imageSrc != null;
+
+  /// Recorte `a:srcRect` da imagem ancorada.
+  final ImageCrop? imageCrop;
+
+  /// Pintado antes do texto (`behindDoc="1"`).
+  bool get behindText => wrapMode == TextWrapMode.behindText;
+}
+
+/// Recorte de imagem do DrawingML (`a:srcRect`), em FRAÇÕES da imagem de
+/// origem: `left: .2` descarta os 20% da esquerda.
+///
+/// A caixa desenhada (largura × altura do `wp:extent`) mostra só o miolo;
+/// sem o recorte o Word mostra um pedaço e nós mostraríamos a imagem
+/// inteira espremida na mesma caixa — um timbre com o brasão duplicado.
+class ImageCrop {
+  const ImageCrop({
+    this.left = 0,
+    this.top = 0,
+    this.right = 0,
+    this.bottom = 0,
+  });
+
+  final double left;
+  final double top;
+  final double right;
+  final double bottom;
+
+  /// Fração visível na horizontal e na vertical.
+  double get visibleWidth => 1 - left - right;
+  double get visibleHeight => 1 - top - bottom;
+
+  /// O `a:srcRect` do primeiro `pic:blipFill` de [drawingXml], ou `null`
+  /// quando não há recorte (ou ele é inválido).
+  ///
+  /// Valores negativos (a imagem "encolhida" dentro da caixa) são
+  /// ignorados: sem eles a imagem só fica esticada, que é o lado seguro.
+  static ImageCrop? fromDrawingXml(String? drawingXml) {
+    if (drawingXml == null || !drawingXml.contains('srcRect')) return null;
+    final tag = RegExp(r'<a:srcRect\b([^>]*)/?>').firstMatch(drawingXml)?[1];
+    if (tag == null) return null;
+    double part(String name) {
+      final raw =
+          RegExp('\\b$name="(-?\\d+)"').firstMatch(tag)?[1];
+      final value = (int.tryParse(raw ?? '') ?? 0) / 100000;
+      return value < 0 ? 0 : value;
+    }
+
+    final crop = ImageCrop(
+        left: part('l'), top: part('t'), right: part('r'), bottom: part('b'));
+    if (crop.left + crop.right == 0 && crop.top + crop.bottom == 0) {
+      return null;
+    }
+    if (crop.visibleWidth <= .01 || crop.visibleHeight <= .01) return null;
+    return crop;
+  }
+}
+
+/// Posição de [box] na FOLHA (twips a partir do canto superior esquerdo),
+/// por eixo, quando a âncora é relativa à página ou às margens.
+///
+/// `null` num eixo quer dizer "relativo ao texto" (coluna, parágrafo,
+/// linha, caractere): aí vale o deslocamento a partir da linha âncora, que
+/// só o renderer conhece. DOM e PDF chamam esta MESMA função — é o que
+/// garante que o brasão de fundo do timbre caia no mesmo lugar na tela e no
+/// PDF assinado.
+({int? left, int? top}) floatingPagePosition(
+    FloatingTextBoxLayout box, PageSetupTwips setup) {
+  int? along(String? relativeFrom, String? align, int offset, int size,
+      {required int pageSize,
+      required int marginStart,
+      required int marginEnd,
+      required bool vertical}) {
+    final (int start, int extent) = switch (relativeFrom?.toLowerCase()) {
+      'page' => (0, pageSize),
+      'margin' => (marginStart, pageSize - marginStart - marginEnd),
+      'leftmargin' when !vertical => (0, marginStart),
+      'rightmargin' when !vertical => (pageSize - marginEnd, marginEnd),
+      'topmargin' when vertical => (0, marginStart),
+      'bottommargin' when vertical => (pageSize - marginEnd, marginEnd),
+      'insidemargin' || 'outsidemargin' => (marginStart,
+          pageSize - marginStart - marginEnd),
+      _ => (-1, -1),
+    };
+    if (extent < 0) return null;
+    return switch (align?.toLowerCase()) {
+      'center' => start + (extent - size) ~/ 2,
+      'right' || 'bottom' || 'outside' => start + extent - size,
+      'left' || 'top' || 'inside' => start,
+      _ => start + offset,
+    };
+  }
+
+  return (
+    left: along(box.positionHRelativeFrom, box.positionHAlign,
+        box.offsetXTwips, box.widthTwips,
+        pageSize: setup.widthTwips,
+        marginStart: setup.marginLeftTwips,
+        marginEnd: setup.marginRightTwips,
+        vertical: false),
+    top: along(box.positionVRelativeFrom, box.positionVAlign, box.offsetYTwips,
+        box.heightTwips,
+        pageSize: setup.heightTwips,
+        marginStart: setup.marginTopTwips,
+        marginEnd: setup.marginBottomTwips,
+        vertical: true),
+  );
 }
 
 /// Um segmento de linha: texto contíguo com um único estilo.
@@ -434,22 +613,37 @@ class LineSegment {
     required this.widthTwips,
     this.imageSrc,
     this.imageHeightTwips,
+    this.imageCrop,
     this.hardBreak = false,
     this.isTab = false,
     this.tabLeader,
     this.isOpaqueInline = false,
     this.isDiscretionaryHyphen = false,
     this.textBox,
+    this.footnote,
+    this.commentId,
   });
 
   final String text;
   final ResolvedRunStyle style;
   final int widthTwips;
 
+  /// O átomo de comentário (`w:commentReference`) projetado aqui: largura
+  /// zero, desenhado como a marca do comentário no editor.
+  final String? commentId;
+
+  /// Marca de nota de rodapé: a chamada no corpo ou o número no início do
+  /// texto da nota. [text] é o rótulo VISÍVEL ("12"), mas o segmento ocupa
+  /// uma única posição do modelo (o átomo) — os renderers declaram isso.
+  final FootnoteMark? footnote;
+
   /// Non-null for an inline DOCX image. The placeholder text remains in
   /// [text] for stable character offsets, while the DOM renders the image.
   final String? imageSrc;
   final int? imageHeightTwips;
+
+  /// Recorte `a:srcRect` da imagem inline.
+  final ImageCrop? imageCrop;
 
   /// Quebra manual de linha (`w:br`/nó `hardBreak`). [text] mantém um único
   /// caractere lógico para que os offsets PM atravessem a quebra, mas os
@@ -470,6 +664,52 @@ class LineSegment {
 
   /// Caixa flutuante ancorada neste ponto; largura do segmento permanece 0.
   final FloatingTextBoxLayout? textBox;
+}
+
+/// Uma marca de nota de rodapé projetada numa linha.
+final class FootnoteMark {
+  const FootnoteMark({
+    required this.noteId,
+    required this.label,
+    this.inNote = false,
+    this.endnote = false,
+  });
+
+  /// `noteId` do nó `footnote` — a identidade da nota no documento.
+  final String noteId;
+
+  /// O número (ou símbolo) já formatado.
+  final String label;
+
+  /// true = o número no início do texto da nota (`w:footnoteRef`); false =
+  /// a chamada no corpo (`w:footnoteReference`).
+  final bool inNote;
+
+  /// Nota de FIM (`w:endnoteReference`/`w:endnoteRef`)?
+  final bool endnote;
+}
+
+/// Uma nota composta na área de notas da página.
+final class FootnoteArea {
+  const FootnoteArea({
+    required this.noteId,
+    required this.label,
+    required this.yTwips,
+    required this.heightTwips,
+    required this.fragments,
+  });
+
+  final String noteId;
+  final String label;
+
+  /// Topo da nota, relativo ao topo do content box (o mesmo espaço do
+  /// `yTwips` dos fragmentos do corpo).
+  final int yTwips;
+  final int heightTwips;
+
+  /// Blocos da nota, com `yTwips` relativo ao topo DESTA nota. Projeção
+  /// inerte (`docPos == -1`): a edição acontece numa sessão própria.
+  final List<BlockFragment> fragments;
 }
 
 /// Alinhamento de bloco.
@@ -654,6 +894,31 @@ class BlockFragment extends PageFragment {
         kind: kind,
         lines: lines,
         yTwips: yTwips,
+        heightTwips: heightTwips,
+        indentTwips: indentTwips,
+        rightIndentTwips: rightIndentTwips,
+        align: align,
+        marker: marker,
+        markerPositionTwips: markerPositionTwips,
+        markerStyle: markerStyle,
+        widowControl: widowControl,
+        spaceBeforeTwips: spaceBeforeTwips,
+        spaceAfterTwips: spaceAfterTwips,
+        backgroundColor: backgroundColor,
+        borders: borders,
+        continuesFromPreviousPage: continuesFromPreviousPage,
+        continuesOnNextPage: continuesOnNextPage,
+        columnIndex: columnIndex,
+      );
+
+  /// O mesmo fragmento noutro `yTwips` (notas de fim repartidas entre
+  /// páginas).
+  BlockFragment withY(int y) => BlockFragment(
+        nodeId: nodeId,
+        docPos: docPos,
+        kind: kind,
+        lines: lines,
+        yTwips: y,
         heightTwips: heightTwips,
         indentTwips: indentTwips,
         rightIndentTwips: rightIndentTwips,
@@ -1028,7 +1293,13 @@ class PageSignature {
     required this.suppressSpaceBeforeAtPageTop,
     required this.startsFreshBlock,
     required this.lastDocPos,
+    this.footnoteOrdinal = 0,
   });
+
+  /// Quantas notas de rodapé numeradas vieram ANTES da página. A numeração
+  /// é global: reaproveitar uma página depois de inserir uma nota mais acima
+  /// mostraria números velhos.
+  final int footnoteOrdinal;
 
   /// Índice do bloco (filho do doc) em que a página começa.
   final int firstBlockIndex;
@@ -1061,10 +1332,33 @@ class PageLayout {
     required this.signature,
     this.header = const [],
     this.footer = const [],
+    this.sectionIndex = 0,
+    this.footnotes = const [],
+    this.footnoteSeparatorYTwips,
+    this.endnotes = const [],
+    this.endnoteSeparatorYTwips,
   });
 
   final int index;
+
+  /// Notas de rodapé desta página, empilhadas acima do rodapé.
+  final List<FootnoteArea> footnotes;
+
+  /// Onde desenhar o separador das notas (relativo ao content box); null
+  /// quando a página não tem notas.
+  final int? footnoteSeparatorYTwips;
+
+  /// Notas de FIM desenhadas nesta página (só nas últimas páginas do
+  /// documento), logo depois do corpo. `yTwips` relativo ao content box.
+  final List<FootnoteArea> endnotes;
+
+  /// O separador das notas de fim; null quando elas não começam aqui.
+  final int? endnoteSeparatorYTwips;
   final PageSetupTwips setup;
+
+  /// A seção do documento a que esta página pertence (0 = primeira). É o
+  /// que escolhe o cabeçalho/rodapé quando cada seção tem os seus.
+  final int sectionIndex;
   final List<PageFragment> fragments;
   final PageSignature signature;
 
@@ -1084,10 +1378,34 @@ class PageLayout {
   PageLayout withIndex(int newIndex) => PageLayout(
         index: newIndex,
         setup: setup,
+        sectionIndex: sectionIndex,
         fragments: fragments,
         signature: signature,
         header: header,
         footer: footer,
+        footnotes: footnotes,
+        footnoteSeparatorYTwips: footnoteSeparatorYTwips,
+        endnotes: endnotes,
+        endnoteSeparatorYTwips: endnoteSeparatorYTwips,
+      );
+
+  /// A mesma página com cabeçalho/rodapé compostos.
+  PageLayout withRegions({
+    required List<BlockFragment> header,
+    required List<BlockFragment> footer,
+  }) =>
+      PageLayout(
+        index: index,
+        setup: setup,
+        sectionIndex: sectionIndex,
+        fragments: fragments,
+        signature: signature,
+        header: header,
+        footer: footer,
+        footnotes: footnotes,
+        footnoteSeparatorYTwips: footnoteSeparatorYTwips,
+        endnotes: endnotes,
+        endnoteSeparatorYTwips: endnoteSeparatorYTwips,
       );
 
   /// A mesma página noutro índice e com as posições deslocadas — o reuso do
@@ -1107,8 +1425,13 @@ class PageLayout {
     return PageLayout(
       index: newIndex,
       setup: setup,
+      sectionIndex: sectionIndex,
       header: header,
       footer: footer,
+      footnotes: footnotes,
+      footnoteSeparatorYTwips: footnoteSeparatorYTwips,
+      endnotes: endnotes,
+      endnoteSeparatorYTwips: endnoteSeparatorYTwips,
       fragments: docPosDelta == 0
           ? fragments
           : [for (final f in fragments) f.shifted(docPosDelta)],
@@ -1119,6 +1442,7 @@ class PageLayout {
         suppressSpaceBeforeAtPageTop: signature.suppressSpaceBeforeAtPageTop,
         startsFreshBlock: signature.startsFreshBlock,
         lastDocPos: signature.lastDocPos + docPosDelta,
+        footnoteOrdinal: signature.footnoteOrdinal,
       ),
     );
   }
@@ -1252,4 +1576,19 @@ class PageGraph {
   final PageGraphResume? resume;
 
   bool get isPartial => resume != null;
+}
+
+/// Quanto o texto de [box] desce dentro da área interna por causa do
+/// alinhamento vertical (`wps:bodyPr/@anchor`): metade da sobra para `ctr`,
+/// a sobra inteira para `b`. DOM e PDF usam esta mesma conta.
+int officeTextBoxAnchorShiftTwips(FloatingTextBoxLayout box) {
+  final anchor = box.verticalAnchor;
+  if (anchor != 'ctr' && anchor != 'b') return 0;
+  if (box.contentBlocks.isEmpty) return 0;
+  final last = box.contentBlocks.last;
+  final content = last.yTwips + last.heightTwips;
+  final inner = box.heightTwips - box.insetTopTwips - box.insetBottomTwips;
+  final spare = inner - content;
+  if (spare <= 0) return 0;
+  return anchor == 'ctr' ? spare ~/ 2 : spare;
 }

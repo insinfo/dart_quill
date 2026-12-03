@@ -17,6 +17,7 @@ library;
 import '../../../platform/dom.dart';
 import '../../model/index.dart';
 import '../controller.dart';
+import '../comments.dart';
 import '../cover_page.dart';
 import '../dialogs/link_dialog.dart';
 import '../dialogs/text_to_table_dialog.dart';
@@ -27,7 +28,10 @@ import '../menu.dart';
 import '../ribbon.dart';
 import '../ribbon_actions.dart' as actions;
 import '../symbol_picker.dart';
+import '../drop_cap.dart';
+import '../shape_insert.dart';
 import '../text_box_insert.dart';
+import 'insert_text_fields.dart';
 
 /// Dimensões do grid do Word: 10 colunas × 8 linhas.
 const int _gridColumns = 10;
@@ -71,6 +75,7 @@ List<DomElement> buildInsertTab(RibbonContext ctx) {
             extraClass: 'dq-office-btn-labeled dq-office-btn-big',
             icon: 'insertimage'),
       ]),
+      kit.row([_shapesButton(ctx)]),
     ]),
     kit.group('Links', [
       kit.row([
@@ -78,6 +83,14 @@ List<DomElement> buildInsertTab(RibbonContext ctx) {
             () => openLinkDialog(c),
             extraClass: 'dq-office-btn-labeled dq-office-btn-big',
             icon: 'hyperlink'),
+      ]),
+    ]),
+    kit.group('Comentários', [
+      kit.row([
+        kit.button('Comentário', 'Novo Comentário (Ctrl+Alt+M)',
+            () => officeInsertComment(c),
+            extraClass: 'dq-office-btn-labeled dq-office-btn-big',
+            icon: 'comment-add'),
       ]),
     ]),
     kit.group('Cabeçalho e Rodapé', [
@@ -107,6 +120,17 @@ List<DomElement> buildInsertTab(RibbonContext ctx) {
             extraClass:
                 'dq-office-btn-labeled dq-office-btn-big dq-office-btn-wide',
             icon: 'text'),
+      ]),
+      kit.row([_wordArtButton(ctx)]),
+      kit.row([
+        menuButton(c, 'Letra Capitular', 'Letra Capitular',
+            'insert:dropcap', () => _dropCapEntries(c),
+            icon: 'dropcap', showLabel: true),
+      ]),
+      kit.row([
+        kit.el('span', 'dq-office-btn-stack')
+          ..append(buildDateTimeButton(ctx))
+          ..append(buildFieldButton(ctx)),
       ]),
     ]),
     kit.group('Símbolos', [
@@ -219,6 +243,63 @@ List<OfficeMenuEntry> _pageNumberEntries(OfficeWordController c) {
 }
 
 /// Símbolo: a galeria abre no overlay, ancorada no botão.
+/// Letra Capitular: Nenhuma, Capitular, Na Margem e o diálogo de opções.
+List<OfficeMenuEntry> _dropCapEntries(OfficeWordController c) {
+  final current = officeDropCapKind(c);
+  return [
+    OfficeMenuEntry(
+      label: 'Nenhuma',
+      checked: current == null,
+      onSelect: () => officeSetDropCap(c, null),
+    ),
+    OfficeMenuEntry(
+      label: 'Capitular',
+      description: 'A letra ocupa as três primeiras linhas do parágrafo',
+      checked: current == 'drop',
+      onSelect: () => officeSetDropCap(c, 'drop'),
+    ),
+    OfficeMenuEntry(
+      label: 'Na Margem',
+      description: 'A letra fica na margem, ao lado do parágrafo',
+      checked: current == 'margin',
+      onSelect: () => officeSetDropCap(c, 'margin'),
+    ),
+    const OfficeMenuEntry.separator(),
+    OfficeMenuEntry(
+      label: 'Opções de Letra Capitular…',
+      onSelect: () => openDropCapDialog(c),
+    ),
+  ];
+}
+
+/// Formas: a galeria do Word (linhas, retângulos, formas básicas, setas,
+/// equação, fluxograma, estrelas e textos explicativos).
+DomElement _shapesButton(RibbonContext ctx) {
+  final c = ctx.controller;
+  final kit = ctx.kit;
+  insertTextBoxFromGallery = (controller) => insertTextBox(controller);
+  final wrap = kit.el('span', 'dq-office-menuwrap');
+  wrap.append(kit.button('Formas', 'Formas (inserir uma forma pronta)',
+      () => openShapeGallery(c, wrap),
+      icon: 'insertshape',
+      extraClass:
+          'dq-office-btn-menu dq-office-btn-labeled dq-office-btn-big'));
+  return wrap;
+}
+
+/// WordArt: a galeria de 15 estilos de texto decorativo.
+DomElement _wordArtButton(RibbonContext ctx) {
+  final c = ctx.controller;
+  final kit = ctx.kit;
+  final wrap = kit.el('span', 'dq-office-menuwrap');
+  wrap.append(kit.button('WordArt', 'WordArt (texto decorativo)',
+      () => openWordArtGallery(c, wrap),
+      icon: 'fontcolor',
+      extraClass:
+          'dq-office-btn-menu dq-office-btn-labeled dq-office-btn-big'));
+  return wrap;
+}
+
 DomElement _symbolButton(RibbonContext ctx) {
   final c = ctx.controller;
   final kit = ctx.kit;

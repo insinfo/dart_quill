@@ -183,6 +183,9 @@ Set<OfficeFontUsage> officeFontUsageOf(PMNode doc) {
     addFromStyle(node.attrs['style']);
     final textBoxDoc = node.attrs['textBoxDoc'];
     if (textBoxDoc is Map) _usageFromJson(textBoxDoc, usage);
+    // O texto da nota de rodapé também é desenhado (pé da página e PDF).
+    final noteDoc = node.attrs['noteDoc'];
+    if (noteDoc is Map) _usageFromJson(noteDoc, usage);
     if (!node.isText) return true;
     final parentStyle = parent?.attrs['style'];
     String? family = parentStyle is Map ? parentStyle['family'] as String? : null;

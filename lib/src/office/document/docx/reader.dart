@@ -5,6 +5,7 @@ import '../../ce_opc.dart';
 import '../../ce_xml.dart';
 import '../../ce_zip.dart';
 
+import 'drawing_ml.dart';
 import 'model.dart';
 import 'namespaces.dart';
 import 'numbering.dart';
@@ -35,7 +36,11 @@ class DocxFile {
   /// Notas de fidelidade: qnames preservados-sem-mapeamento e avisos.
   final List<String> fidelityNotes;
 
+  /// Tema de cores do pacote (`word/theme/theme1.xml`).
+  final DrawingTheme theme;
+
   DocxFile({
+    this.theme = DrawingTheme.office,
     required this.package,
     required this.document,
     required this.styles,
@@ -105,6 +110,17 @@ class DocxReader {
   final bool _captureSourceXml;
   final bool _expandTocControls;
   var _tocControlOrdinal = 0;
+
+  /// Tema do pacote: resolve os `schemeClr` das autoformas e do WordArt.
+  DrawingTheme _theme = DrawingTheme.office;
+
+  void _loadTheme(OpcPackage package, String mainPart) {
+    final rel = package.relationshipsFor(mainPart).firstOfType(RelType.theme);
+    final name = rel == null
+        ? 'word/theme/theme1.xml'
+        : package.resolveTarget(mainPart, rel.target);
+    _theme = DrawingTheme.parse(package.partString(name));
+  }
   final Map<String, int>? _timings;
 
   DocxReader._({
@@ -134,6 +150,25 @@ class DocxReader {
       timings!['totalUs'] = watch.elapsedMicroseconds;
     }
     return file;
+  }
+
+  /// Os blocos de uma "história" avulsa do pacote — o cabeçalho de uma seção
+  /// intermediária, uma nota de rodapé — com o MESMO parser do corpo.
+  ///
+  /// [parent] é o elemento que contém os blocos (`w:hdr`, `w:ftr`,
+  /// `w:footnote`). Avisos de fidelidade vão para [notes].
+  static List<WpBlock> parseStoryBlocks(
+    XmlElement parent, {
+    bool captureSourceXml = true,
+    List<String>? notes,
+  }) {
+    final reader = DocxReader._(
+      captureSourceXml: captureSourceXml,
+      expandTocControls: false,
+    );
+    final blocks = reader._parseBlocks(parent);
+    notes?.addAll(reader._notes);
+    return blocks;
   }
 
   /// Variante cooperativa para a thread principal do browser.
@@ -219,6 +254,7 @@ class DocxReader {
     final package = _measure('opcDecodeUs', () => OpcPackage.decode(bytes,
         xmlReadTransform: normalizeWordprocessingNamespaces));
     final mainPart = package.mainDocumentPartName;
+    _loadTheme(package, mainPart);
 
     final documentXml = package.partString(mainPart);
     if (documentXml == null) {
@@ -317,6 +353,7 @@ class DocxReader {
       headersByType: headers,
       footersByType: footers,
       fidelityNotes: _notes,
+      theme: _theme,
     );
   }
 
@@ -325,6 +362,7 @@ class DocxReader {
         xmlReadTransform: normalizeWordprocessingNamespaces));
     await Future<void>.delayed(Duration.zero);
     final mainPart = package.mainDocumentPartName;
+    _loadTheme(package, mainPart);
 
     final documentXml = package.partString(mainPart);
     if (documentXml == null) {
@@ -430,6 +468,7 @@ class DocxReader {
       headersByType: headers,
       footersByType: footers,
       fidelityNotes: _notes,
+      theme: _theme,
     );
   }
 
@@ -469,8 +508,17 @@ class DocxReader {
   List<WpParagraph>? _parseTocControl(XmlElement element) {
     final content = element.firstChild('w:sdtContent');
     final properties = element.firstChild('w:sdtPr');
-    // Outros controles, campos vinculados e conteúdo protegido mantêm o
-    // passthrough opaco até haver suporte à sua semântica de edição.
+    // Controle de conteúdo de bloco (sumário, página de rosto, número de
+    // página do rodapé, campos de formulário dos modelos): os parágrafos
+    // viram blocos editáveis e o invólucro `w:sdt` é reconstituído na
+    // gravação (`DocxWriter.serializeBlockGroups`). Deixá-lo opaco tornava
+    // o texto INVISÍVEL na tela e no PDF. Só conteúdo exclusivamente de
+    // parágrafos tem esse caminho — uma tabela não carrega a chave do
+    // controle e perderia o invólucro.
+    //
+    // Controles protegidos (`w:lock`), vinculados a XML (`w:dataBinding`) ou
+    // temporários continuam opacos: o editor não sabe respeitar essa
+    // semântica, e editar ali corromperia o vínculo.
     if (content == null ||
         properties?.firstChild('w:dataBinding') != null ||
         properties?.firstChild('w:lock') != null ||
@@ -478,12 +526,15 @@ class DocxReader {
         content.childElements.any((e) => e.qname != 'w:p')) return null;
     final instructions =
         content.descendantsNamed('w:instrText').map((e) => e.text).join();
-    if (!RegExp(r'^\s*TOC\b', caseSensitive: false).hasMatch(instructions))
+    final isToc =
+        RegExp(r'^\s*TOC\b', caseSensitive: false).hasMatch(instructions);
+    if (!isToc && !content.childElements.any((e) => e.qname == 'w:p')) {
       return null;
+    }
     final shell = element.copy();
     shell.firstChild('w:sdtContent')!.children.clear();
     final control = WpTocControl(
-      key: 'toc-${_tocControlOrdinal++}',
+      key: '${isToc ? 'toc' : 'sdt'}-${_tocControlOrdinal++}',
       shellXml: shell.toXmlString(),
       sourceXml: _captureSourceXml ? element.toXmlString() : null,
       sourceContent: _captureSourceXml
@@ -500,30 +551,10 @@ class DocxReader {
     WpParagraphProperties? properties;
     final inlines = <WpInline>[];
     for (final child in el.childElements) {
-      switch (child.qname) {
-        case 'w:pPr':
-          properties = WpParagraphProperties.fromXml(child);
-        case 'w:r':
-          inlines.add(_parseRun(child));
-        case 'w:hyperlink':
-          inlines.add(WpHyperlink(
-            relId: child.getAttribute('r:id'),
-            anchor: child.getAttribute('w:anchor'),
-            runs: [
-              for (final run in child.childrenNamed('w:r')) _parseRun(run)
-            ],
-          ));
-        case 'w:fldSimple':
-          inlines.add(WpSimpleField(
-            instruction: child.getAttribute('w:instr') ?? '',
-            fieldLockValue: child.getAttribute('w:fldLock'),
-            dirtyValue: child.getAttribute('w:dirty'),
-            runs: [
-              for (final run in child.childrenNamed('w:r')) _parseRun(run)
-            ],
-          ));
-        case _:
-          inlines.add(WpPreservedInline(child.qname, child.toXmlString()));
+      if (child.qname == 'w:pPr') {
+        properties = WpParagraphProperties.fromXml(child);
+      } else {
+        _parseInline(child, inlines);
       }
     }
     return WpParagraph(
@@ -533,6 +564,95 @@ class DocxReader {
       sourceXml: _captureSourceXml ? el.toXmlString() : null,
       tocControl: tocControl,
     );
+  }
+
+  /// Invólucros inline cujo conteúdo é TEXTO VISÍVEL do parágrafo.
+  ///
+  /// O Word mostra o que está dentro de uma inserção controlada
+  /// (`w:ins`/`w:moveTo`), de um controle de conteúdo inline (`w:sdt` — os
+  /// campos "[descrição do objeto]" dos modelos da AGU), de marcas
+  /// inteligentes e XML personalizado e dos invólucros de direção. Tratados
+  /// como opacos, esses trechos ficavam invisíveis no editor e no PDF.
+  /// O conteúdo entra como runs normais; um parágrafo intocado volta byte a
+  /// byte pelo `sourceXml`, e um parágrafo EDITADO grava o texto sem o
+  /// invólucro (revisão aceita, controle convertido em texto).
+  ///
+  /// `w:del`/`w:moveFrom` (texto excluído) continuam opacos: invisíveis,
+  /// como na visão "Final" do Word, e preservados no arquivo.
+  static const _transparentInlineWrappers = {
+    'w:ins',
+    'w:moveTo',
+    'w:smartTag',
+    'w:customXml',
+    'w:dir',
+    'w:bdo',
+  };
+
+  void _parseInline(XmlElement child, List<WpInline> inlines) {
+    switch (child.qname) {
+      case 'w:r':
+        inlines.add(_parseRun(child));
+      case 'w:hyperlink':
+        inlines.add(WpHyperlink(
+          relId: child.getAttribute('r:id'),
+          anchor: child.getAttribute('w:anchor'),
+          runs: _runsOf(child),
+        ));
+      case 'w:fldSimple':
+        inlines.add(WpSimpleField(
+          instruction: child.getAttribute('w:instr') ?? '',
+          fieldLockValue: child.getAttribute('w:fldLock'),
+          dirtyValue: child.getAttribute('w:dirty'),
+          runs: _runsOf(child),
+        ));
+      case 'w:sdt':
+        final content = child.firstChild('w:sdtContent');
+        if (content == null) {
+          inlines.add(WpPreservedInline(child.qname, child.toXmlString()));
+          return;
+        }
+        _notes.add('controle de conteúdo inline exposto como texto');
+        for (final nested in content.childElements) {
+          _parseInline(nested, inlines);
+        }
+      case final qname when _transparentInlineWrappers.contains(qname):
+        if (qname == 'w:ins' || qname == 'w:moveTo') {
+          _notes.add('revisão controlada ($qname) exibida como texto');
+        }
+        for (final nested in child.childElements) {
+          // `w:rPr` de `w:customXml`/`w:smartTag` é metadado do invólucro.
+          if (nested.qname == 'w:customXmlPr' ||
+              nested.qname == 'w:smartTagPr') continue;
+          _parseInline(nested, inlines);
+        }
+      case _:
+        inlines.add(WpPreservedInline(child.qname, child.toXmlString()));
+    }
+  }
+
+  /// Os runs de um hyperlink/campo simples, atravessando os mesmos
+  /// invólucros transparentes do parágrafo. Antes, um run dentro de
+  /// `w:hyperlink > w:ins` era descartado — na tela e no arquivo salvo.
+  List<WpRun> _runsOf(XmlElement parent) {
+    final runs = <WpRun>[];
+    void visit(XmlElement element) {
+      for (final child in element.childElements) {
+        switch (child.qname) {
+          case 'w:r':
+            runs.add(_parseRun(child));
+          case 'w:sdt':
+            final content = child.firstChild('w:sdtContent');
+            if (content != null) visit(content);
+          case final qname when _transparentInlineWrappers.contains(qname):
+            visit(child);
+          case _:
+            break;
+        }
+      }
+    }
+
+    visit(parent);
+    return runs;
   }
 
   WpRun _parseRun(XmlElement el) {
@@ -560,7 +680,12 @@ class DocxReader {
             charHex: child.getAttribute('w:char'),
           ));
         case 'w:drawing':
-          content.add(_parseDrawing(child));
+          // Autoforma sem `mc:AlternateContent` (geradores que só escrevem
+          // DrawingML): o mesmo caminho da caixa de texto.
+          final shape = child.descendantsNamed('wps:wsp').isEmpty
+              ? null
+              : _parseTextBox(child);
+          content.add(shape ?? _parseDrawing(child));
         case 'w:fldChar':
           content.add(WpFieldChar(
             child.getAttribute('w:fldCharType') ?? 'begin',
@@ -587,9 +712,11 @@ class DocxReader {
     return WpRun(properties: properties, content: content);
   }
 
-  /// Parseia um `mc:AlternateContent` que seja um shape com caixa de texto
-  /// (`wps:wsp` + `w:txbxContent`), ex.: o carimbo do cabeçalho (F4.8).
-  /// Retorna null (→ preserved) se não for uma caixa de texto.
+  /// Parseia um `mc:AlternateContent` (ou `w:drawing`) que seja uma
+  /// autoforma DrawingML (`wps:wsp`): caixa de texto, forma com ou sem
+  /// texto, linha/seta ou WordArt. Retorna null (→ preserved) quando não é
+  /// uma forma única — grupos (`wpg:wgp`), telas e gráficos continuam
+  /// preservados intactos.
   WpTextBox? _parseTextBox(XmlElement el) {
     XmlElement? wsp;
     for (final w in el.descendantsNamed('wps:wsp')) {
@@ -597,14 +724,19 @@ class DocxReader {
       break;
     }
     if (wsp == null) return null;
+    for (final _ in el.descendantsNamed('wpg:wgp')) {
+      return null;
+    }
+    for (final _ in el.descendantsNamed('wpc:wpc')) {
+      return null;
+    }
     XmlElement? txbx;
     for (final t in wsp.descendantsNamed('w:txbxContent')) {
       txbx = t;
       break;
     }
-    if (txbx == null) return null;
 
-    String? hAlign, vRelativeFrom;
+    String? hAlign, hRelativeFrom, vRelativeFrom, vAlign;
     int? offX, offY, cx, cy;
     String? wrapMode, wrapSide;
     int? distL, distT, distR, distB;
@@ -636,45 +768,47 @@ class DocxReader {
           wrap?.getAttribute('distB') ?? anchor.getAttribute('distB') ?? '');
       final posH = anchor.firstChild('wp:positionH');
       hAlign = posH?.firstChild('wp:align')?.text.trim();
+      hRelativeFrom = posH?.getAttribute('relativeFrom');
       offX = int.tryParse(posH?.firstChild('wp:posOffset')?.text.trim() ?? '');
       final posV = anchor.firstChild('wp:positionV');
       vRelativeFrom = posV?.getAttribute('relativeFrom');
+      vAlign = posV?.firstChild('wp:align')?.text.trim();
       offY = int.tryParse(posV?.firstChild('wp:posOffset')?.text.trim() ?? '');
-      final extent = anchor.firstChild('wp:extent');
-      cx = int.tryParse(extent?.getAttribute('cx') ?? '');
-      cy = int.tryParse(extent?.getAttribute('cy') ?? '');
     }
+    XmlElement? extent;
+    for (final e in el.descendantsNamed('wp:extent')) {
+      extent = e;
+      break;
+    }
+    cx = int.tryParse(extent?.getAttribute('cx') ?? '');
+    cy = int.tryParse(extent?.getAttribute('cy') ?? '');
 
     int? insetLeft, insetTop, insetRight, insetBottom;
+    String? verticalAnchor, textWarp;
+    var autoFit = false;
     final bodyPr = wsp.firstChild('wps:bodyPr');
     if (bodyPr != null) {
       insetLeft = int.tryParse(bodyPr.getAttribute('lIns') ?? '');
       insetTop = int.tryParse(bodyPr.getAttribute('tIns') ?? '');
       insetRight = int.tryParse(bodyPr.getAttribute('rIns') ?? '');
       insetBottom = int.tryParse(bodyPr.getAttribute('bIns') ?? '');
+      verticalAnchor = bodyPr.getAttribute('anchor');
+      textWarp = bodyPr.firstChild('a:prstTxWarp')?.getAttribute('prst');
+      autoFit = bodyPr.firstChild('a:spAutoFit') != null;
     }
 
-    int? borderW;
-    String? borderColor, fillColor;
     final spPr = wsp.firstChild('wps:spPr');
-    if (spPr != null) {
-      final ln = spPr.firstChild('a:ln');
-      borderW = int.tryParse(ln?.getAttribute('w') ?? '');
-      if (ln != null) {
-        for (final c in ln.descendantsNamed('a:srgbClr')) {
-          borderColor = c.getAttribute('val');
-          break;
-        }
-      }
-      fillColor = spPr
-          .firstChild('a:solidFill')
-          ?.firstChild('a:srgbClr')
-          ?.getAttribute('val');
-    }
+    final xfrm = spPr?.firstChild('a:xfrm');
+    final geometry = spPr?.firstChild('a:prstGeom')?.getAttribute('prst');
+    final custom = customGeometryJson(spPr?.firstChild('a:custGeom'));
+    final style = drawingShapeStyleOf(wsp, _theme);
+    bool flag(String? raw) => raw == '1' || raw == 'true';
 
     return WpTextBox(
       positionHAlign: hAlign,
+      positionHRelativeFrom: hRelativeFrom,
       positionVRelativeFrom: vRelativeFrom,
+      positionVAlign: vAlign,
       offsetXEmu: offX,
       offsetYEmu: offY,
       extentCxEmu: cx,
@@ -683,16 +817,30 @@ class DocxReader {
       insetTopEmu: insetTop,
       insetRightEmu: insetRight,
       insetBottomEmu: insetBottom,
-      borderWidthEmu: borderW,
-      borderColorHex: borderColor,
-      fillColorHex: fillColor,
+      borderWidthEmu: style.line == null ? 0 : style.lineWidthEmu,
+      borderColorHex: style.line?.hex,
+      fillColorHex: style.fill?.hex,
+      fillAlpha: (style.fill?.alpha ?? 1) < 1 ? style.fill!.alpha : null,
+      fontColorHex: style.fontColor?.hex,
       wrapMode: wrapMode,
       wrapSide: wrapSide,
       wrapDistLeftEmu: distL,
       wrapDistTopEmu: distT,
       wrapDistRightEmu: distR,
       wrapDistBottomEmu: distB,
-      blocks: _parseBlocks(txbx),
+      shapePreset: geometry ?? (custom == null ? 'rect' : null),
+      customGeometry: custom,
+      hasText: txbx != null,
+      rotationDeg: (int.tryParse(xfrm?.getAttribute('rot') ?? '') ?? 0) / 60000,
+      flipH: flag(xfrm?.getAttribute('flipH')),
+      flipV: flag(xfrm?.getAttribute('flipV')),
+      lineDash: style.lineDash,
+      headEnd: style.headEnd,
+      tailEnd: style.tailEnd,
+      verticalAnchor: verticalAnchor,
+      textWarp: textWarp == 'textNoShape' ? null : textWarp,
+      autoFit: autoFit,
+      blocks: txbx == null ? const [] : _parseBlocks(txbx),
       rawXml: el.toXmlString(),
     );
   }
@@ -757,6 +905,16 @@ class DocxReader {
         case 'w:tr':
           rows.add(_parseRow(child));
           childOrder.add(const WpTableChildToken.row());
+        // Seção repetitiva / XML personalizado em volta de LINHAS: as linhas
+        // são da tabela (sem elas a grade e o texto somem); o invólucro só
+        // volta ao arquivo enquanto a tabela não é editada.
+        case 'w:sdt' || 'w:customXml'
+            when _wrappedChildren(child, 'w:tr').isNotEmpty:
+          _notes.add('linhas dentro de ${child.qname} expostas na tabela');
+          for (final row in _wrappedChildren(child, 'w:tr')) {
+            rows.add(_parseRow(row));
+            childOrder.add(const WpTableChildToken.row());
+          }
         case _:
           _notes.add('filho de tabela preservado: ${child.qname}');
           childOrder.add(WpTableChildToken.preserved(
@@ -773,6 +931,39 @@ class DocxReader {
         sourceXml: _captureSourceXml ? el.toXmlString() : null);
   }
 
+  WpTableCell _parseCell(XmlElement child) {
+    WpTableCellProperties? tcPr;
+    final tcPrEl = child.firstChild('w:tcPr');
+    if (tcPrEl != null) {
+      tcPr = WpTableCellProperties.fromXml(tcPrEl);
+    }
+    return WpTableCell(
+      properties: tcPr,
+      blocks: _parseBlocks(child, skip: const {'w:tcPr'}),
+      sourceXml: _captureSourceXml ? child.toXmlString() : null,
+    );
+  }
+
+  /// Os elementos [qname] dentro de um `w:sdt`/`w:customXml` (inclusive
+  /// aninhados), na ordem do documento.
+  List<XmlElement> _wrappedChildren(XmlElement wrapper, String qname) {
+    final result = <XmlElement>[];
+    void visit(XmlElement element) {
+      for (final child in element.childElements) {
+        if (child.qname == qname) {
+          result.add(child);
+        } else if (child.qname == 'w:sdtContent' ||
+            child.qname == 'w:sdt' ||
+            child.qname == 'w:customXml') {
+          visit(child);
+        }
+      }
+    }
+
+    visit(wrapper);
+    return result;
+  }
+
   WpTableRow _parseRow(XmlElement el) {
     WpTableRowProperties? properties;
     final cells = <WpTableCell>[];
@@ -781,16 +972,16 @@ class DocxReader {
         case 'w:trPr':
           properties = WpTableRowProperties.fromXml(child);
         case 'w:tc':
-          WpTableCellProperties? tcPr;
-          final tcPrEl = child.firstChild('w:tcPr');
-          if (tcPrEl != null) {
-            tcPr = WpTableCellProperties.fromXml(tcPrEl);
+          cells.add(_parseCell(child));
+        // Controle de conteúdo em volta de uma CÉLULA (a caixa "Sim/Não/Não
+        // se aplica" das listas de verificação): ignorá-lo apagava a célula
+        // — a linha ficava com uma coluna a menos e, salva, sem o texto.
+        case 'w:sdt' || 'w:customXml'
+            when _wrappedChildren(child, 'w:tc').isNotEmpty:
+          _notes.add('célula dentro de ${child.qname} exposta na linha');
+          for (final cell in _wrappedChildren(child, 'w:tc')) {
+            cells.add(_parseCell(cell));
           }
-          cells.add(WpTableCell(
-            properties: tcPr,
-            blocks: _parseBlocks(child, skip: const {'w:tcPr'}),
-            sourceXml: _captureSourceXml ? child.toXmlString() : null,
-          ));
         case 'w:tblPrEx':
           _notes.add('tblPrEx ignorado em linha de tabela');
         case _:

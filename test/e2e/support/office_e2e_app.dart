@@ -583,7 +583,7 @@ final class OfficeE2eApp {
   }) async {
     final deadline = DateTime.now().add(timeout);
     while (DateTime.now().isBefore(deadline)) {
-      final fatal = _issues.skip(issueStart).where(_isFatalIssue).toList();
+      final fatal = _issues.skip(issueStart).where(isFatalIssue).toList();
       if (fatal.isNotEmpty) {
         throw StateError('Browser error while importing DOCX: $fatal');
       }
@@ -601,8 +601,22 @@ final class OfficeE2eApp {
         'DOCX import did not replace the sample document', timeout);
   }
 
-  static bool _isFatalIssue(Map<String, dynamic> issue) =>
-      issue['severity'] == 'error';
+  /// O loader de fontes do exemplo SONDA `fonts/<Família>-<Variante>.ttf|otf`
+  /// e trata 404 como "não tenho" — o pacote não traz arquivos de fonte (ver
+  /// `example/office_editor/web/main.dart`). Esse 404, e a linha de console
+  /// que o browser emite para ele, são o comportamento documentado; qualquer
+  /// outro erro continua fatal. Mesma regra da suíte `test/cross_browser`.
+  static bool _isExpectedFontProbe(Map<String, dynamic> issue) {
+    final url = issue['url'];
+    if (url is! String) return false;
+    final isFontPath = Uri.tryParse(url)?.path.startsWith('/fonts/') ?? false;
+    return isFontPath &&
+        (issue['status'] == 404 ||
+            '${issue['message']}'.contains('status of 404'));
+  }
+
+  static bool isFatalIssue(Map<String, dynamic> issue) =>
+      issue['severity'] == 'error' && !_isExpectedFontProbe(issue);
 
   Future<void> _startPerformanceProbe() => page.evaluate<void>('''() => {
     window.__dqOfficeLongTasks = [];

@@ -28,9 +28,12 @@ import '../office/ids.dart';
 import '../office/run_formatting.dart';
 import '../office/numbering.dart';
 import '../office/list_counter.dart';
+import 'comments.dart';
+import 'footnotes.dart';
 import '../office/table_style.dart';
 import '../office/table_width.dart';
 import 'fonts.dart';
+import 'hyphenation.dart';
 import 'page_graph.dart';
 
 /// Converte pt→twips.
@@ -343,6 +346,66 @@ class _CachedTableLines {
   final List<String> warnings;
 }
 
+/// Cabeçalhos/rodapés PRÓPRIOS de uma seção (modelo OOXML).
+///
+/// Uma variante (`default`, `first`, `even`) ausente dos mapas é "vinculada
+/// à anterior": a seção usa o que a seção anterior usa. Presente com uma
+/// árvore vazia, ela é um cabeçalho em branco EXPLÍCITO — que interrompe a
+/// herança.
+final class LayoutSectionRegions {
+  const LayoutSectionRegions({
+    this.headers = const {},
+    this.footers = const {},
+    this.titlePage = false,
+  });
+
+  final Map<String, PMNode> headers;
+  final Map<String, PMNode> footers;
+
+  /// "Primeira página diferente" DESTA seção (`w:titlePg`).
+  final bool titlePage;
+
+  LayoutSectionRegions copyWith({
+    Map<String, PMNode>? headers,
+    Map<String, PMNode>? footers,
+    bool? titlePage,
+  }) =>
+      LayoutSectionRegions(
+        headers: headers ?? this.headers,
+        footers: footers ?? this.footers,
+        titlePage: titlePage ?? this.titlePage,
+      );
+}
+
+/// A seção que DEFINE a [variant] vista na seção [section] — ela mesma ou a
+/// anterior mais próxima com conteúdo próprio. `null` = ninguém define.
+int? officeSectionRegionOwner(
+  List<LayoutSectionRegions> sections,
+  int section,
+  String variant, {
+  required bool isHeader,
+}) {
+  for (var i = section.clamp(0, sections.length - 1); i >= 0; i--) {
+    final map = isHeader ? sections[i].headers : sections[i].footers;
+    if (map.containsKey(variant)) return i;
+  }
+  return null;
+}
+
+/// O conteúdo efetivo da [variant] na seção [section] (herança incluída).
+PMNode? officeResolveSectionRegion(
+  List<LayoutSectionRegions> sections,
+  int section,
+  String variant, {
+  required bool isHeader,
+}) {
+  if (sections.isEmpty) return null;
+  final owner =
+      officeSectionRegionOwner(sections, section, variant, isHeader: isHeader);
+  if (owner == null) return null;
+  return (isHeader ? sections[owner].headers : sections[owner].footers)[variant];
+}
+
 class LayoutComposer {
   /// A face e o corpo usados quando o documento não diz nada — a mesma
   /// referência que a ribbon precisa para mostrar a fonte EFETIVA de um
@@ -381,15 +444,31 @@ class LayoutComposer {
     LayoutMeasurementCache? measurementCache,
     LayoutTableCache? tableCache,
     LayoutTableLineCache? tableLineCache,
+    OfficeHyphenator? hyphenator,
+    this.sectionRegions = const [],
+    this.footnoteNumbering = const OfficeFootnoteNumbering(),
+    this.endnoteNumbering = officeDefaultEndnoteNumbering,
+    this.showComments = false,
+    String? footnoteMarkLabel,
   })  : fonts = fonts ?? const LayoutFontSet([]),
+        hyphenator = hyphenator ?? OfficeLiangHyphenator.defaultPortuguese,
         _measureCache = measurementCache ?? LayoutMeasurementCache(),
         _tableCache = tableCache ?? LayoutTableCache(),
-        _tableLineCache = tableLineCache ?? LayoutTableLineCache();
+        _tableLineCache = tableLineCache ?? LayoutTableLineCache(),
+        // Compondo o TEXTO de uma nota isolada (a sessão de edição da
+        // nota): o marcador `w:footnoteRef` mostra este número.
+        _noteMarkLabel = footnoteMarkLabel;
 
   final PageSetupTwips setup;
   final LayoutQuality quality;
   final String baseFontFamily;
   final double baseFontSizePt;
+
+  /// Quem divide palavras quando o parágrafo tem `autoHyphenation`
+  /// (`w:settings/w:autoHyphenation` sem `w:suppressAutoHyphens`). O padrão
+  /// é o português com padrões de Liang; outro idioma ou dicionário entra
+  /// por aqui.
+  final OfficeHyphenator hyphenator;
 
   /// Faces embutidas: quando presentes, a medição usa a hmtx REAL da face —
   /// a mesma que o renderer embute — e as duas saídas quebram igual.
@@ -426,6 +505,52 @@ class LayoutComposer {
   final Map<String, PMNode> footerVariants;
   final bool titlePage;
   final bool evenAndOddHeaders;
+
+  /// Cabeçalhos/rodapés POR SEÇÃO, na ordem de [sections].
+  ///
+  /// Vazio = o modelo global ([header]/[headerVariants]/[titlePage]). Com
+  /// entradas, vale a semântica do OOXML: cada seção tem a sua "Primeira
+  /// página diferente", e uma variante sem conteúdo próprio é vinculada à
+  /// seção anterior ("Vincular ao anterior" do Word). Sem nenhuma seção que
+  /// a defina, a variante sai em branco — como no Word.
+  final List<LayoutSectionRegions> sectionRegions;
+
+  /// Formato dos números das notas de rodapé (`w:footnotePr`).
+  final OfficeFootnoteNumbering footnoteNumbering;
+
+  /// Formato dos números das notas de FIM (`w:endnotePr`).
+  final OfficeFootnoteNumbering endnoteNumbering;
+
+  /// Realça os trechos comentados e projeta a marca do comentário (o
+  /// editor). Desligado no PDF, como o "Sem marcação" do Word.
+  final bool showComments;
+
+  /// Comentários abertos no início de cada bloco (ver
+  /// [officeCommentOpenRanges]); null sem comentários ou com
+  /// [showComments] desligado.
+  Map<PMNode, Set<String>>? _commentOpenBefore;
+
+  /// Cor do realce de trecho comentado.
+  static const String commentHighlightColor = '#F9E1A8';
+
+  // Rótulo de cada nota do documento em composição, por identidade do nó.
+  Map<PMNode, String> _footnoteLabels = Map<PMNode, String>.identity();
+  // Durante a composição do TEXTO de uma nota: o número que o marcador
+  // `w:footnoteRef` mostra e a nota a que ele pertence.
+  String? _noteMarkLabel;
+  String? _noteMarkId;
+
+  // Marca → nó `footnote` da chamada (para compor o texto da nota).
+  final Expando<PMNode> _footnoteMarkNodes = Expando('footnoteMarkNodes');
+  // Notas compostas nesta composição, por nó e largura.
+  final Map<PMNode, Map<int, _ComposedFootnote>> _composedFootnotes =
+      Map<PMNode, Map<int, _ComposedFootnote>>.identity();
+
+  // Seção da página para a qual `_headerForPage`/`_footerForPage` respondem.
+  // A composição é síncrona e sequencial; o laço principal atualiza estes
+  // dois campos ao cruzar cada fronteira de seção.
+  int _regionSection = 0;
+  int _regionSectionFirstPage = 0;
 
   /// Campos substituídos por página. `PAGE` é o número da página atual e
   /// `NUMPAGES` o total — os dois únicos que praticamente todo ofício usa.
@@ -729,6 +854,19 @@ class LayoutComposer {
     int? stopAfterPages,
   }) {
     final diagnostics = LayoutDiagnostics();
+    _footnoteLabels = officeFootnoteLabels(doc,
+        numbering: footnoteNumbering, endnoteNumbering: endnoteNumbering);
+    _composedFootnotes.clear();
+    _commentOpenBefore = showComments ? officeCommentOpenRanges(doc) : null;
+    // Notas de fim ficam no FIM do documento: a página final depende do
+    // texto de todas elas, então o sufixo de uma composição anterior nunca
+    // é reaproveitável (ver `tryConverge`).
+    final hasEndnotes = officeFootnotesIn(doc).any(officeIsEndnote);
+    // A página aberta começou DENTRO da área de notas de fim (transbordo):
+    // não é ponto de retomada da composição incremental.
+    var pageStartsInEndnotes = false;
+    var pageEndnotes = <FootnoteArea>[];
+    int? pageEndnoteSeparatorY;
     final usesRenderedPaginationCache =
         honorRenderedPageBreaks && _hasRenderedPageBreakHints(doc);
     // Os markers `lastRenderedPageBreak` descrevem o layout que o WORD
@@ -760,24 +898,45 @@ class LayoutComposer {
       }
     }
     var activeSetup = sections.isEmpty ? setup : sections[sectionIndex];
+    _wrapPageSetup = activeSetup;
+    _regionSection = sectionIndex;
+    _regionSectionFirstPage = pages.length;
+    for (final page in pages) {
+      if (page.sectionIndex == sectionIndex) {
+        _regionSectionFirstPage = page.index;
+        break;
+      }
+    }
     // O inset do rodapé é um limite FÍSICO e vale também quando os hints de
     // `lastRenderedPageBreak` são honrados: os markers do Word foram medidos
     // com as métricas do Word, e as nossas podem produzir linhas mais altas.
     // Sem o inset, uma página "cheia" pelos markers desenhava o corpo por
     // cima do rodapé (TR: overlap de ~383 twips na página 1).
-    var capacity = activeSetup.contentHeightTwips -
+    // Notas de rodapé da página aberta. Elas ocupam o pé da área de corpo:
+    // cada nota aceita encolhe a capacidade, e o que vier depois (inclusive
+    // tabelas e regras de keep) já enxerga o espaço que sobrou.
+    var pageNotes = <FootnoteArea>[];
+    // Por IDENTIDADE do nó: uma nota colada ainda com o `noteId` da original
+    // é outra nota, e precisa do seu próprio espaço.
+    final pageNoteNodes = Set<PMNode>.identity();
+    var pageNotesHeight = 0;
+    final footnoteSeparatorTwips =
+        _lineHeightTwips(baseFontFamily, baseFontSizePt);
+    var baseCapacity = activeSetup.contentHeightTwips -
         _footerBodyInsetTwips(
           activeSetup,
           _footerForPage(pages.length),
           pages.length,
         );
-    if (capacity < 0) capacity = 0;
+    var capacity = baseCapacity < 0 ? 0 : baseCapacity;
     var bodyTopInsetTwips = _headerBodyInsetTwips(
       activeSetup,
       _headerForPage(pages.length),
       pages.length,
     );
     var cursorTwips = bodyTopInsetTwips;
+    // Índice da última página fechada por um `lastRenderedPageBreak`.
+    var lastHintClosedPage = -2;
 
     // Estado de ENTRADA da página aberta (o que a assinatura registra).
     var pageStartBlockIndex = startBlockIndex;
@@ -785,6 +944,12 @@ class LayoutComposer {
     var pageStartListOrdinal = startListOrdinal;
     var pageStartSuppressSpaceBeforeAtPageTop =
         startSuppressSpaceBeforeAtPageTop;
+    // Notas NUMERADAS antes do bloco corrente (estado de entrada da página).
+    var footnotesBeforeBlock = 0;
+    for (var i = 0; i < startBlockIndex && i < doc.childCount; i++) {
+      footnotesBeforeBlock += _numberedFootnotes(doc.child(i));
+    }
+    var pageStartFootnoteOrdinal = footnotesBeforeBlock;
     var suppressSpaceBeforeAtPageTop = startSuppressSpaceBeforeAtPageTop;
 
     // Coluna corrente da seção. Uma seção de coluna única mantém isto em 0 e
@@ -797,12 +962,13 @@ class LayoutComposer {
     /// a coluna ocupa a altura inteira do corpo, e o que muda entre elas é o
     /// x, que o fragmento carrega no `columnIndex`.
     void resetVerticalFlow() {
-      capacity = activeSetup.contentHeightTwips -
+      baseCapacity = activeSetup.contentHeightTwips -
           _footerBodyInsetTwips(
             activeSetup,
             _footerForPage(pages.length),
             pages.length,
           );
+      capacity = baseCapacity - pageNotesHeight;
       if (capacity < 0) capacity = 0;
       bodyTopInsetTwips = _headerBodyInsetTwips(
         activeSetup,
@@ -830,6 +996,23 @@ class LayoutComposer {
       return false;
     }
 
+    /// Um `lastRenderedPageBreak` que pede para fechar a página com MENOS da
+    /// metade dela ocupada é cache velho: o documento foi editado depois da
+    /// última paginação do Word (ou as métricas dele eram outras), e
+    /// honrá-lo deixaria uma página meio vazia seguida de outras desalinhadas
+    /// — o edital de credenciamento da AGU saía com 20 páginas em vez de 11.
+    /// O caso inverso (a página encher antes do marker) já desliga os hints;
+    /// este é o espelho dele.
+    ///
+    /// Só conta quando a página ANTERIOR também foi fechada por um marker:
+    /// é a assinatura do cache desalinhado (página cheia pelo marker e, logo
+    /// depois, uma página-lasca). Um marker isolado numa página curta — a
+    /// tabela grande que o Word empurrou — continua valendo.
+    bool staleRenderedHint() =>
+        activeSetup.columns <= 1 &&
+        lastHintClosedPage == pages.length - 1 &&
+        cursorTwips - bodyTopInsetTwips < (capacity - bodyTopInsetTwips) ~/ 2;
+
     /// Fecha a página.
     ///
     /// [force] separa as duas coisas que antes eram a mesma: "acabou o
@@ -844,27 +1027,51 @@ class LayoutComposer {
       }
       activeColumnIndex = 0;
       final first = currentFragments.isEmpty ? null : currentFragments.first;
+      final notesTop = baseCapacity - pageNotesHeight;
       pages.add(PageLayout(
         index: pages.length,
         setup: activeSetup,
+        sectionIndex: sectionIndex,
         fragments: currentFragments,
+        footnotes: [
+          for (final note in pageNotes)
+            FootnoteArea(
+              noteId: note.noteId,
+              label: note.label,
+              yTwips: notesTop + note.yTwips,
+              heightTwips: note.heightTwips,
+              fragments: note.fragments,
+            )
+        ],
+        footnoteSeparatorYTwips: pageNotes.isEmpty ? null : notesTop,
+        endnotes: pageEndnotes,
+        endnoteSeparatorYTwips: pageEndnoteSeparatorY,
         signature: PageSignature(
           firstBlockIndex: pageStartBlockIndex,
           firstBlockOffset: pageStartOffset,
           carryListOrdinal: pageStartListOrdinal,
           suppressSpaceBeforeAtPageTop: pageStartSuppressSpaceBeforeAtPageTop,
-          startsFreshBlock: first == null || !_continuesFrom(first),
+          startsFreshBlock: !pageStartsInEndnotes &&
+              (first == null || !_continuesFrom(first)),
           lastDocPos: _lastDocPosOf(currentFragments),
+          footnoteOrdinal: pageStartFootnoteOrdinal,
         ),
       ));
+      pageStartsInEndnotes = false;
+      pageEndnotes = <FootnoteArea>[];
+      pageEndnoteSeparatorY = null;
+      pageNotes = <FootnoteArea>[];
+      pageNoteNodes.clear();
+      pageNotesHeight = 0;
       currentFragments = [];
       activeWrapExclusions = <_WrapExclusion>[];
-      capacity = activeSetup.contentHeightTwips -
+      baseCapacity = activeSetup.contentHeightTwips -
           _footerBodyInsetTwips(
             activeSetup,
             _footerForPage(pages.length),
             pages.length,
           );
+      capacity = baseCapacity - pageNotesHeight;
       if (capacity < 0) capacity = 0;
       bodyTopInsetTwips = _headerBodyInsetTwips(
         activeSetup,
@@ -905,6 +1112,7 @@ class LayoutComposer {
         if (sig.firstBlockOffset + docPosDelta != blockOffset) continue;
         if (sig.carryListOrdinal != ordinal) continue;
         if (sig.suppressSpaceBeforeAtPageTop != suppressSpaceBefore) continue;
+        if (sig.footnoteOrdinal != footnotesBeforeBlock) continue;
         return m;
       }
       return null;
@@ -924,6 +1132,7 @@ class LayoutComposer {
     // topo da iteração registraria o bloco da página anterior.
     void beginPage(int index, int blockOffset, int ordinalBefore) {
       if (currentFragments.isNotEmpty) return;
+      pageStartFootnoteOrdinal = footnotesBeforeBlock;
       pageStartBlockIndex = index;
       pageStartOffset = blockOffset;
       pageStartListOrdinal = ordinalBefore;
@@ -937,10 +1146,62 @@ class LayoutComposer {
       suppressSpaceBeforeAtPageTop = false;
     }
 
+    /// Altura que as notas de [marks] ACRESCENTARIAM à página (inclusive o
+    /// separador, na primeira nota), descontadas as já reservadas.
+    int notesHeightFor(Iterable<FootnoteMark> marks, Set<PMNode> alsoReserved) {
+      var height = 0;
+      var first = pageNotes.isEmpty && alsoReserved.isEmpty;
+      for (final mark in marks) {
+        final node = _footnoteMarkNodes[mark];
+        if (node == null ||
+            officeIsEndnote(node) ||
+            pageNoteNodes.contains(node) ||
+            alsoReserved.contains(node)) {
+          continue;
+        }
+        final composed = _composedFootnoteFor(
+            mark, activeSetup.columnWidthTwips, diagnostics);
+        if (composed == null) continue;
+        if (first) {
+          height += footnoteSeparatorTwips;
+          first = false;
+        }
+        height += composed.heightTwips;
+      }
+      return height;
+    }
+
+    /// Coloca as notas de [marks] no pé da página aberta.
+    void placeNotes(Iterable<FootnoteMark> marks) {
+      for (final mark in marks) {
+        final node = _footnoteMarkNodes[mark];
+        if (node == null || officeIsEndnote(node)) continue;
+        if (!pageNoteNodes.add(node)) continue;
+        final composed = _composedFootnoteFor(
+            mark, activeSetup.columnWidthTwips, diagnostics);
+        if (composed == null) continue;
+        var added = composed.heightTwips;
+        if (pageNotes.isEmpty) added += footnoteSeparatorTwips;
+        final y = pageNotesHeight + (pageNotes.isEmpty ? footnoteSeparatorTwips : 0);
+        pageNotes.add(FootnoteArea(
+          noteId: mark.noteId,
+          label: mark.label,
+          // Relativo ao topo da área de notas; `closePage` converte.
+          yTwips: y,
+          heightTwips: composed.heightTwips,
+          fragments: composed.fragments,
+        ));
+        pageNotesHeight += added;
+        capacity -= added;
+        if (capacity < 0) capacity = 0;
+      }
+    }
+
     /// Tenta convergir numa FRONTEIRA de página, com o próximo bloco a
     /// entrar sendo [blockIndex]. Só vale com a página vazia: com
     /// fragmentos pendentes, a página em construção não é comparável.
     bool tryConverge(int blockIndex, int blockOffset, int ordinal) {
+      if (hasEndnotes) return false;
       if (blockOffset < convergeAfterDocPos) return false;
       if (currentFragments.isNotEmpty || pendingMetadataFragments.isNotEmpty) {
         return false;
@@ -1020,6 +1281,9 @@ class LayoutComposer {
         );
         break;
       }
+      if (index > startBlockIndex) {
+        footnotesBeforeBlock += _numberedFootnotes(doc.child(index - 1));
+      }
       final block = doc.child(index);
       final blockOffset = offset;
       // Quebra de página MANUAL (Ctrl+Enter / aba Inserir): o bloco marcado
@@ -1040,10 +1304,15 @@ class LayoutComposer {
         closePage(suppressSpaceBefore: inlinePageBreakOnly, force: true);
       }
       if (renderedPageBreakBefore && _hasVisualPageContent(currentFragments)) {
-        // `lastRenderedPageBreak` records where Word already laid the page
-        // out; it must not be treated as a newly calculated overflow. Word's
-        // saved top spacing is part of that confirmed geometry.
-        closePage(force: true);
+        if (staleRenderedHint()) {
+          honorHints = false;
+        } else {
+          // `lastRenderedPageBreak` records where Word already laid the page
+          // out; it must not be treated as a newly calculated overflow.
+          // Word's saved top spacing is part of that confirmed geometry.
+          lastHintClosedPage = pages.length;
+          closePage(force: true);
+        }
       }
       // ANTES da atualização de numeração: retomar neste bloco tem de
       // reproduzir o mesmo incremento, não contá-lo duas vezes.
@@ -1264,6 +1533,10 @@ class LayoutComposer {
           ));
           mapEntries.addAll(_tablePositionEntries(slice, pages.length));
           cursorTwips += height;
+          // Notas de chamadas DENTRO da tabela: entram na página da linha.
+          // Sem reserva prévia (a row já foi medida); o que vier depois
+          // já enxerga a capacidade reduzida.
+          placeNotes(_footnoteMarksInRows(slice));
           firstOfTable = false;
           i = end;
           if (forcePageAfterRenderedRowCut &&
@@ -1432,9 +1705,17 @@ class LayoutComposer {
           );
           break;
         }
+        if (honorHints &&
+            !lines[i].manualPageBreakBefore &&
+            lines[i].renderedPageBreakBefore &&
+            _hasVisualPageContent(currentFragments) &&
+            staleRenderedHint()) {
+          honorHints = false;
+        }
         if ((lines[i].manualPageBreakBefore ||
                 (honorHints && lines[i].renderedPageBreakBefore)) &&
             _hasVisualPageContent(currentFragments)) {
+          if (!lines[i].manualPageBreakBefore) lastHintClosedPage = pages.length;
           closePage(
             // Quebra de COLUNA continua na mesma página; só a de página
             // fecha a folha com a coluna ao lado ainda vazia.
@@ -1454,6 +1735,10 @@ class LayoutComposer {
         // Quantas linhas cabem nesta página.
         var take = 0;
         var linesHeight = 0;
+        // Notas das linhas já aceitas nesta fatia: a linha da chamada só
+        // fica na página se a NOTA também couber nela (regra do Word).
+        final takenNoteIds = Set<PMNode>.identity();
+        var takenNotesHeight = 0;
         while (i + take < lines.length) {
           if (take > 0 &&
               (lines[i + take].manualPageBreakBefore ||
@@ -1463,20 +1748,42 @@ class LayoutComposer {
           final candidate = lines[i + take].heightTwips;
           final isLast = i + take + 1 == lines.length;
           final candidateAfter = isLast ? effectiveSpaceAfter : 0;
-          if (spaceBefore + linesHeight + candidate + candidateAfter <=
+          final candidateMarks = _footnoteMarksOf(lines[i + take]);
+          final candidateNotes = candidateMarks.isEmpty
+              ? 0
+              : notesHeightFor(candidateMarks, takenNoteIds);
+          if (spaceBefore +
+                  linesHeight +
+                  candidate +
+                  candidateAfter +
+                  takenNotesHeight +
+                  candidateNotes <=
               remaining) {
             linesHeight += candidate;
             spaceAfter = candidateAfter;
             take++;
+            takenNotesHeight += candidateNotes;
+            for (final mark in candidateMarks) {
+              final node = _footnoteMarkNodes[mark];
+              if (node != null) takenNoteIds.add(node);
+            }
             continue;
           }
           // Espaçamento posterior não cria uma página vazia sozinho: se a
           // última linha cabe, consome o restante da página e a próxima
           // unidade começa na página seguinte.
-          if (isLast && spaceBefore + linesHeight + candidate <= remaining) {
+          if (isLast &&
+              spaceBefore +
+                      linesHeight +
+                      candidate +
+                      takenNotesHeight +
+                      candidateNotes <=
+                  remaining) {
             linesHeight += candidate;
+            takenNotesHeight += candidateNotes;
             take++;
-            spaceAfter = remaining - spaceBefore - linesHeight;
+            spaceAfter =
+                remaining - spaceBefore - linesHeight - takenNotesHeight;
             forcePageAfterBlock = spaceAfter < effectiveSpaceAfter;
           }
           break;
@@ -1559,6 +1866,16 @@ class LayoutComposer {
         final height = spaceBefore + linesHeight + spaceAfter;
         final slice = lines.sublist(i, i + take);
         beginPage(index, blockOffset, ordinalBefore);
+        // Letra capitular (`w:framePr/@w:dropCap`): o parágrafo da letra
+        // FLUTUA à esquerda do seguinte, sem consumir altura própria.
+        final dropCap = _dropCapOf(block);
+        final dropCapWidth = dropCap == null
+            ? 0
+            : slice.fold<int>(0, (widest, line) {
+                final width = line.segments
+                    .fold<int>(0, (sum, segment) => sum + segment.widthTwips);
+                return width > widest ? width : widest;
+              });
         currentFragments.add(BlockFragment(
           columnIndex: activeColumnIndex,
           nodeId: officeNodeId(block),
@@ -1567,7 +1884,9 @@ class LayoutComposer {
           lines: slice,
           yTwips: cursorTwips,
           heightTwips: height,
-          indentTwips: blockFlow.textIndentTwips,
+          indentTwips: dropCap?.inMargin == true
+              ? blockFlow.textIndentTwips - dropCapWidth - dropCap!.gapTwips
+              : blockFlow.textIndentTwips,
           rightIndentTwips: blockStyle.rightIndentTwips,
           align: blockStyle.align,
           marker: firstLineOfBlock ? blockStyle.marker : null,
@@ -1601,6 +1920,25 @@ class LayoutComposer {
               blockStyle.rightIndentTwips,
         ));
         cursorTwips += height;
+        if (dropCap != null) {
+          // As N linhas seguintes encurtam à DIREITA da letra (o "Capitular"
+          // do Word); "Na Margem" não tira espaço do texto.
+          if (!dropCap.inMargin) {
+            activeWrapExclusions.add(_WrapExclusion(
+              topTwips: sliceTopTwips,
+              bottomTwips: sliceTopTwips + linesHeight,
+              leftTwips: blockFlow.textIndentTwips,
+              rightTwips:
+                  blockFlow.textIndentTwips + dropCapWidth + dropCap.gapTwips,
+              side: TextWrapSide.right,
+            ));
+          }
+          cursorTwips -= height;
+        }
+        for (final line in slice) {
+          final marks = _footnoteMarksOf(line);
+          if (marks.isNotEmpty) placeNotes(marks);
+        }
         // `wp:wrapTopAndBottom` reserva a faixa vertical inteira: o corpo
         // recomeça abaixo do objeto. Diferente da exclusão lateral, isso é
         // um deslocamento do CURSOR — nenhuma linha convive com a faixa.
@@ -1624,14 +1962,18 @@ class LayoutComposer {
         // duas geometrias na mesma faixa.
         if (currentFragments.isNotEmpty) closePage(force: true);
         sectionIndex++;
+        _regionSection = sectionIndex;
+        _regionSectionFirstPage = pages.length;
         activeSetup = sections[sectionIndex];
-        capacity = activeSetup.contentHeightTwips -
-            _footerBodyInsetTwips(
-              activeSetup,
-              _footerForPage(pages.length),
-              pages.length,
-            );
-        if (capacity < 0) capacity = 0;
+        _wrapPageSetup = activeSetup;
+        baseCapacity = activeSetup.contentHeightTwips -
+          _footerBodyInsetTwips(
+            activeSetup,
+            _footerForPage(pages.length),
+            pages.length,
+          );
+      capacity = baseCapacity - pageNotesHeight;
+      if (capacity < 0) capacity = 0;
         bodyTopInsetTwips = _headerBodyInsetTwips(
           activeSetup,
           _headerForPage(pages.length),
@@ -1718,8 +2060,71 @@ class LayoutComposer {
       currentFragments.addAll(pendingMetadataFragments);
       pendingMetadataFragments = <BlockFragment>[];
     }
+    if (!converged && partialResume == null && hasEndnotes) {
+      // Notas de fim: logo depois da última linha do corpo, abaixo de um
+      // separador (o traço de 2" do Word), na ordem das chamadas. Uma nota
+      // que não cabe continua na página seguinte, bloco a bloco.
+      final separatorTwips = footnoteSeparatorTwips;
+      final width = activeSetup.columnWidthTwips;
+      void openEndnotePage() {
+        closePage(force: true);
+        pageStartsInEndnotes = true;
+      }
+
+      var first = true;
+      for (final note in officeFootnotesIn(doc)) {
+        if (!officeIsEndnote(note)) continue;
+        final label = _footnoteLabels[note] ?? '';
+        final byWidth = _composedFootnotes.putIfAbsent(note, () => {});
+        final composed = byWidth.putIfAbsent(
+            width,
+            () => _composeFootnoteContent(note, label, width, diagnostics));
+        if (first) {
+          final firstHeight = composed.fragments.isEmpty
+              ? 0
+              : composed.fragments.first.heightTwips;
+          if (cursorTwips + separatorTwips + firstHeight > capacity &&
+              (currentFragments.isNotEmpty || pageNotes.isNotEmpty)) {
+            openEndnotePage();
+          }
+          pageEndnoteSeparatorY = cursorTwips;
+          cursorTwips += separatorTwips;
+          first = false;
+        }
+        var areaTop = cursorTwips;
+        var areaFragments = <BlockFragment>[];
+        void flushArea() {
+          if (areaFragments.isEmpty) return;
+          pageEndnotes.add(FootnoteArea(
+            noteId: '${note.attrs['noteId'] ?? ''}',
+            label: label,
+            yTwips: areaTop,
+            heightTwips: cursorTwips - areaTop,
+            fragments: areaFragments,
+          ));
+          areaFragments = <BlockFragment>[];
+        }
+
+        for (final fragment in composed.fragments) {
+          if (cursorTwips + fragment.heightTwips > capacity &&
+              (areaFragments.isNotEmpty ||
+                  pageEndnotes.isNotEmpty ||
+                  currentFragments.isNotEmpty)) {
+            flushArea();
+            openEndnotePage();
+            areaTop = cursorTwips;
+          }
+          areaFragments.add(fragment.withY(cursorTwips - areaTop));
+          cursorTwips += fragment.heightTwips;
+        }
+        flushArea();
+      }
+    }
+
     if (!converged &&
-        (currentFragments.isNotEmpty || pages.length == reusedPages.length)) {
+        (currentFragments.isNotEmpty ||
+            pageEndnotes.isNotEmpty ||
+            pages.length == reusedPages.length)) {
       closePage(force: true);
     }
 
@@ -1748,10 +2153,17 @@ class LayoutComposer {
     if (header == null &&
         footer == null &&
         headerVariants.isEmpty &&
-        footerVariants.isEmpty) {
+        footerVariants.isEmpty &&
+        sectionRegions.isEmpty) {
       return pages;
     }
     if (pages.isEmpty) return pages;
+    // Primeira página de cada seção: é onde a "Primeira página diferente"
+    // daquela seção vale.
+    final sectionFirstPage = <int, int>{};
+    for (final page in pages) {
+      sectionFirstPage.putIfAbsent(page.sectionIndex, () => page.index);
+    }
 
     final total = pages.length;
     final sharedHeaders = <PMNode, Map<PageSetupTwips, List<BlockFragment>>>{};
@@ -1785,24 +2197,49 @@ class LayoutComposer {
       );
     }
 
-    return [
-      for (final page in pages)
-        PageLayout(
-          index: page.index,
-          setup: page.setup,
-          fragments: page.fragments,
-          signature: page.signature,
-          header: compose(_headerForPage(page.index), page, sharedHeaders),
-          footer: compose(_footerForPage(page.index), page, sharedFooters),
-        )
-    ];
+    final savedSection = _regionSection;
+    final savedFirstPage = _regionSectionFirstPage;
+    try {
+      return [
+        for (final page in pages)
+          (() {
+            _regionSection = page.sectionIndex;
+            _regionSectionFirstPage =
+                sectionFirstPage[page.sectionIndex] ?? page.index;
+            return page.withRegions(
+              header:
+                  compose(_headerForPage(page.index), page, sharedHeaders),
+              footer:
+                  compose(_footerForPage(page.index), page, sharedFooters),
+            );
+          })(),
+      ];
+    } finally {
+      _regionSection = savedSection;
+      _regionSectionFirstPage = savedFirstPage;
+    }
   }
 
-  PMNode? _headerForPage(int pageIndex) =>
-      _regionForPage(headerVariants, header, pageIndex);
+  PMNode? _headerForPage(int pageIndex) => sectionRegions.isEmpty
+      ? _regionForPage(headerVariants, header, pageIndex)
+      : _sectionRegionForPage(true, pageIndex);
 
-  PMNode? _footerForPage(int pageIndex) =>
-      _regionForPage(footerVariants, footer, pageIndex);
+  PMNode? _footerForPage(int pageIndex) => sectionRegions.isEmpty
+      ? _regionForPage(footerVariants, footer, pageIndex)
+      : _sectionRegionForPage(false, pageIndex);
+
+  /// A região de [pageIndex] no modelo POR SEÇÃO, com a herança do OOXML.
+  PMNode? _sectionRegionForPage(bool isHeader, int pageIndex) {
+    final section = _regionSection.clamp(0, sectionRegions.length - 1);
+    final own = sectionRegions[section];
+    final variant = own.titlePage && pageIndex == _regionSectionFirstPage
+        ? 'first'
+        : evenAndOddHeaders && (pageIndex + 1).isEven
+            ? 'even'
+            : 'default';
+    return officeResolveSectionRegion(sectionRegions, section, variant,
+        isHeader: isHeader);
+  }
 
   PMNode? _regionForPage(
     Map<String, PMNode> variants,
@@ -1912,6 +2349,180 @@ class LayoutComposer {
     return fragments;
   }
 
+  /// Notas numeradas dentro de [block] (o que avança a numeração).
+  static int _numberedFootnotes(PMNode block) {
+    final notes = officeFootnotesIn(block);
+    if (notes.isEmpty) return 0;
+    return notes.where(officeFootnoteIsNumbered).length;
+  }
+
+  /// Chamadas de nota (não o número dentro da nota) desta linha.
+  static List<FootnoteMark> _footnoteMarksOf(LineBox line) {
+    List<FootnoteMark>? marks;
+    for (final segment in line.segments) {
+      final mark = segment.footnote;
+      if (mark == null || mark.inNote) continue;
+      (marks ??= <FootnoteMark>[]).add(mark);
+    }
+    return marks ?? const [];
+  }
+
+  /// Chamadas de nota nas células das [rows], em ordem de leitura.
+  static List<FootnoteMark> _footnoteMarksInRows(
+    List<TableRowBox> rows, [
+    List<FootnoteMark>? into,
+  ]) {
+    final marks = into ?? <FootnoteMark>[];
+    for (final row in rows) {
+      for (final cell in row.cells) {
+        if (cell.isMergeContinuation) continue;
+        for (final block in cell.blocks) {
+          for (final line in block.lines) {
+            marks.addAll(_footnoteMarksOf(line));
+          }
+        }
+        for (final table in cell.tables) {
+          _footnoteMarksInRows(table.rows, marks);
+        }
+      }
+    }
+    return marks;
+  }
+
+  /// O texto composto da nota de [mark], na largura [widthTwips].
+  _ComposedFootnote? _composedFootnoteFor(
+    FootnoteMark mark,
+    int widthTwips,
+    LayoutDiagnostics diagnostics,
+  ) {
+    final node = _footnoteMarkNodes[mark];
+    if (node == null) return null;
+    final byWidth = _composedFootnotes.putIfAbsent(node, () => {});
+    return byWidth.putIfAbsent(
+        widthTwips,
+        () => _composeFootnoteContent(
+            node, mark.label, widthTwips, diagnostics));
+  }
+
+  /// Empilha os blocos do `noteDoc` — o mesmo caminho do texto de caixa:
+  /// `docPos == -1`, fora do mapa de posições do corpo.
+  _ComposedFootnote _composeFootnoteContent(
+    PMNode footnote,
+    String label,
+    int widthTwips,
+    LayoutDiagnostics diagnostics,
+  ) {
+    final doc = officeFootnoteContent(footnote);
+    final savedLabel = _noteMarkLabel;
+    final savedId = _noteMarkId;
+    _noteMarkLabel = label;
+    _noteMarkId = '${footnote.attrs['noteId'] ?? ''}';
+    try {
+      final fragments = <BlockFragment>[];
+      var y = 0;
+      int? previousAfterTwips;
+      final listCounter = OfficeListCounter();
+      for (var i = 0; i < doc.childCount; i++) {
+        final block = doc.child(i);
+        if (_isZeroLayoutOpaqueBlock(block) || block.type.name == 'table') {
+          if (block.type.name == 'table') {
+            diagnostics.warnings
+                .add('tabela dentro de nota de rodapé preservada, não projetada');
+          }
+          continue;
+        }
+        final style = _blockStyleOf(block, listCounter.next(block));
+        final flow = _paragraphFlow(style);
+        final decoration = _blockDecorationOf(block);
+        final before =
+            _collapsedSpaceBefore(style.spaceBeforeTwips, previousAfterTwips);
+        final rawWidth =
+            widthTwips - flow.textIndentTwips - style.rightIndentTwips;
+        final lines = _breakLines(
+            block, rawWidth > 1 ? rawWidth : 1, style, diagnostics);
+        final lineHeight = lines.isEmpty
+            ? _resolvedLineHeightTwips(
+                _lineHeightTwips(
+                    style.family ?? baseFontFamily, style.baseSizePt),
+                style)
+            : lines.fold<int>(0, (sum, line) => sum + line.heightTwips);
+        final height = before + lineHeight + style.spaceAfterTwips;
+        fragments.add(BlockFragment(
+          nodeId: officeNodeId(block),
+          docPos: -1,
+          kind: block.type.name,
+          lines: lines,
+          yTwips: y,
+          heightTwips: height,
+          indentTwips: flow.textIndentTwips,
+          rightIndentTwips: style.rightIndentTwips,
+          align: style.align,
+          marker: style.marker,
+          markerPositionTwips: flow.markerPositionTwips,
+          markerStyle: style.marker == null ? null : _markerStyleOf(style),
+          widowControl: style.widowControl,
+          spaceBeforeTwips: before,
+          spaceAfterTwips: style.spaceAfterTwips,
+          backgroundColor: decoration.background,
+          borders: decoration.borders,
+        ));
+        y += height;
+        previousAfterTwips = style.spaceAfterTwips;
+      }
+      return _ComposedFootnote(fragments, y);
+    } finally {
+      _noteMarkLabel = savedLabel;
+      _noteMarkId = savedId;
+    }
+  }
+
+  /// O estilo do texto comentado: o realce do Word por baixo do trecho
+  /// (sem apagar um realce/sombreamento próprio do texto).
+  static ResolvedRunStyle _withCommentHighlight(ResolvedRunStyle style) {
+    if (style.backgroundColor != null) return style;
+    return ResolvedRunStyle(
+      family: style.family,
+      sizePt: style.sizePt,
+      bold: style.bold,
+      italic: style.italic,
+      underline: style.underline,
+      strike: style.strike,
+      color: style.color,
+      backgroundColor: commentHighlightColor,
+      link: style.link,
+      letterSpacingTwips: style.letterSpacingTwips,
+      scriptBaseSizePt: style.scriptBaseSizePt,
+      baselineShiftPt: style.baselineShiftPt,
+      effect: style.effect,
+    );
+  }
+
+  /// O estilo da chamada/número da nota: sobrescrito, a menos que o run já
+  /// declare `vertAlign` (o estilo "Ref. de nota de rodapé" do Word).
+  static ResolvedRunStyle _footnoteMarkStyle(ResolvedRunStyle style) {
+    if (style.scriptBaseSizePt != null) return style;
+    return ResolvedRunStyle(
+      family: style.family,
+      sizePt: style.sizePt * .65,
+      scriptBaseSizePt: style.sizePt,
+      baselineShiftPt: style.sizePt * .35,
+      bold: style.bold,
+      italic: style.italic,
+      underline: style.underline,
+      strike: style.strike,
+      color: style.color,
+      backgroundColor: style.backgroundColor,
+      link: style.link,
+      letterSpacingTwips: style.letterSpacingTwips,
+      effect: style.effect,
+    );
+  }
+
+  /// Cor do texto sem marca de cor. É preto no corpo; dentro de uma
+  /// autoforma é a cor do `a:fontRef` (branco numa forma cheia), aplicada só
+  /// enquanto o miolo dela é composto.
+  String _defaultTextColor = '#000000';
+
   /// Compõe a árvore PM destacada de `w:txbxContent` no espaço interno da
   /// shape. Estes fragmentos são apenas projeção: `docPos == -1` impede que
   /// entrem no mapa de posições do documento externo.
@@ -1941,6 +2552,26 @@ class LayoutComposer {
       return const [];
     }
 
+    final fontColor = textBoxNode.attrs['fontColor'];
+    final previousColor = _defaultTextColor;
+    if (fontColor is String && fontColor.startsWith('#')) {
+      _defaultTextColor = fontColor;
+    }
+    try {
+      return _composeTextBoxBlocks(
+          doc, widthTwips, insetLeftTwips, insetRightTwips, diagnostics);
+    } finally {
+      _defaultTextColor = previousColor;
+    }
+  }
+
+  List<BlockFragment> _composeTextBoxBlocks(
+    PMNode doc,
+    int widthTwips,
+    int insetLeftTwips,
+    int insetRightTwips,
+    LayoutDiagnostics diagnostics,
+  ) {
     final rawContentWidth = widthTwips - insetLeftTwips - insetRightTwips;
     final contentWidth = rawContentWidth > 0 ? rawContentWidth : 1;
     final fragments = <BlockFragment>[];
@@ -2736,8 +3367,9 @@ class LayoutComposer {
     var sizePt = blockStyle.baseSizePt;
     var bold = blockStyle.bold;
     var italic = false, underline = false, strike = false;
-    var color = '#000000';
+    var color = _defaultTextColor;
     String? link, script, backgroundColor;
+    Map<String, Object?>? effect;
     var letterSpacingTwips = 0;
     for (final mark in text.marks) {
       switch (mark.type.name) {
@@ -2766,8 +3398,15 @@ class LayoutComposer {
           letterSpacingTwips = raw is num
               ? raw.toInt()
               : int.tryParse('$raw') ?? letterSpacingTwips;
+        case 'textEffect':
+          final raw = mark.attrs['value'];
+          if (raw is Map) effect = Map<String, Object?>.from(raw)..remove('xml');
       }
     }
+    // O preenchimento do WordArt É a cor do texto; `none` (letra vazada)
+    // mantém a cor para quem não desenha contorno.
+    final effectFill = effect?['fill'];
+    if (effectFill is String && effectFill.startsWith('#')) color = effectFill;
     final isScript = script == 'super' || script == 'sub';
     return ResolvedRunStyle(
       family: family,
@@ -2783,6 +3422,7 @@ class LayoutComposer {
       backgroundColor: backgroundColor,
       link: link,
       letterSpacingTwips: letterSpacingTwips,
+      effect: effect == null || effect.isEmpty ? null : effect,
     );
   }
 
@@ -2952,85 +3592,6 @@ class LayoutComposer {
     );
   }
 
-  static bool _isLatinLetter(int codeUnit) =>
-      (codeUnit >= 0x41 && codeUnit <= 0x5a) ||
-      (codeUnit >= 0x61 && codeUnit <= 0x7a) ||
-      (codeUnit >= 0xc0 && codeUnit <= 0xd6) ||
-      (codeUnit >= 0xd8 && codeUnit <= 0xf6) ||
-      (codeUnit >= 0xf8 && codeUnit <= 0xff);
-
-  static bool _isHyphenationVowel(int codeUnit) {
-    final char = String.fromCharCode(codeUnit).toLowerCase();
-    return 'aeiouáéíóúâêôãõàü'.contains(char);
-  }
-
-  /// Pontos silábicos conservadores para palavras latinas.
-  ///
-  /// O DOCX não armazena os hífens automáticos; o Word os calcula a
-  /// partir do idioma/dicionário. Aqui reproduzimos a parte determinística
-  /// necessária ao layout: V-C-V quebra antes da consoante e, em grupos,
-  /// preservamos ataques comuns (br, pr, tr, ch, lh, nh etc.). Pontos muito
-  /// perto das extremidades são descartados para não fragmentar palavras
-  /// curtas.
-  static List<int> _automaticHyphenationPoints(String text) {
-    var coreEnd = text.length;
-    while (coreEnd > 0 && !_isLatinLetter(text.codeUnitAt(coreEnd - 1))) {
-      coreEnd--;
-    }
-    if (coreEnd < 5) return const [];
-    for (var i = 0; i < coreEnd; i++) {
-      if (!_isLatinLetter(text.codeUnitAt(i))) return const [];
-    }
-
-    const onsetPairs = {
-      'bl',
-      'br',
-      'ch',
-      'cl',
-      'cr',
-      'dr',
-      'fl',
-      'fr',
-      'gl',
-      'gr',
-      'gu',
-      'lh',
-      'nh',
-      'pl',
-      'pr',
-      'qu',
-      'tl',
-      'tr',
-      'vr',
-    };
-    final points = <int>[];
-    var index = 0;
-    while (index < coreEnd && !_isHyphenationVowel(text.codeUnitAt(index))) {
-      index++;
-    }
-    while (index < coreEnd) {
-      // Uma sequência de vogais é tratada como um único núcleo. Isso
-      // evita inventar quebras em ditongos sem um dicionário linguístico.
-      while (index < coreEnd && _isHyphenationVowel(text.codeUnitAt(index))) {
-        index++;
-      }
-      final consonantStart = index;
-      while (index < coreEnd && !_isHyphenationVowel(text.codeUnitAt(index))) {
-        index++;
-      }
-      if (index >= coreEnd) break; // sem outro núcleo: sufixo final
-      final consonantCount = index - consonantStart;
-      if (consonantCount <= 0) continue;
-      var cut = consonantStart;
-      if (consonantCount > 1) {
-        final pair = text.substring(index - 2, index).toLowerCase();
-        cut = onsetPairs.contains(pair) ? index - 2 : index - 1;
-      }
-      if (cut >= 2 && coreEnd - cut >= 2) points.add(cut);
-    }
-    return points;
-  }
-
   static bool _isHangingPunctuation(String text) {
     if (text.isEmpty) return false;
     return '.,;:!?)]}\u00bb”’'.contains(text.substring(text.length - 1));
@@ -3054,7 +3615,11 @@ class LayoutComposer {
       baseFontSizePt: baseFontSizePt,
       fontRegistryGeneration: FontRegistry.instance.generation,
     );
-    final cached = _tableLineCache._lookup(key);
+    // Os números das notas dependem da posição no documento inteiro: um
+    // bloco com nota não pode reaproveitar linhas de outra composição.
+    final cacheable =
+        officeFootnotesIn(block).isEmpty && _commentOpenBefore == null;
+    final cached = cacheable ? _tableLineCache._lookup(key) : null;
     if (cached != null) {
       diagnostics.warnings.addAll(cached.warnings);
       return cached.lines;
@@ -3068,7 +3633,7 @@ class LayoutComposer {
       honorRenderedPageBreaks: honorRenderedPageBreaks,
     );
     diagnostics.warnings.addAll(localDiagnostics.warnings);
-    _tableLineCache._store(
+    if (cacheable) _tableLineCache._store(
       key,
       _CachedTableLines(lines, localDiagnostics.warnings),
     );
@@ -3099,9 +3664,14 @@ class LayoutComposer {
     // Tokens (palavra/espaço) com estilo, mantendo o offset de caractere.
     final tokens = <_Token>[];
     var charOffset = 0;
+    // Comentários abertos neste ponto do bloco (realce do trecho).
+    var openComments = _commentOpenBefore?[block] ?? const <String>{};
     block.content.forEach((child, offset, index) {
       if (child.isText) {
-        final style = _styleOfText(child, blockStyle);
+        var style = _styleOfText(child, blockStyle);
+        if (openComments.isNotEmpty && showComments) {
+          style = _withCommentHighlight(style);
+        }
         final text = child.text!;
         // Tab é unidade própria: não pode ser colapsado junto com espaços,
         // especialmente quando abre o parágrafo.
@@ -3153,8 +3723,55 @@ class LayoutComposer {
           modelLength: child.nodeSize,
         ));
         charOffset += child.nodeSize;
+      } else if (child.type.name == officeFootnoteNodeName ||
+          (_noteMarkLabel != null && officeIsFootnoteRefMarker(child))) {
+        final inNote = child.type.name != officeFootnoteNodeName;
+        final label = inNote
+            ? _noteMarkLabel!
+            : _footnoteLabels[child] ??
+                (officeFootnoteIsNumbered(child) ? footnoteNumbering.label(0) : '');
+        final mark = FootnoteMark(
+          noteId: inNote ? (_noteMarkId ?? '') : '${child.attrs['noteId'] ?? ''}',
+          label: label,
+          inNote: inNote,
+          endnote: inNote
+              ? officeIsEndnoteRefMarker(child)
+              : officeIsEndnote(child),
+        );
+        if (!inNote) _footnoteMarkNodes[mark] = child;
+        final style = _footnoteMarkStyle(_styleOfText(child, blockStyle));
+        tokens.add(_Token(
+          text: label,
+          style: style,
+          isSpace: false,
+          widthTwips:
+              label.isEmpty ? 0 : (_measurePt(style, label) * 20).round(),
+          charStart: charOffset,
+          modelLength: child.nodeSize,
+          footnote: mark,
+        ));
+        charOffset += child.nodeSize;
+      } else if (child.type.name == officeCommentNodeName) {
+        tokens.add(_Token(
+          text: '',
+          style: _styleOfText(child, blockStyle),
+          isSpace: false,
+          widthTwips: 0,
+          charStart: charOffset,
+          isOpaqueInline: true,
+          commentId: showComments ? '${child.attrs['commentId'] ?? ''}' : null,
+          modelLength: child.nodeSize,
+        ));
+        charOffset += child.nodeSize;
       } else if (child.type.name == 'opaqueInline') {
         final insert = child.attrs['insert'];
+        if (showComments) {
+          if (officeCommentMarkerOf(child) case final marker?) {
+            openComments = marker.start
+                ? {...openComments, marker.id}
+                : ({...openComments}..remove(marker.id));
+          }
+        }
         tokens.add(_Token(
           text: '',
           style: _styleOfText(child, blockStyle),
@@ -3179,6 +3796,23 @@ class LayoutComposer {
         final insetTop = integer('insetTop', 0);
         final insetRight = integer('insetRight', 0);
         final insetBottom = integer('insetBottom', 0);
+        final contentBlocks = _composeTextBoxContent(
+          child,
+          width,
+          insetLeft,
+          insetRight,
+          diagnostics,
+        );
+        var height = integer('height', 720);
+        if (child.attrs['autoFit'] == true && contentBlocks.isNotEmpty) {
+          // `a:spAutoFit` (WordArt): a forma cresce para caber o texto — o
+          // Word grava o tamanho final ao salvar; aqui ele é recalculado a
+          // cada composição, então digitar no WordArt nunca corta a linha.
+          final last = contentBlocks.last;
+          final needed =
+              last.yTwips + last.heightTwips + insetTop + insetBottom;
+          if (needed > height) height = needed;
+        }
         tokens.add(_Token(
           text: '',
           style: style,
@@ -3188,14 +3822,8 @@ class LayoutComposer {
           textBox: FloatingTextBoxLayout(
             text: '${child.attrs['text'] ?? ''}',
             widthTwips: width,
-            heightTwips: integer('height', 720),
-            contentBlocks: _composeTextBoxContent(
-              child,
-              width,
-              insetLeft,
-              insetRight,
-              diagnostics,
-            ),
+            heightTwips: height,
+            contentBlocks: contentBlocks,
             insetLeftTwips: insetLeft,
             insetTopTwips: insetTop,
             insetRightTwips: insetRight,
@@ -3215,7 +3843,33 @@ class LayoutComposer {
             wrapDistRightTwips: integer('wrapDistRight', 0),
             wrapDistBottomTwips: integer('wrapDistBottom', 0),
             charStartInBlock: charOffset,
+            positionHRelativeFrom:
+                child.attrs['positionHRelativeFrom']?.toString(),
+            positionVAlign: child.attrs['positionVAlign']?.toString(),
+            shape: child.attrs['shape']?.toString(),
+            shapePath: child.attrs['shapePath']?.toString(),
+            rotationDeg: (child.attrs['rotation'] as num?)?.toDouble() ?? 0,
+            flipH: child.attrs['flipH'] == true,
+            flipV: child.attrs['flipV'] == true,
+            lineDash: child.attrs['lineDash']?.toString(),
+            headEnd: child.attrs['headEnd']?.toString(),
+            tailEnd: child.attrs['tailEnd']?.toString(),
+            backgroundAlpha:
+                (child.attrs['backgroundAlpha'] as num?)?.toDouble(),
+            verticalAnchor: child.attrs['verticalAnchor']?.toString(),
           ),
+          modelLength: child.nodeSize,
+        ));
+        charOffset += child.nodeSize;
+      } else if (_anchoredImageOf(child, charOffset) case final box?) {
+        // Imagem ancorada: fora do fluxo, como uma caixa de texto.
+        tokens.add(_Token(
+          text: '',
+          style: _styleOfText(child, blockStyle),
+          isSpace: false,
+          widthTwips: 0,
+          charStart: charOffset,
+          textBox: box,
           modelLength: child.nodeSize,
         ));
         charOffset += child.nodeSize;
@@ -3239,6 +3893,9 @@ class LayoutComposer {
               child.type.name == 'image' ? child.attrs['src'] as String? : null,
           imageHeightTwips: child.type.name == 'image'
               ? (child.attrs['height'] as num?)?.toInt()
+              : null,
+          imageCrop: child.type.name == 'image'
+              ? ImageCrop.fromDrawingXml(_drawingXmlOf(child))
               : null,
         ));
         charOffset += child.nodeSize;
@@ -3415,6 +4072,8 @@ class LayoutComposer {
               !token.isDiscretionaryHyphen &&
               segments.last.textBox == null &&
               token.textBox == null &&
+              segments.last.footnote == null &&
+              token.footnote == null &&
               identical(segments.last.style, token.style)) {
             segments[segments.length - 1] = LineSegment(
               text: segments.last.text + token.text,
@@ -3428,12 +4087,15 @@ class LayoutComposer {
               widthTwips: token.widthTwips,
               imageSrc: token.imageSrc,
               imageHeightTwips: token.imageHeightTwips,
+              imageCrop: token.imageCrop,
               hardBreak: token.hardBreak,
               isTab: token.isTab,
               tabLeader: token.tabLeader,
               isOpaqueInline: token.isOpaqueInline,
               isDiscretionaryHyphen: token.isDiscretionaryHyphen,
               textBox: token.textBox,
+              footnote: token.footnote,
+              commentId: token.commentId,
             ));
           }
         }
@@ -3559,6 +4221,14 @@ class LayoutComposer {
           endedWithHardBreak = false;
           continue;
         }
+        if (token.footnote != null) {
+          // A chamada fica COLADA à palavra anterior ("prazo¹"): nunca abre
+          // a linha seguinte sozinha, mesmo que estoure alguns twips.
+          current.add(token);
+          currentWidth += token.widthTwips;
+          endedWithHardBreak = false;
+          continue;
+        }
         if (token.isSpace) {
           if (!currentHasFlow()) continue; // colapsa espaço no início da linha
           current.add(token);
@@ -3596,7 +4266,7 @@ class LayoutComposer {
                 raggedGap > blockStyle.hyphenationZoneTwips &&
                 token.modelLength == token.text.length) {
               final hyphenWidth = _ptToTwips(_measurePt(token.style, '-'));
-              final points = _automaticHyphenationPoints(token.text);
+              final points = officeTokenHyphenationPoints(token.text, hyphenator);
               for (final cut in points.reversed) {
                 final headText = token.text.substring(0, cut);
                 final headWidth = _ptToTwips(_measurePt(token.style, headText));
@@ -3719,6 +4389,51 @@ class LayoutComposer {
     return own.isEmpty ? lines : composeLines(wrapField.merged(own));
   }
 
+  /// A imagem `wp:anchor` de [image] como objeto flutuante, ou `null` se
+  /// ela é inline (`wp:inline`) ou não traz o DrawingML de origem.
+  ///
+  /// A posição, a disposição do texto e as distâncias saem do próprio
+  /// `wp:anchor` preservado em `extra.wordDrawing` — o mesmo XML que volta
+  /// ao DOCX, então tela, PDF e arquivo nunca divergem.
+  FloatingTextBoxLayout? _anchoredImageOf(PMNode image, int charOffset) {
+    if (image.type.name != 'image') return null;
+    final extra = image.attrs['extra'];
+    if (extra is! Map || extra['wordDrawingInline'] != false) return null;
+    final xml = extra['wordDrawing'];
+    if (xml is! String || !xml.contains('<wp:anchor')) return null;
+    final anchor = _floatingAnchorOf(xml);
+    int size(String key) {
+      final raw = image.attrs[key];
+      return raw is num && raw > 0 ? raw.toInt() : 1;
+    }
+
+    return FloatingTextBoxLayout(
+      text: '',
+      widthTwips: size('width'),
+      heightTwips: size('height'),
+      imageSrc: '${image.attrs['src'] ?? ''}',
+      imageCrop: ImageCrop.fromDrawingXml(xml),
+      offsetXTwips: anchor.offsetXTwips,
+      offsetYTwips: anchor.offsetYTwips,
+      positionHAlign: anchor.hAlign,
+      positionHRelativeFrom: anchor.hRelativeFrom,
+      positionVRelativeFrom: anchor.vRelativeFrom,
+      wrapMode: anchor.wrapMode,
+      wrapSide: _wrapSideOf(anchor.wrapSide),
+      wrapDistLeftTwips: anchor.distLeftTwips,
+      wrapDistTopTwips: anchor.distTopTwips,
+      wrapDistRightTwips: anchor.distRightTwips,
+      wrapDistBottomTwips: anchor.distBottomTwips,
+      charStartInBlock: charOffset,
+    );
+  }
+
+  String? _drawingXmlOf(PMNode image) {
+    final extra = image.attrs['extra'];
+    final xml = extra is Map ? extra['wordDrawing'] : null;
+    return xml is String ? xml : null;
+  }
+
   /// Disposição do texto de um nó `textBox`.
   ///
   /// O atributo `wrapMode` é a fonte autoritativa (a importação o extrai do
@@ -3758,6 +4473,45 @@ class LayoutComposer {
   /// para desenhar a caixa (`dom_renderer._renderTextBox`); qualquer
   /// divergência aqui apareceria como texto encostando no objeto ou um
   /// buraco ao lado dele.
+  /// A letra capitular de [block] (`w:framePr` com `w:dropCap`), ou null.
+  static ({bool inMargin, int lines, int gapTwips})? _dropCapOf(PMNode block) {
+    final word = block.attrs['word'];
+    if (word is! Map) return null;
+    final frame = word['framePr'];
+    if (frame is! Map) return null;
+    final kind = frame['dropCap'];
+    if (kind != 'drop' && kind != 'margin') return null;
+    // Uma capitular com mais de uma linha de texto não é mais "uma letra":
+    // a heurística de flutuar só vale para o parágrafo curto do Word.
+    if (block.textContent.length > 8) return null;
+    final gap = frame['hSpaceTwips'];
+    final lines = frame['lines'];
+    return (
+      inMargin: kind == 'margin',
+      lines: lines is num ? lines.toInt() : 3,
+      gapTwips: gap is num ? gap.toInt() : 0,
+    );
+  }
+
+  /// Geometria da seção em paginação: converte a âncora relativa à
+  /// página/margem de um objeto com contorno para o espaço do corpo.
+  PageSetupTwips? _wrapPageSetup;
+
+  /// Posição de [box] no espaço do corpo (0 = margem esquerda/superior)
+  /// quando a âncora é relativa à página/margem; `null` por eixo quando ela
+  /// é relativa ao texto.
+  ({int? left, int? top}) _bodyAnchorOf(FloatingTextBoxLayout box) {
+    final setup = _wrapPageSetup;
+    if (setup == null) return (left: null, top: null);
+    final onPage = floatingPagePosition(box, setup);
+    return (
+      left: setup.columns > 1 || onPage.left == null
+          ? null
+          : onPage.left! - setup.marginLeftTwips,
+      top: onPage.top == null ? null : onPage.top! - setup.marginTopTwips,
+    );
+  }
+
   List<_WrapExclusion> _wrapExclusionsOf(
     List<LineBox> lines, {
     required int blockTopTwips,
@@ -3777,8 +4531,9 @@ class LayoutComposer {
           'right' => blockWidthTwips - width + box.offsetXTwips,
           _ => line.indentTwips + box.offsetXTwips,
         };
-        final left = blockLeftTwips + leftInBlock;
-        final top = lineTop + box.offsetYTwips;
+        final onBody = _bodyAnchorOf(box);
+        final left = onBody.left ?? blockLeftTwips + leftInBlock;
+        final top = onBody.top ?? lineTop + box.offsetYTwips;
         result.add(_WrapExclusion(
           topTwips: top - box.wrapDistTopTwips,
           bottomTwips: top + height + box.wrapDistBottomTwips,
@@ -3805,8 +4560,8 @@ class LayoutComposer {
         final box = segment.textBox;
         if (box == null || !box.wrapTopAndBottom) continue;
         final height = box.heightTwips > 0 ? box.heightTwips : 1;
-        final candidate =
-            lineTop + box.offsetYTwips + height + box.wrapDistBottomTwips;
+        final top = _bodyAnchorOf(box).top ?? lineTop + box.offsetYTwips;
+        final candidate = top + height + box.wrapDistBottomTwips;
         if (candidate > bottom) bottom = candidate;
       }
       lineTop += line.heightTwips;
@@ -3907,7 +4662,9 @@ extension _TableComposition on LayoutComposer {
       availableTwips: availableTwips,
       honorRenderedPageBreaks: honorRenderedPageBreaks,
     );
-    final cached = _tableCache._lookup(key);
+    final cacheable =
+        officeFootnotesIn(table).isEmpty && _commentOpenBefore == null;
+    final cached = cacheable ? _tableCache._lookup(key) : null;
     if (cached != null) {
       diagnostics.warnings.addAll(cached.warnings);
       // Pagination splits rows by replacing/inserting entries. The cached
@@ -3924,10 +4681,12 @@ extension _TableComposition on LayoutComposer {
       honorRenderedPageBreaks: honorRenderedPageBreaks,
     );
     diagnostics.warnings.addAll(localDiagnostics.warnings);
-    _tableCache._store(
-      key,
-      _CachedTableLayout(rows, localDiagnostics.warnings),
-    );
+    if (cacheable) {
+      _tableCache._store(
+        key,
+        _CachedTableLayout(rows, localDiagnostics.warnings),
+      );
+    }
     return List<TableRowBox>.of(rows);
   }
 
@@ -5662,6 +6421,7 @@ class _Token {
     required this.charStart,
     this.imageSrc,
     this.imageHeightTwips,
+    this.imageCrop,
     this.hardBreak = false,
     this.pageBreak = false,
     this.columnBreak = false,
@@ -5671,8 +6431,15 @@ class _Token {
     this.renderedPageBreakHint = false,
     this.isDiscretionaryHyphen = false,
     this.textBox,
+    this.footnote,
+    this.commentId,
     int? modelLength,
   }) : modelLength = modelLength ?? text.length;
+
+  final FootnoteMark? footnote;
+
+  /// Átomo de comentário (a marca projetada no texto).
+  final String? commentId;
 
   final String text;
   final ResolvedRunStyle style;
@@ -5681,6 +6448,7 @@ class _Token {
   final int charStart;
   final String? imageSrc;
   final int? imageHeightTwips;
+  final ImageCrop? imageCrop;
   final bool hardBreak;
   final bool pageBreak;
 
@@ -5695,4 +6463,82 @@ class _Token {
   final int modelLength;
 
   int get charEnd => charStart + modelLength;
+}
+
+final class _ComposedFootnote {
+  const _ComposedFootnote(this.fragments, this.heightTwips);
+  final List<BlockFragment> fragments;
+  final int heightTwips;
+}
+
+/// O que o layout precisa de um `wp:anchor`, lido do XML preservado.
+typedef _FloatingAnchor = ({
+  int offsetXTwips,
+  int offsetYTwips,
+  String? hAlign,
+  String? hRelativeFrom,
+  String? vRelativeFrom,
+  TextWrapMode wrapMode,
+  String? wrapSide,
+  int distLeftTwips,
+  int distTopTwips,
+  int distRightTwips,
+  int distBottomTwips,
+});
+
+final _anchorCache = <String, _FloatingAnchor>{};
+
+_FloatingAnchor _floatingAnchorOf(String xml) {
+  final cached = _anchorCache[xml];
+  if (cached != null) return cached;
+  final open = RegExp(r'<wp:anchor\b([^>]*)>').firstMatch(xml)?[1] ?? '';
+  String? attr(String source, String name) =>
+      RegExp('\\b$name="([^"]*)"').firstMatch(source)?[1];
+  int emu(String? raw) => ((int.tryParse(raw?.trim() ?? '') ?? 0) / 635).round();
+
+  ({String? relativeFrom, int offset, String? align}) position(String tag) {
+    final m = RegExp('<wp:$tag\\b([^>]*)>(.*?)</wp:$tag>', dotAll: true)
+        .firstMatch(xml);
+    if (m == null) return (relativeFrom: null, offset: 0, align: null);
+    final body = m[2]!;
+    return (
+      relativeFrom: attr(m[1]!, 'relativeFrom'),
+      offset: emu(RegExp(r'<wp:posOffset>([^<]*)</wp:posOffset>')
+          .firstMatch(body)?[1]),
+      align: RegExp(r'<wp:align>([^<]*)</wp:align>').firstMatch(body)?[1]?.trim(),
+    );
+  }
+
+  final h = position('positionH');
+  final v = position('positionV');
+  final wrap =
+      RegExp(r'<wp:(wrapSquare|wrapTight|wrapThrough|wrapTopAndBottom|wrapNone)\b([^>]*)')
+          .firstMatch(xml);
+  final behind = attr(open, 'behindDoc');
+  final wrapMode = switch (wrap?[1]) {
+    'wrapSquare' => TextWrapMode.square,
+    'wrapTight' => TextWrapMode.tight,
+    'wrapThrough' => TextWrapMode.through,
+    'wrapTopAndBottom' => TextWrapMode.topAndBottom,
+    _ => behind == '1' || behind == 'true'
+        ? TextWrapMode.behindText
+        : TextWrapMode.inFrontOfText,
+  };
+  final wrapAttrs = wrap?[2] ?? '';
+  int dist(String name) => emu(attr(wrapAttrs, name) ?? attr(open, name));
+  final result = (
+    offsetXTwips: h.offset,
+    offsetYTwips: v.offset,
+    hAlign: h.align,
+    hRelativeFrom: h.relativeFrom,
+    vRelativeFrom: v.relativeFrom,
+    wrapMode: wrapMode,
+    wrapSide: attr(wrapAttrs, 'wrapText'),
+    distLeftTwips: dist('distL'),
+    distTopTwips: dist('distT'),
+    distRightTwips: dist('distR'),
+    distBottomTwips: dist('distB'),
+  );
+  if (_anchorCache.length > 512) _anchorCache.clear();
+  return _anchorCache[xml] = result;
 }

@@ -74,9 +74,13 @@ List<DomElement> buildFileTab(RibbonContext ctx) {
               final setup = OfficeDocxCodec.pageSetupOf(snapshot);
               final sections = OfficeDocxCodec.pageSetupsOf(snapshot);
               final headerVariants =
-                  OfficeDocxCodec.regionVariantsOf(snapshot.headers, c.schema);
+                  OfficeDocxCodec.finalSectionRegionVariantsOf(
+                      snapshot.headers, c.schema);
               final footerVariants =
-                  OfficeDocxCodec.regionVariantsOf(snapshot.footers, c.schema);
+                  OfficeDocxCodec.finalSectionRegionVariantsOf(
+                      snapshot.footers, c.schema);
+              final sectionRegions =
+                  OfficeDocxCodec.sectionRegionsOf(snapshot, c.schema);
               final header = headerVariants['default'] ?? emptyRegion;
               final footer = footerVariants['default'] ?? emptyRegion;
               final titlePage = OfficeDocxCodec.titlePageOf(snapshot);
@@ -98,6 +102,9 @@ List<DomElement> buildFileTab(RibbonContext ctx) {
                 titlePage: titlePage,
                 evenAndOddHeaders: evenAndOddHeaders,
                 timings: warmupTimings,
+                sectionRegions: sectionRegions,
+                footnoteNumbering:
+                    OfficeDocxCodec.footnoteNumberingOf(snapshot),
               );
               warmupWatch.stop();
               phaseTimings['layoutWarmupMs'] =
@@ -137,6 +144,9 @@ List<DomElement> buildFileTab(RibbonContext ctx) {
                   // part.
                   sourceDocxBytes: bytes,
                   sourceMap: snapshot.sourceMap,
+                  sectionRegions: sectionRegions,
+                  footnoteNumbering:
+                      OfficeDocxCodec.footnoteNumberingOf(snapshot),
                   sourceFileName: name,
                   // A galeria de estilos (F8) vem do codec, não do snapshot:
                   // com `includePackageResources: false` o `styles.xml` não

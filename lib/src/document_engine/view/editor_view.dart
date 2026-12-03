@@ -113,6 +113,8 @@ class OfficeEditorView {
     _paste = _handlePaste;
     _compositionStart = _handleCompositionStart;
     _compositionEnd = _handleCompositionEnd;
+    _doubleClick = _handleDoubleClick;
+    _mouseUp = _handleMouseUp;
     host.addEventListener('beforeinput', _beforeInput);
     host.addEventListener('keydown', _keyDown);
     host.addEventListener('pointerdown', _pointerDown);
@@ -121,6 +123,8 @@ class OfficeEditorView {
     host.addEventListener('paste', _paste);
     host.addEventListener('compositionstart', _compositionStart);
     host.addEventListener('compositionend', _compositionEnd);
+    host.addEventListener('dblclick', _doubleClick);
+    host.addEventListener('mouseup', _mouseUp);
     if (virtualization != null || onVisiblePageChange != null) {
       _scroll = _handleScroll;
       (_scrollContainer ?? host).addEventListener('scroll', _scroll!);
@@ -240,6 +244,12 @@ class OfficeEditorView {
   late DomEventListener _paste;
   late DomEventListener _compositionStart;
   late DomEventListener _compositionEnd;
+  late DomEventListener _doubleClick;
+  late DomEventListener _mouseUp;
+
+  /// Âncora do modelo no `pointerdown` de um Shift+clique; ver
+  /// [_handleMouseUp].
+  int? _shiftClickAnchor;
   final OfficeClipboard _clipboard = const OfficeClipboard();
   final OfficeDomReconciler _reconciler = const OfficeDomReconciler();
   DomEventListener? _scroll;
@@ -254,6 +264,32 @@ class OfficeEditorView {
   int _paginationGeneration = 0;
   int? _pinnedDocumentPosition;
   ({int position, int page, int? lineStart})? _caretPageAffinity;
+
+  /// Coluna (x de tela) da última seta vertical resolvida pela view, válida
+  /// enquanto o caret continuar em [position] e no mesmo x de tela
+  /// ([caretX]) — zoom ou relayout invalidam a coordenada. Ver
+  /// [_handlePageArrow].
+  ({int position, double x, double caretX})? _verticalGoal;
+
+  /// A view roda no Gecko (Firefox)? Dois comportamentos nativos dele não
+  /// servem à projeção paginada e são resolvidos pela própria view:
+  ///
+  /// * **setas verticais**: cada `.dq-office-line` é `position:absolute`, e
+  ///   a busca de linha do Gecko (`nsFrameSelection`/`PeekOffset`) não
+  ///   atravessa caixas posicionadas — ArrowUp/ArrowDown deixam o caret no
+  ///   CONTÊINER da página (offset entre blocos), saltam para um parágrafo
+  ///   distante ou não o movem ([_handlePageArrow]);
+  /// * **edição sobre seleção entre páginas**: sem `beforeinput` quando a
+  ///   seleção atravessa superfícies editáveis
+  ///   ([_handleGeckoCrossSurfaceEdit]).
+  ///
+  /// Chromium e WebKit resolvem os dois casos nativamente, e lá a view não
+  /// interfere (preserva a coluna-alvo e a afinidade de linha do próprio
+  /// browser). Reproduzido em `test/cross_browser/`.
+  late final bool _gecko = () {
+    final userAgent = _adapter.userAgent ?? '';
+    return userAgent.contains('Gecko/') && userAgent.contains('Firefox/');
+  }();
 
   /// Uma região externa (cabeçalho/rodapé) também precisa manter sua página
   /// montada, sem deslocar a seleção estacionada do corpo.
@@ -388,11 +424,13 @@ class OfficeEditorView {
     final replacingAll =
         _state.selection is AllSelection && transaction.docChanged;
     prepareTransaction?.call(transaction);
+    final focusedPage = _focusedPageIndex();
     final before = _state;
     _state = _state.apply(transaction);
     onTransaction?.call(transaction, before, _state);
     if (transaction.docChanged) {
       _caretPageAffinity = null;
+      _verticalGoal = null;
       // `lastRenderedPageBreak` descreve o layout da última gravação feita
       // pelo Word. Qualquer mutação do documento torna o conjunto inteiro
       // obsoleto, inclusive mudanças de marca que não produzem StepMap.
@@ -411,11 +449,51 @@ class OfficeEditorView {
       // Só remonte se o documento ou a janela de páginas tiver mudado.
       if (transaction.docChanged || _computeWindow() != _window) _project();
       _writeSelection();
+      if (focusedPage != null) _restoreLostFocus(focusedPage);
     }
     if (replacingAll && _state.selection.empty) {
       (_scrollContainer ?? host).scrollTop = 0;
     }
     onStateChange?.call(_state);
+  }
+
+  /// A página (`data-page`) da superfície deste editor que detém o foco; ''
+  /// quando o foco está no host fora de uma página; null sem foco aqui.
+  String? _focusedPageIndex() {
+    if (!nativeSelectionEnabled) return null;
+    final focused = _adapter.document.querySelector(':focus');
+    if (focused == null || !_containsNode(host, focused)) return null;
+    return _ancestorWithClass(focused, '$officeCssPrefix-page')
+            ?.getAttribute('data-page') ??
+        '';
+  }
+
+  /// Devolve o foco perdido numa reprojeção.
+  ///
+  /// Reprojetar pode SUBSTITUIR a superfície que tinha o foco — Ctrl+A muda
+  /// a janela de páginas e remonta todas. Chromium e WebKit devolvem o foco
+  /// ao editing host quando a seleção é escrita nele; o Gecko não: o foco
+  /// cai no `<body>` e a tecla seguinte (digitar sobre a seleção total) não
+  /// chega ao editor. Só age quando o foco não foi para lugar nenhum — um
+  /// campo da UI que o tomou de propósito fica com ele —, e prefere a MESMA
+  /// página de antes, que continua na tela, para não rolar o documento.
+  void _restoreLostFocus(String page) {
+    if (_disposed || _adapter.hasFocus(host)) return;
+    if (_adapter.document.querySelector(':focus') != null) return;
+    DomElement? content = page.isEmpty
+        ? null
+        : host.querySelector('.$officeCssPrefix-page[data-page="$page"] '
+            '.$officeCssPrefix-page-content');
+    if (content == null) {
+      DomNode? node = _selectionDomPosition(_state.selection.head)?.node;
+      content = node == null
+          ? null
+          : _ancestorWithClass(node, '$officeCssPrefix-page-content');
+    }
+    content ??= host.querySelector('.$officeCssPrefix-page-content');
+    if (content == null) return;
+    _adapter.focus(content);
+    _writeSelection();
   }
 
   /// Lê a seleção NATIVA e devolve o range no espaço do modelo, ou null
@@ -474,6 +552,8 @@ class OfficeEditorView {
     host.removeEventListener('paste', _paste);
     host.removeEventListener('compositionstart', _compositionStart);
     host.removeEventListener('compositionend', _compositionEnd);
+    host.removeEventListener('dblclick', _doubleClick);
+    host.removeEventListener('mouseup', _mouseUp);
     if (_scroll != null) {
       (_scrollContainer ?? host).removeEventListener('scroll', _scroll!);
     }
@@ -924,6 +1004,12 @@ class OfficeEditorView {
   /// browser sozinho não produz nenhuma seleção útil sobre eles.
   void _handlePointerDown(DomEvent event) {
     if (_disposed || _composing) return;
+    _shiftClickAnchor = event is DomMouseEvent &&
+            event.shiftKey &&
+            event.button == 0 &&
+            _state.selection is TextSelection
+        ? _state.selection.anchor
+        : null;
     final target = event.target;
     if (target == null) return;
     if (_state.selection is CellSelection) {
@@ -943,6 +1029,82 @@ class OfficeEditorView {
     // arrasto a partir daqui pertence ao redimensionamento/reposicionamento.
     event.preventDefault();
     dispatch(_state.tr..setSelection(NodeSelection.create(_state.doc, pos)));
+  }
+
+  /// Shift+clique em OUTRA página estende a seleção até o ponto clicado.
+  ///
+  /// Cada página é um `contenteditable` próprio, e a extensão nativa não sai
+  /// do editing host da âncora: o Chromium e o WebKit param o foco no fim da
+  /// página da âncora, o Firefox recomeça a seleção na página clicada. A
+  /// âncora guardada no `pointerdown` e o ponto do clique dão a seleção que
+  /// o usuário pediu; o modelo a aplica (e a escreve no DOM, onde o Chromium
+  /// e o Firefox a aceitam por script — o WebKit não, achado W2).
+  void _handleMouseUp(DomEvent event) {
+    final anchor = _shiftClickAnchor;
+    _shiftClickAnchor = null;
+    if (_disposed || _composing || anchor == null) return;
+    if (event is! DomMouseEvent || !event.shiftKey || event.button != 0) return;
+    final hit = _adapter.caretRangeFromPoint(event.clientX, event.clientY);
+    if (hit == null || !_containsNode(host, hit.startContainer)) return;
+    final page = _positions.pageIndexOf(hit.startContainer);
+    final head =
+        _positions.modelPositionAt(hit.startContainer, hit.startOffset);
+    if (page == null || head == null || head == anchor) return;
+    final clamped = _clamp(anchor, _state.doc);
+    if (_pageGraph.positionMap.pageOf(clamped) == page) return;
+    if (!_isSafeCellRange(clamped < head ? clamped : head,
+        clamped < head ? head : clamped)) {
+      return;
+    }
+    _caretPageAffinity = (position: head, page: page, lineStart: null);
+    dispatch(_state.tr
+      ..setSelection(TextSelection.create(_state.doc, clamped, head)));
+    focus();
+  }
+
+  /// Duplo clique: a palavra nunca atravessa o parágrafo (nem uma quebra
+  /// manual de linha).
+  ///
+  /// Cada bloco e cada linha da projeção são `position:absolute`. O WebKit
+  /// não enxerga fronteira de parágrafo entre caixas posicionadas na busca
+  /// de palavra: com "…a tela mostra." seguido do parágrafo "alfa beta", o
+  /// duplo clique em "alfa" selecionava "mostra.alfa" (UAX #29 junta letras
+  /// em volta do ponto), e em "gama" antes de "delta" selecionava
+  /// "gamadelta". O browser continua escolhendo a palavra; aqui só recortamos
+  /// o resultado ao textblock do ponto clicado e às `hardBreak` em volta
+  /// dele. Em Chromium/Firefox a seleção nativa já está dentro do bloco e
+  /// nada muda.
+  void _handleDoubleClick(DomEvent event) {
+    if (_disposed || _composing || event is! DomMouseEvent) return;
+    if (_state.selection is CellSelection) return;
+    final range = readNativeSelection();
+    if (range == null || range.from == range.to) return;
+    final hit = _adapter.caretRangeFromPoint(event.clientX, event.clientY);
+    if (hit == null || !_containsNode(host, hit.startContainer)) return;
+    final clicked =
+        _positions.modelPositionAt(hit.startContainer, hit.startOffset);
+    if (clicked == null) return;
+    final resolved = _state.doc.resolve(_clamp(clicked, _state.doc));
+    final block = resolved.parent;
+    if (!block.inlineContent) return;
+    var from = range.from < resolved.start() ? resolved.start() : range.from;
+    var to = range.to > resolved.end() ? resolved.end() : range.to;
+    var offset = resolved.start();
+    for (final child in block.children) {
+      if (child.type.name == 'hardBreak') {
+        if (offset < clicked && offset + child.nodeSize > from) {
+          from = offset + child.nodeSize;
+        } else if (offset >= clicked && offset < to) {
+          to = offset;
+        }
+      }
+      offset += child.nodeSize;
+    }
+    if (from >= to || (from == range.from && to == range.to)) return;
+    final backward = _adapter.getNativeSelectionRange()?.isBackward == true;
+    dispatch(_state.tr
+      ..setSelection(TextSelection.create(
+          _state.doc, backward ? to : from, backward ? from : to)));
   }
 
   /// A posição do NÓ de um objeto projetado.
@@ -1014,6 +1176,10 @@ class OfficeEditorView {
       _deleteSelectedCells(backward: event.key == 'Backspace');
       return;
     }
+    if (_gecko && _handleGeckoCrossSurfaceEdit(event)) {
+      event.preventDefault();
+      return;
+    }
     if (_extendForwardCellSelection(event) || _handleRotatedCellArrow(event) ||
         _handleDocumentBoundaryKey(event) || _handleParagraphKey(event) ||
         _handlePageArrow(event) || _handlePageKey(event) ||
@@ -1076,6 +1242,53 @@ class OfficeEditorView {
       dispatch: dispatch,
     );
     if (handled) event.preventDefault();
+  }
+
+  /// Gecko: uma seleção que atravessa superfícies editáveis (páginas) não é
+  /// editável pelo browser.
+  ///
+  /// Cada página é um `contenteditable` próprio. Com a seleção indo de uma
+  /// página a outra — Ctrl+A, Shift+clique ou Shift+seta através da quebra
+  /// de página —, o Firefox não dispara `beforeinput` para a tecla
+  /// digitada, Backspace, Delete ou Enter: a tecla some (e o foco cai no
+  /// `<body>`). Chromium e WebKit disparam o `beforeinput` normalmente. Aqui
+  /// a tecla vira a MESMA transação que o `beforeinput` produziria.
+  bool _handleGeckoCrossSurfaceEdit(DomKeyboardEvent event) {
+    if (event.ctrlKey || event.metaKey) return false;
+    final selection = _state.selection;
+    if (selection.empty || selection is CellSelection ||
+        selection is NodeSelection) {
+      return false;
+    }
+    final key = event.key;
+    final printable = key.characters.length == 1;
+    final action = printable
+        ? OfficeInputAction.insertText
+        : switch (key) {
+            'Backspace' => OfficeInputAction.deleteBackward,
+            'Delete' => OfficeInputAction.deleteForward,
+            'Enter' => event.shiftKey
+                ? OfficeInputAction.insertLineBreak
+                : OfficeInputAction.insertParagraph,
+            _ => null,
+          };
+    if (action == null) return false;
+    if (selection is! AllSelection) {
+      final native = _adapter.getNativeSelectionRange();
+      if (native == null) return false;
+      final start = _ancestorWithClass(
+          native.startContainer, '$officeCssPrefix-page-content');
+      final end = _ancestorWithClass(
+          native.endContainer, '$officeCssPrefix-page-content');
+      if (start == null || end == null || start == end) return false;
+    }
+    final transaction = _transactionFor(
+        action, (from: selection.from, to: selection.to), printable ? key : null);
+    if (transaction == null) return false;
+    dispatch(transaction);
+    focus();
+    _revealSelectionHead();
+    return true;
   }
 
   /// Each page is a separate editable surface; native Home/End cannot
@@ -1436,8 +1649,13 @@ class OfficeEditorView {
         !const {'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'}
             .contains(event.key)) return false;
     final selection = _state.selection;
-    if (selection is! TextSelection || (!selection.empty && !event.shiftKey))
-      return false;
+    final vertical = event.key == 'ArrowUp' || event.key == 'ArrowDown';
+    // Com texto selecionado e sem Shift a seta é nativa (colapsa e move) —
+    // no Gecko, também essa linha precisa ser resolvida aqui.
+    if (selection is! TextSelection ||
+        (!selection.empty &&
+            !event.shiftKey &&
+            !(vertical && _gecko))) return false;
     final native = _adapter.getNativeSelectionRange();
     final endpoint = native == null
         ? null
@@ -1448,9 +1666,18 @@ class OfficeEditorView {
         endpoint == null ? null : _positions.pageIndexOf(endpoint);
     if (currentPage == null) return false;
     final backward = event.key == 'ArrowLeft' || event.key == 'ArrowUp';
-    final vertical = event.key == 'ArrowUp' || event.key == 'ArrowDown';
+    // Shift+seta com a âncora em OUTRA página: o Chromium e o WebKit limitam
+    // a extensão nativa ao editing host da âncora — o foco volta para a
+    // página dela e a seleção encolhe (a 2ª Shift+↓ depois da quebra de
+    // página devolvia o caret ao fim da página anterior). Como em
+    // [_handleWordArrow], o movimento é resolvido aqui.
+    final spansPages = event.shiftKey &&
+        !selection.empty &&
+        _pageGraph.positionMap.pageOf(selection.anchor) != currentPage;
     int? destination;
     int? targetLineStart;
+    double? verticalGoalX;
+    double? destinationX;
     int targetPage;
     if (!vertical) {
       final head = selection.headRes;
@@ -1480,7 +1707,7 @@ class OfficeEditorView {
       if (destination == null || destination == selection.head) return false;
       _composeThroughPosition(destination);
       targetPage = _pageGraph.positionMap.pageOf(destination);
-      if (targetPage == currentPage) return false;
+      if (targetPage == currentPage && !spansPages) return false;
     } else {
       // At a soft wrap one model position belongs to two visual lines.
       // The native endpoint tells us which line the user actually occupies.
@@ -1493,37 +1720,61 @@ class OfficeEditorView {
           '.$officeCssPrefix-page[data-page="$currentPage"] .$officeCssPrefix-page-content');
       if (caret == null || page == null) return false;
       final y = (caret['top'] as num).toDouble();
-      final x = (caret['left'] as num).toDouble();
-      // Another visual row in this editable still belongs to native arrows.
+      // Coluna-alvo: numa sequência de setas verticais feitas aqui, a coluna
+      // é a da PRIMEIRA linha, não a do fim de uma linha curta no caminho —
+      // o mesmo "goal x" que a navegação nativa mantém.
+      final goal = _verticalGoal;
+      final caretX = (caret['left'] as num).toDouble();
+      final x = goal != null &&
+              goal.position == selection.head &&
+              (goal.caretX - caretX).abs() < 1
+          ? goal.x
+          : caretX;
+      verticalGoalX = x;
+      // Another visual row in this editable still belongs to native arrows —
+      // except in Gecko, see [_gecko].
+      double? pageEdge;
       for (final line in page.querySelectorAll('.$officeCssPrefix-line')) {
         final bounds = _adapter.getElementBounds(line);
         if (bounds == null) continue;
         final top = (bounds['top'] as num).toDouble();
-        if (backward
+        if (!(backward
             ? top < y - 2
-            : top > y + (caret['height'] as num).toDouble() - 2) return false;
+            : top > y + (caret['height'] as num).toDouble() - 2)) continue;
+        if (!_gecko && !spansPages) return false;
+        if (pageEdge == null || (backward ? top > pageEdge : top < pageEdge)) {
+          pageEdge = top;
+        }
       }
-      targetPage = currentPage + (backward ? -1 : 1);
-      if (targetPage < 0) return false;
-      while (_pageGraph.isPartial && targetPage >= _pageGraph.pages.length) {
-        _pageGraph = _composer.composeContinue(_state.doc, _pageGraph,
-            maxPages: _pageGraph.pages.length + 1);
-        onPaginationProgress?.call(
-            _pageGraph.pages.length, !_pageGraph.isPartial);
+      final DomElement target;
+      if (pageEdge != null) {
+        targetPage = currentPage;
+        target = page;
+      } else {
+        targetPage = currentPage + (backward ? -1 : 1);
+        if (targetPage < 0) return false;
+        while (_pageGraph.isPartial && targetPage >= _pageGraph.pages.length) {
+          _pageGraph = _composer.composeContinue(_state.doc, _pageGraph,
+              maxPages: _pageGraph.pages.length + 1);
+          onPaginationProgress?.call(
+              _pageGraph.pages.length, !_pageGraph.isPartial);
+        }
+        if (targetPage >= _pageGraph.pages.length) return false;
+        _project(targetPage);
+        final adjacent = host.querySelector(
+            '.$officeCssPrefix-page[data-page="$targetPage"] .$officeCssPrefix-page-content');
+        if (adjacent == null) return false;
+        target = adjacent;
       }
-      if (targetPage >= _pageGraph.pages.length) return false;
-      _project(targetPage);
-      final target = host.querySelector(
-          '.$officeCssPrefix-page[data-page="$targetPage"] .$officeCssPrefix-page-content');
-      if (target == null) return false;
       final lines = target.querySelectorAll('.$officeCssPrefix-line');
-      double? edge;
+      double? edge = pageEdge;
       final rows = <({DomElement line, double top})>[];
       for (final line in lines) {
         final bounds = _adapter.getElementBounds(line);
         if (bounds == null) continue;
         final top = (bounds['top'] as num).toDouble();
         rows.add((line: line, top: top));
+        if (pageEdge != null) continue;
         if (edge == null || (backward ? top > edge : top < edge)) edge = top;
       }
       var distance = double.infinity;
@@ -1554,6 +1805,7 @@ class OfficeEditorView {
           if (delta < distance) {
             distance = delta;
             destination = pos;
+            destinationX = (bounds['left'] as num).toDouble();
             targetLineStart = start;
           }
         }
@@ -1565,6 +1817,10 @@ class OfficeEditorView {
     final next = TextSelection.create(_state.doc,
         event.shiftKey ? selection.anchor : destination, destination);
     dispatch(_state.tr..setSelection(next));
+    if (verticalGoalX != null && destinationX != null) {
+      _verticalGoal =
+          (position: destination, x: verticalGoalX, caretX: destinationX);
+    }
     focus();
     _revealSelectionHead();
     return true;

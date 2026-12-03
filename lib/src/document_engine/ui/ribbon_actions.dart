@@ -1083,7 +1083,9 @@ void setObjectAlign(OfficeWordController c, String align) {
   if (target == null) return null;
   final width = _twipsOf(target.node.attrs['width']);
   final height = _twipsOf(target.node.attrs['height']);
-  if (width <= 0 || height <= 0) return null;
+  // Uma LINHA tem uma dimensão zero (horizontal: altura 0); só o objeto sem
+  // tamanho nenhum fica de fora.
+  if (width < 0 || height < 0 || (width == 0 && height == 0)) return null;
   return (width: width, height: height);
 }
 
@@ -1112,7 +1114,7 @@ void setObjectSizeTwips(
   if (target == null) return;
   final width = widthTwips ?? _twipsOf(target.node.attrs['width']);
   final height = heightTwips ?? _twipsOf(target.node.attrs['height']);
-  if (width <= 0 || height <= 0) return;
+  if (width < 0 || height < 0 || (width == 0 && height == 0)) return;
   if (width == _twipsOf(target.node.attrs['width']) &&
       height == _twipsOf(target.node.attrs['height'])) {
     return;

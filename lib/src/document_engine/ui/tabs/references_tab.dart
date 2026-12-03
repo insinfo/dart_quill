@@ -4,6 +4,7 @@ import '../../../platform/dom.dart';
 import '../menu.dart';
 import '../ribbon.dart';
 import '../ribbon_actions.dart' as actions;
+import '../footnotes.dart';
 import '../table_of_contents.dart';
 
 List<DomElement> buildReferencesTab(RibbonContext ctx) {
@@ -56,6 +57,33 @@ List<DomElement> buildReferencesTab(RibbonContext ctx) {
       'Atualizar Tabela', 'Atualizar Sumário', () => openUpdateTocDialog(c),
       icon: 'contents-update',
       extraClass: 'dq-office-btn-labeled dq-office-btn-small');
+  final footnote = kit.button('Inserir Nota de Rodapé',
+      'Inserir Nota de Rodapé (Ctrl+Alt+F)', () => officeInsertFootnote(c),
+      icon: 'footnote', extraClass: 'dq-office-btn-labeled dq-office-footnote-insert');
+  final endnote = kit.button('Inserir Nota de Fim',
+      'Inserir Nota de Fim (Ctrl+Alt+D)', () => officeInsertEndnote(c),
+      icon: 'endnote',
+      extraClass: 'dq-office-btn-labeled dq-office-btn-small dq-office-endnote-insert');
+  final nextNote = kit.button('Próxima Nota de Rodapé',
+      'Ir para a próxima nota de rodapé', () => officeGoToFootnote(c),
+      icon: 'note-next', extraClass: 'dq-office-btn-labeled dq-office-btn-small');
+  final previousNote = kit.button('Nota Anterior',
+      'Ir para a nota de rodapé anterior',
+      () => officeGoToFootnote(c, forward: false),
+      icon: 'note-next', extraClass: 'dq-office-btn-labeled dq-office-btn-small');
+  ctx.registerRefresh(() {
+    final blocked = !c.viewReady ||
+        c.headerFooter.isActive ||
+        c.textBoxSession.isActive ||
+        c.footnoteSession.isActive;
+    for (final button in [footnote, endnote, nextNote, previousNote]) {
+      if (blocked) {
+        button.setAttribute('disabled', 'disabled');
+      } else {
+        button.removeAttribute('disabled');
+      }
+    }
+  });
   ctx.registerRefresh(() {
     if (c.headerFooter.isActive || c.textBoxSession.isActive) {
       insertButton.setAttribute('disabled', 'disabled');
@@ -77,6 +105,15 @@ List<DomElement> buildReferencesTab(RibbonContext ctx) {
         insert,
         kit.el('div', 'dq-office-btn-col')..append(addText)..append(update),
       ])
-    ])
+    ]),
+    kit.group('Notas de Rodapé', [
+      kit.row([
+        footnote,
+        kit.el('div', 'dq-office-btn-col')
+          ..append(endnote)
+          ..append(nextNote)
+          ..append(previousNote),
+      ])
+    ]),
   ];
 }

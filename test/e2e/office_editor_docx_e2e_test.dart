@@ -340,9 +340,8 @@ void main() {
           Uint8List.fromList(reopenedPdfExport.file.readAsBytesSync()),
         ).extractText();
         final workflowIssues = app.issuesSince(workflowIssueStart);
-        final fatalIssues = workflowIssues
-            .where((issue) => issue['severity'] == 'error')
-            .toList();
+        final fatalIssues =
+            workflowIssues.where(OfficeE2eApp.isFatalIssue).toList();
 
         await app.writeJson('${document.name}-roundtrip', {
           ...evidence.toJson(),

@@ -33,6 +33,20 @@ List<DomElement> buildHeaderFooterTab(RibbonContext ctx) {
         _navButton(ctx, 'Ir para Cabeçalho', header: true, icon: 'editheader'),
         _navButton(ctx, 'Ir para Rodapé', header: false, icon: 'menu-header'),
       ]),
+      if (_linkAvailable(ctx))
+        kit.row([
+          _toggle(
+            ctx,
+            'Vincular ao Anterior',
+            'dq-office-hf-link-previous',
+            active: c.isRegionLinkedToPrevious(session.pageIndex,
+                isHeader: session.isHeader),
+            onToggle: () => c.setRegionLinkedToPrevious(session.pageIndex,
+                isHeader: session.isHeader,
+                linked: !c.isRegionLinkedToPrevious(session.pageIndex,
+                    isHeader: session.isHeader)),
+          ),
+        ]),
     ]),
     kit.group('Opções', [
       kit.row([
@@ -98,6 +112,14 @@ List<DomElement> buildHeaderFooterTab(RibbonContext ctx) {
       ]),
     ]),
   ];
+}
+
+/// "Vincular ao Anterior" só existe a partir da 2ª seção, como no Word.
+bool _linkAvailable(RibbonContext ctx) {
+  final session = ctx.controller.headerFooter;
+  if (!session.isActive) return false;
+  final section = ctx.controller.sectionIndexOfPage(session.pageIndex);
+  return section != null && section > 0;
 }
 
 /// "Ir para Cabeçalho"/"Ir para Rodapé". A região CORRENTE fica acesa em vez
