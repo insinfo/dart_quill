@@ -5209,6 +5209,45 @@ void main() {
         editor.regionForPage(1, isHeader: true).doc!.textContent, 'cabeçalho');
   });
 
+  test('Tab na tabela importada mantém altura, tipografia e foco da linha nova', () async {
+    mount();
+    final codec = OfficeDocxCodec(schema: schema);
+    final bytes = conditionalTableTextFixture();
+    final snapshot = codec.import(bytes).snapshot;
+    editor.openDocument(PMNode.fromJSON(schema, snapshot.body),
+        sourceDocxBytes: bytes, sourceMap: snapshot.sourceMap);
+    final original = editor.state.doc;
+    final last = OfficeTableMap.of(original, 0).cells.last;
+    editor.dispatch(editor.state.tr..setSelection(TextSelection.create(original, last.pos + 2)));
+    editor.activeView.focus();
+    expect(key('Tab').defaultPrevented, isTrue);
+    await Future<void>.delayed(const Duration(milliseconds:60));
+    expect(editor.state.doc.firstChild!.childCount, 6);
+    expect(editor.state.selection, isA<TextSelection>());
+    expect(editor.state.selection.from, original.firstChild!.nodeSize + 2);
+    final newRow = editor.state.doc.firstChild!.lastChild!;
+    expect(newRow.attrs['word']['heightTwips'], 600);
+    expect(newRow.firstChild!.firstChild!.attrs['style']['sizePt'], 14);
+    expect(newRow.firstChild!.firstChild!.attrs['style']['align'], 'right');
+    final ids = <String>{};
+    editor.state.doc.descendants((node, _, __, ___) {
+      final id = node.attrs['id'];
+      if (id is String) expect(ids.add(id), isTrue);
+      return true;
+    });
+    final cell = nativeHost.querySelectorAll('.dq-office-table-cell').item(15)! as web.Element;
+    expect(cell.getBoundingClientRect().height, greaterThanOrEqualTo(40));
+    expect(key('Tab',shift:true).defaultPrevented, isTrue);
+    expect(OfficeTableMap.of(editor.state.doc,0).cellAt(editor.state.selection.from)!.pos,last.pos);
+    key('z',ctrl:true);
+    expect(editor.state.doc.firstChild!.childCount, 5);
+    key('y',ctrl:true);
+    expect(editor.state.doc.firstChild!.childCount, 6);
+    final saved = await editor.exportDocxAsync();
+    final reopened = PMNode.fromJSON(schema, codec.import(saved).snapshot.body);
+    expect(reopened.firstChild!.lastChild!.attrs['word']['heightTwips'], 600);
+  });
+
   test('contagem separa parágrafos e células; Tab acrescenta linha com undo',
       () {
     mount();

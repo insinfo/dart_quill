@@ -1364,6 +1364,15 @@ Map<String, dynamic> _mapOf(Object? value) => value is Map
 PMNode _emptyCell(Schema schema) =>
     schema.node('tableCell', null, Fragment.from([schema.node('paragraph')]));
 
+Map<String, dynamic>? _newRowHeightAttrs(PMNode source) {
+  final word = _mapOf(source.attrs['word']);
+  final height = <String, dynamic>{
+    for (final key in ['heightTwips', 'heightRule'])
+      if (word.containsKey(key)) key: word[key],
+  };
+  return height.isEmpty ? null : {'word': height};
+}
+
 /// Insere uma linha acima/abaixo da linha da seleção.
 void tableInsertRow(
   EditorState state,
@@ -1377,14 +1386,9 @@ void tableInsertRow(
   final row = resolved.node(depth + 1);
   // A new row inherits the reference row's explicit height, not its identity
   // or source XML. Word also selects the inserted row for the next action.
-  final sourceWord = _mapOf(row.attrs['word']);
-  final height = <String, dynamic>{
-    for (final key in ['heightTwips', 'heightRule'])
-      if (sourceWord.containsKey(key)) key: sourceWord[key],
-  };
   final newRow = schema.node(
       'tableRow',
-      height.isEmpty ? null : {'word': height},
+      _newRowHeightAttrs(row),
       Fragment.from(
           [for (var c = 0; c < row.childCount; c++) _emptyCell(schema)]));
   final pos = above ? resolved.before(depth + 1) : resolved.after(depth + 1);
@@ -1413,11 +1417,13 @@ bool tableAppendRow(EditorState state, void Function(Transaction) dispatch,
       column++;
       continue;
     }
-    final attrs = {...source.node.attrs};
+    final attrs = {...source.node.attrs, 'id': null, 'cellId': null};
     for (final key in ['cell', 'word']) {
       final properties = _mapOf(attrs[key]);
       properties.remove('rowspan');
       properties.remove('vMerge');
+      properties.remove('sourceSignature');
+      properties.remove('sourceCellIndex');
       attrs[key] = properties;
     }
     cells.add(schema.node(
@@ -1425,10 +1431,11 @@ bool tableAppendRow(EditorState state, void Function(Transaction) dispatch,
     column += source.columnSpan;
   }
   final position = tablePos + map.table.nodeSize - 1;
-  final row = schema.node('tableRow', null, Fragment.from(cells));
+  final row = schema.node('tableRow',
+      _newRowHeightAttrs(map.table.lastChild!), Fragment.from(cells));
   final tr = state.tr..insert(position, row);
   tr.setSelection(TextSelection.create(tr.doc, position + 3));
-  dispatch(tr);
+  dispatch(tr.scrollIntoView());
   return true;
 }
 

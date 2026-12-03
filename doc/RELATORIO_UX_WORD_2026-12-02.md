@@ -3004,6 +3004,27 @@ A regressão falhou antes da correção porque a linha inserida não tinha `heig
 
 Esta correção trata os comandos de inserir acima/abaixo. A inserção por Tab no fim da tabela usa outro caminho e ainda precisa da mesma comparação de altura com o Word. Inserções envolvendo mesclagens e seleção de várias linhas também continuam exigindo comparação específica. As pendências da galeria e dos contextos de estilos registradas na rodada 100 permanecem. O documento original do usuário no Word não foi editado; a amostra temporária foi fechada sem salvar, e a aba de teste foi encerrada.
 
+## Rodada 102 — Tab preserva a altura da última linha
+
+### UX-214 — linha acrescentada por Tab perdia a altura definida
+
+Comparei o mesmo DOCX no Word para macOS e no editor. No Word, Tab na última célula cria a sexta linha, posiciona o cursor na primeira célula e mantém **1,06 cm, Pelo menos** nas propriedades da linha. O caminho de Tab do editor já colocava o cursor no destino correto, mas criava a linha com propriedades de altura vazias. A regressão reproduziu essa ausência antes da correção (`/tmp/dq102_before.log`).
+
+A inserção por Tab agora usa a mesma cópia de altura/regra dos comandos Acima/Abaixo, preservando seu comportamento de colocar o cursor na primeira célula. A transação também solicita rolagem para a nova linha. As células novas mantêm as larguras e propriedades de célula já suportadas, mas deixam de copiar `id`, `cellId` e metadados de assinatura/posição da célula original. O plugin de identidade atribui IDs novos, evitando reutilizar a identidade de uma célula importada.
+
+No navegador, cliquei na última célula, pressionei Tab e digitei `x`: o texto apareceu na primeira célula da sexta linha. Conferi **1,06 cm, Pelo menos** na faixa e no diálogo; a célula renderizada mede 41,33 px com bordas. O Word original do usuário ficou intacto; fechei a amostra temporária sem salvar e encerrei a aba de teste.
+
+- [Linha criada por Tab no Word](screenshots/ux-2026-12-02/word-linha-tab-altura.png).
+- [Linha criada por Tab e editada no navegador](screenshots/ux-2026-12-02/editor-linha-tab-altura.png).
+
+### Validação e pendências
+
+O novo teste VM cobre altura mínima/exata, largura, identidades novas, cursor, desfazer e exportação/reabertura. O novo teste Chrome aciona o evento de teclado Tab com foco na página e verifica altura renderizada, tipografia condicional, IDs únicos, Shift+Tab, desfazer/refazer e DOCX exportado. A amostra manual confirma altura mínima; altura exata foi validada automaticamente.
+
+**1.314 testes distintos passaram: 1.090 VM (`layout`, `office`, `ui` e `view/editor_view_test.dart`) e 224 Chrome nas três suítes do editor, executadas serialmente.** O total inclui 28 testes existentes da superfície de edição acrescentados ao escopo desta execução; não são 28 testes novos. Análise estática de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq102_units.log`, `/tmp/dq102_browser.log`, `/tmp/dq102_chrome_focused.log` e `/tmp/dq102_analyze.log`.
+
+A cópia de formatação direta de parágrafos ao acrescentar linhas ainda precisa de comparação própria com o Word. Também permanecem as pendências de inserção sobre mesclagens/seleção de várias linhas e da galeria de estilos. Esta rodada fecha a pendência de altura por Tab registrada na rodada 101, sem declarar esses outros fluxos concluídos.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

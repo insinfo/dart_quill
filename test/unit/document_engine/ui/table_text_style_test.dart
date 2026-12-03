@@ -11,6 +11,53 @@ import 'package:dart_quill/src/office/document/zip/zip_archive.dart';
 import '../../../support/conditional_table_fixture.dart';
 
 void main() {
+  test(
+      'Tab append preserves row height, creates fresh cells and enters the first cell',
+      () {
+    for (final rule in [null, 'exact']) {
+      final schema = officeQuillSchema();
+      final codec = OfficeDocxCodec(schema: schema);
+      final snapshot = codec.import(conditionalTableTextFixture()).snapshot;
+      final doc = PMNode.fromJSON(schema, snapshot.body);
+      var state = EditorState.create(EditorStateConfig(
+          doc: doc,
+          plugins: [history.history(), officeTableTextStylePlugin()]));
+      void dispatch(Transaction tr) => state = state.apply(tr);
+      final rowPos = tableRowPositions(OfficeTableMap.of(state.doc, 0)).last;
+      if (rule != null)
+        dispatch(state.tr
+          ..setNodeAttribute(rowPos, 'word', {
+            ...state.doc.nodeAt(rowPos)!.attrs['word'] as Map,
+            'heightRule': rule,
+          }));
+      final before = state.doc;
+      final last = OfficeTableMap.of(before, 0).cells.last;
+      dispatch(
+          state.tr..setSelection(TextSelection.create(before, last.pos + 2)));
+      expect(tableAppendRow(state, dispatch, tablePos: 0), isTrue);
+      final row = state.doc.firstChild!.lastChild!;
+      expect(row.attrs['word']['heightTwips'], 600);
+      expect(row.attrs['word']['heightRule'], rule);
+      expect(row.textContent, isEmpty);
+      expect(state.selection, isA<TextSelection>());
+      expect(state.selection.from, before.firstChild!.nodeSize + 2);
+      for (final cell in row.children) {
+        expect(cell.attrs['id'], isNull);
+        expect(cell.attrs['cellId'], isNull);
+        expect(cell.attrs['word']['sourceSignature'], isNull);
+      }
+      expect(row.firstChild!.attrs['word']['width'],
+          before.firstChild!.lastChild!.firstChild!.attrs['word']['width']);
+      final saved = codec.exportEdited(snapshot, state.doc);
+      final reopened =
+          PMNode.fromJSON(schema, codec.import(saved).snapshot.body);
+      expect(reopened.firstChild!.lastChild!.attrs['word']['heightTwips'], 600);
+      expect(reopened.firstChild!.lastChild!.attrs['word']['heightRule'], rule);
+      expect(history.undo(state, dispatch), isTrue);
+      expect(state.doc.eq(before), isTrue);
+    }
+  });
+
   test('inserting above and below preserves row height and selects the new row',
       () {
     for (final above in [true, false]) {
