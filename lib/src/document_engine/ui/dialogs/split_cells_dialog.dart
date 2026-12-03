@@ -11,28 +11,49 @@ void openSplitCellsDialog(OfficeWordController controller) {
   final map = OfficeTableMap.at(view.state.doc, view.state.selection.from);
   if (map == null) return;
   final selection = view.state.selection;
+  final selected = selection is CellSelection
+      ? map.cells
+          .where((cell) => selection.cellPositions.contains(cell.pos))
+          .toList()
+      : <OfficeTableCell>[];
+  // OOXML continuation nodes are not additional logical cells.
   final multiple =
-      selection is CellSelection && selection.cellPositions.length > 1;
+      selected.where((cell) => !cell.isMergeContinuation).length > 1;
+  var selectedColumns = 1, selectedRows = 1;
+  if (multiple) {
+    var left = map.columns, right = 0, top = map.rows, bottom = 0;
+    for (final cell in selected) {
+      if (cell.column < left) left = cell.column;
+      if (cell.columnEnd > right) right = cell.columnEnd;
+      if (cell.row < top) top = cell.row;
+      if (cell.rowEnd > bottom) bottom = cell.rowEnd;
+    }
+    selectedColumns = right - left;
+    selectedRows = bottom - top;
+  }
+  final mergedColumns = (selectedColumns * 2).clamp(1, 63);
+  final mergedRows = selectedRows.clamp(1, 63);
   final widths = officeTableColumnWidths(view.pageGraph, map.tablePos,
       columns: map.columns);
-  OfficeDialog(
+  late final OfficeDialog dialog;
+  dialog = OfficeDialog(
     controller: controller,
     title: 'Dividir células',
     initialField: 'splitColumns',
     fields: [
-      const OfficeDialogField(
+      OfficeDialogField(
           key: 'splitColumns',
           label: 'Número de colunas',
           kind: 'number',
-          value: '2',
+          value: '$mergedColumns',
           min: '1',
           max: '63',
           step: '1'),
-      const OfficeDialogField(
+      OfficeDialogField(
           key: 'splitRows',
           label: 'Número de linhas',
           kind: 'number',
-          value: '1',
+          value: '$mergedRows',
           min: '1',
           max: '63',
           step: '1'),
@@ -43,6 +64,15 @@ void openSplitCellsDialog(OfficeWordController controller) {
           value: '$multiple',
           disabled: !multiple),
     ],
+    onFieldChanged: (key) {
+      if (key != 'mergeBeforeSplit') return;
+      final merged = dialog.fieldValue(key) == 'true';
+      // Word resets both quantities when this mode changes, including values
+      // the user entered manually in the previous mode.
+      dialog.setFieldValue('splitColumns', merged ? '$mergedColumns' : '2');
+      dialog.setFieldValue('splitRows', merged ? '$mergedRows' : '1');
+      dialog.setFieldDisabled('splitRows', !merged && selectedRows > 1);
+    },
     validate: (values) {
       for (final key in ['splitColumns', 'splitRows']) {
         final count = int.tryParse(values[key] ?? '');
@@ -61,5 +91,6 @@ void openSplitCellsDialog(OfficeWordController controller) {
         controller.dispatch(closeHistory(controller.activeView.state.tr));
       }
     },
-  ).open();
+  );
+  dialog.open();
 }

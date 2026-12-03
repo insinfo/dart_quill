@@ -988,6 +988,104 @@ void main() {
     });
   }
 
+
+  for (final whole in [false, true]) {
+    for (final merge in [false, true]) {
+      test('Split multiple cells ${whole ? 'rectangle' : 'row'} merge=$merge matches Word dialog and DOCX', () async {
+        mount(paragraphs: 1);
+        editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+        editor.view.focus();
+        final data = web.DataTransfer()..setData('text/html',
+            '<table border="1" width="500"><tr><td>Alfa</td><td>Beta</td></tr>'
+            '<tr><td>Gama</td><td>Delta</td></tr></table>');
+        web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste',
+            web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: data)));
+        editor.openDocument(PMNode.fromJSON(schema,
+            OfficeDocxCodec(schema: schema).import(editor.exportDocx()).snapshot.body));
+        final original = editor.state.doc;
+        var position = 0;
+        original.descendants((node, pos, parent, index) {
+          if (node.isText && node.text == 'Alfa') position = pos;
+          return true;
+        });
+        editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(original, position)));
+        editor.view.focus();
+        if (whole) {
+          selectWholeTable(editor.state, editor.view.dispatch);
+        } else {
+          selectTableRow(editor.state, editor.view.dispatch);
+        }
+        final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+        for (var i = 0; i < tabs.length; i++) {
+          final tab = tabs.item(i)! as web.HTMLElement;
+          if (tab.textContent == 'Tabela Layout') tab.click();
+        }
+        (nativeHost.querySelector('[title="Dividir célula"]')! as web.HTMLElement).click();
+        expect(field('splitColumns').value, '4');
+        expect(field('splitRows').value, whole ? '2' : '1');
+        expect(field('mergeBeforeSplit').checked, isTrue);
+        expect(field('mergeBeforeSplit').disabled, isFalse);
+        field('splitColumns').value = '6';
+        field('splitRows').value = '4';
+        field('mergeBeforeSplit').click();
+        expect(field('splitColumns').value, '2');
+        expect(field('splitRows').value, '1');
+        expect(field('splitRows').disabled, whole);
+        field('splitColumns').focus();
+        key('Tab');
+        expect(web.document.activeElement, field(whole ? 'mergeBeforeSplit' : 'splitRows'));
+        field('mergeBeforeSplit').click();
+        expect(field('splitColumns').value, '4');
+        expect(field('splitRows').value, whole ? '2' : '1');
+        expect(field('splitRows').disabled, isFalse);
+        if (!merge) field('mergeBeforeSplit').click();
+        key('Enter');
+        expect(nativeHost.querySelector('[role="dialog"]'), isNull);
+        final result = editor.state.doc;
+        final table = result.child(0);
+        expect(table.childCount, 2);
+        expect(table.child(0).childCount, 4);
+        expect(table.textContent, 'AlfaBetaGamaDelta');
+        expect(table.child(0).children.map((cell) => cell.textContent), merge
+            ? (whole ? ['Alfa', 'Beta', 'Gama', 'Delta'] : ['Alfa', 'Beta', '', ''])
+            : ['Alfa', '', 'Beta', '']);
+        expect(table.child(1).textContent, whole && merge ? '' : 'GamaDelta');
+        key('z', ctrl: true);
+        expect(editor.state.doc.eq(original), isTrue);
+        key('y', ctrl: true);
+        expect(editor.state.doc.eq(result), isTrue);
+        final loaded = PMNode.fromJSON(schema,
+            OfficeDocxCodec(schema: schema).import(await editor.exportDocxAsync()).snapshot.body);
+        expect(loaded.child(0).child(0).childCount, 4);
+        expect(loaded.child(0).textContent, table.textContent);
+      });
+    }
+  }
+
+  test('Split Cells treats OOXML vertical continuations as one logical selected cell', () {
+    mount(paragraphs: 1);
+    editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+    editor.view.focus();
+    final data = web.DataTransfer()..setData('text/html',
+        '<table><tr><td rowspan="2">Alfa</td><td>Beta</td></tr><tr><td>Delta</td></tr></table>');
+    web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste',
+        web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: data)));
+    final map = OfficeTableMap.at(editor.state.doc, 4)!;
+    final cells = map.cells.where((cell) => cell.column == 0).map((cell) => cell.pos).toList();
+    editor.view.dispatch(editor.state.tr..setSelection(CellSelection.create(
+        editor.state.doc, cells.first, cells.last, cells)));
+    final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+    for (var i = 0; i < tabs.length; i++) {
+      final tab = tabs.item(i)! as web.HTMLElement;
+      if (tab.textContent == 'Tabela Layout') tab.click();
+    }
+    (nativeHost.querySelector('[title="Dividir célula"]')! as web.HTMLElement).click();
+    expect(field('mergeBeforeSplit').disabled, isTrue);
+    expect(field('mergeBeforeSplit').checked, isFalse);
+    expect(field('splitColumns').value, '2');
+    expect(field('splitRows').value, '1');
+  });
+
   test('nested tables render, navigate and retain content in DOCX', () {
     mount(paragraphs: 1);
     editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));

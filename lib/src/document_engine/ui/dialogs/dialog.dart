@@ -100,6 +100,24 @@ class OfficeDialog {
   final String? initialField;
   final void Function(String key)? onFieldChanged;
 
+  String? fieldValue(String key) {
+    final input = _inputs[key];
+    if (input == null) return null;
+    final field = fields.firstWhere((field) => field.key == key);
+    return field.kind == 'check' || field.kind == 'radio'
+        ? '${input.checked}' : input.value;
+  }
+
+  void setFieldDisabled(String key, bool disabled) {
+    final input = _inputs[key];
+    if (input == null) return;
+    if (disabled) {
+      input.setAttribute('disabled', '');
+    } else {
+      input.removeAttribute('disabled');
+    }
+  }
+
   void setFieldValue(String key, String value) {
     final input = _inputs[key];
     if (input == null) return;
@@ -276,8 +294,9 @@ class OfficeDialog {
   List<DomElement> get _visibleInputs {
     final visible = fields.where((field) =>
         (field.group == null || field.group == _activeGroup) &&
-        field.kind != 'statistic' && !field.disabled &&
-        _inputs[field.key] != null);
+        field.kind != 'statistic' &&
+        _inputs[field.key] != null &&
+        _inputs[field.key]!.getAttribute('disabled') == null);
     final radioTargets = <String, DomElement>{};
     for (final field in visible.where((field) => field.kind == 'radio')) {
       final group = field.radioGroup ?? field.key;

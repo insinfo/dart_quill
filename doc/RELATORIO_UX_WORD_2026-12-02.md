@@ -2301,6 +2301,31 @@ Oito regressões VM cobrem divisão horizontal/vertical, distribuição de pará
 
 A seleção múltipla está coberta no modelo, mas suas combinações com mesclagens irregulares, tabelas aninhadas, alturas exatas, cabeçalhos repetidos e estilos condicionais ainda precisam de comparação específica com o Word. A interface limita cada quantidade a 63; limites máximos específicos do Word para linhas e grades com muitas subdivisões ainda não estão certificados. A distribuição de blocos complexos e tabelas internas entre colunas também exige comparação adicional. Esta rodada não declara paridade completa das operações de tabela.
 
+## Rodada 77 — padrões contextuais de Dividir Células (03/12/2026)
+
+### UX-186 — seleção múltipla usava os mesmos padrões de uma célula única
+
+A comparação direta com o Word mostrou que selecionar duas células da mesma linha propõe **4 colunas × 1 linha**, com “Mesclar células antes de dividir” marcado. Selecionar a tabela 2 × 2 propõe **4 colunas × 2 linhas**. O editor da rodada 76 ainda propunha sempre 2 × 1, alterando o resultado esperado ao confirmar sem editar os campos.
+
+Os valores iniciais agora acompanham a extensão da seleção. Ao desmarcar a mesclagem prévia, o diálogo muda para 2 × 1 por célula; quando a seleção atravessa linhas, o campo de linhas fica desativado. Ao marcar novamente, volta aos padrões da seleção. Isso também foi confirmado depois de digitar manualmente 6 colunas e 4 linhas no Word: a troca de modo descarta esses valores e restaura os padrões, em vez de convertê-los proporcionalmente.
+
+O controle de Tab consulta o estado atual dos campos, para ignorar também campos desativados depois da abertura. Continuações verticais OOXML não são contadas como células lógicas adicionais: selecionar uma única célula mesclada não habilita indevidamente “Mesclar células antes de dividir”.
+
+![Word: duas células propõem quatro colunas](screenshots/ux-2026-12-02/word-dividir-multiplas-dialogo.png)
+![Word: resultado da divisão da linha](screenshots/ux-2026-12-02/word-dividir-multiplas-resultado.png)
+![Word: seleção 2 × 2 dividida em 4 × 2](screenshots/ux-2026-12-02/word-dividir-retangulo.png)
+![Editor: divisão independente desativa linhas](screenshots/ux-2026-12-02/dividir-multiplas-sem-mesclar.png)
+![Editor: divisão com mesclagem prévia](screenshots/ux-2026-12-02/dividir-multiplas-resultado.png)
+![Editor: divisão independente das células](screenshots/ux-2026-12-02/dividir-multiplas-independente.png)
+
+### Validação e limites
+
+**1.151 testes passaram: 965 VM e 186 Chrome.** Análise estática sem problemas. Logs finais: `/tmp/dq77_units.log`, `/tmp/dq77_browser.log` e `/tmp/dq77_analyze.log`.
+
+Cinco novas regressões Chrome cobrem seleção de linha e de retângulo, ambos os modos, alternância após edição manual de quantidades, habilitação dinâmica, navegação Tab, distribuição do conteúdo, desfazer/refazer, exportação/reimportação de DOCX e identificação de uma célula lógica com continuação vertical. A validação manual no editor repetiu selecionar tabela, abrir diálogo, trocar modos, confirmar e desfazer. O resultado com mesclagem prévia foi comparado visualmente com o Word. Os documentos temporários `Documento12` e `Documento13` foram descartados; a aba local foi encerrada.
+
+A tabela HTML colada no Word tinha larguras automáticas diferentes das calculadas pelo editor; por isso esta rodada certifica os padrões do diálogo e a distribuição estrutural observada, não igualdade de todas as larguras. Permanecem pendentes padrões para seleções com mesclagens irregulares e grades heterogêneas, limites máximos específicos de linhas e colunas, regras de alturas exatas e todas as combinações de conteúdo aninhado. O resultado sem mesclagem prévia tem cobertura no editor e no DOCX, mas a comparação nativa desta rodada concentrou-se nos estados do diálogo e no resultado com mesclagem prévia.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
