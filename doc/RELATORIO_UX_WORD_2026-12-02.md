@@ -2804,6 +2804,39 @@ A nova regressão falhou antes da mudança (`/tmp/dq94_before.log`). Ela cobre 2
 
 As demais pendências deste relatório continuam abertas. Esta correção resolve o recorte e o acesso aos comandos neste grupo; não afirma paridade completa de todas as guias, tamanhos de janela ou recursos do Word.
 
+
+## Rodada 95 — digitação e barra flutuante em seleção de células
+
+### Comportamento de digitação confirmado no Word
+
+Comparei a amostra de três células (90°, 270° e horizontal) no Word instalado e no editor. Após selecionar as duas primeiras com Shift+→ e digitar `Novo`, o Word substituiu o conteúdo inteiro da **primeira célula** e manteve a segunda e a terceira. Repeti com dois parágrafos na primeira célula: ambos foram substituídos por um único parágrafo, sem eliminar colunas. O editor já apresentou o mesmo resultado nos dois casos. Essa observação distingue digitação de Delete, que limpa todas as células selecionadas conforme a rodada 92.
+
+![Word: digitar substitui somente a primeira célula](screenshots/ux-2026-12-02/word-digitar-celulas-selecionadas.png)
+![Editor: mesmo resultado de substituição](screenshots/ux-2026-12-02/editor-digitar-celulas-selecionadas.png)
+
+As alterações no Word foram desfeitas antes de fechar as duas amostras temporárias. O documento recuperado do usuário não foi editado.
+
+### UX-207 — barra de texto aparecia ao selecionar células pelo teclado
+
+A comparação também confirmou a pendência da rodada 92: Shift+→ selecionava células no Word sem abrir a barra flutuante, enquanto o editor mostrava uma barra de formatação de texto acima da tabela. O evento `keyup` tratava qualquer seleção não vazia como seleção textual, sem distinguir `CellSelection`.
+
+![Word: seleção de células pelo teclado sem barra](screenshots/ux-2026-12-02/word-selecao-celulas-teclado.png)
+![Antes: barra textual indevida no editor](screenshots/ux-2026-12-02/celulas-teclado-barra-indevida.png)
+
+O término da seleção estrutural pelo teclado agora oculta a barra flutuante, preservando a faixa contextual. A seleção por mouse continua usando seu tratamento específico de tabela. A aparência do preenchimento das células ainda difere do Word e permanece pendente.
+
+![Depois: seleção estrutural sem barra textual](screenshots/ux-2026-12-02/celulas-teclado-sem-barra-texto.png)
+
+### Validação
+
+Na interface, selecionei as duas primeiras células da amostra de dois parágrafos, confirmei a ausência da barra, digitei `Novo` e desfiz: os dois parágrafos voltaram. A aba de teste foi fechada.
+
+A nova regressão falhou antes da correção pela presença da barra (`/tmp/dq95_before.log`). Ela cobre seleção estrutural, `keyup`, substituição dos dois parágrafos da primeira célula, digitação subsequente no mesmo caret, preservação integral das outras células e dos atributos/larguras, desfazer e refazer. Os testes focados também verificaram os controles da barra de tabela e a seleção textual visível (`/tmp/dq95_focused.log`).
+
+**794 testes passaram nesta rodada: 578 VM de interface e 216 Chrome.** Análise estática de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq95_units.log`, `/tmp/dq95_browser.log` e `/tmp/dq95_analyze.log`.
+
+Continuam abertas a extensão sucessiva da seleção com Shift em orientações mistas, a aparência da seleção e as demais pendências das rodadas anteriores. Não foi certificada nesta rodada a digitação sobre células contendo imagens, tabelas aninhadas, composição IME ou mesclagens verticais.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

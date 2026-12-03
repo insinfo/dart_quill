@@ -1595,6 +1595,55 @@ void main() {
     }
   });
 
+  test('typing over keyboard-selected cells replaces only the first cell without a text quickbar', () {
+    mount(paragraphs: 1);
+    final doc = schema.node('doc', null, Fragment.from(schema.node('table',
+        {'colWidths': [1200, 1200, 3000], 'word': {'layout': 'fixed'}},
+        Fragment.from(schema.node('tableRow', {'word': {'heightTwips': 2400}},
+            Fragment.from([
+      for (final item in [('tbRl', 'Primeira'), ('btLr', 'Segunda'), ('lrTb', 'Terceira')])
+        schema.node('tableCell', {'word': {'textDirection': item.$1}}, Fragment.from([
+          schema.node('paragraph', null, Fragment.from(schema.text(item.$2))),
+          if (item.$1 == 'tbRl') schema.node('paragraph', null,
+              Fragment.from(schema.text('Outro parágrafo'))),
+        ])),
+    ]))))));
+    editor.openDocument(doc);
+    final map = OfficeTableMap.of(doc, 0);
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(doc, map.cells.first.pos + 5)));
+    editor.view.focus();
+    key('ArrowRight', shift: true);
+    web.document.activeElement!.dispatchEvent(web.KeyboardEvent('keyup',
+        web.KeyboardEventInit(key: 'ArrowRight', shiftKey: true, bubbles: true)));
+    expect(editor.state.selection, isA<CellSelection>());
+    expect((editor.state.selection as CellSelection).cellPositions.length, 2);
+    expect(nativeHost.querySelector('.dq-office-quickbar'), isNull,
+        reason: 'Word does not open the text mini toolbar for keyboard-selected cells');
+    final selected = editor.state.selection;
+    for (final text in ['Novo', '!']) {
+      web.document.activeElement!.dispatchEvent(web.InputEvent('beforeinput',
+          web.InputEventInit(bubbles: true, cancelable: true, inputType: 'insertText', data: text)));
+    }
+    final changed = editor.state.doc;
+    final first = changed.child(0).child(0).child(0);
+    expect(first.textContent, 'Novo!');
+    expect(first.childCount, 1);
+    expect(first.attrs, doc.child(0).child(0).child(0).attrs);
+    expect(changed.child(0).attrs, doc.child(0).attrs);
+    expect(changed.child(0).child(0).childCount, 3);
+    for (var i = 1; i < 3; i++) {
+      expect(changed.child(0).child(0).child(i).eq(doc.child(0).child(0).child(i)), isTrue);
+    }
+    expect(editor.state.selection, isA<TextSelection>());
+    expect(editor.state.selection.empty, isTrue);
+    expect(editor.state.selection.head, map.cells.first.pos + 7);
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(doc), isTrue);
+    expect(editor.state.selection.eq(selected), isTrue);
+    key('y', ctrl: true);
+    expect(editor.state.doc.eq(changed), isTrue);
+  });
+
   test('nine cell positions project both axes and undo together', () async {
     mount(paragraphs: 1);
     final p = schema.node('paragraph', {'style': {'align': 'justify'}},

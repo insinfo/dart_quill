@@ -1735,7 +1735,10 @@ class OfficeWordEditor implements OfficeWordController {
     final target = activeView;
     target.syncSelectionFromDom();
     if (target.state.selection.empty ||
-        target.state.selection is NodeSelection) {
+        target.state.selection is NodeSelection ||
+        target.state.selection is CellSelection) {
+      // Structural keyboard selection keeps the contextual ribbon; the
+      // text mini toolbar would obscure the selected cells.
       _quickbar?.hide();
       return;
     }
