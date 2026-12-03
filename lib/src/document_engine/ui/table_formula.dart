@@ -183,26 +183,56 @@ num officeEvaluateFormula(PMNode doc, int position, String expression,
         }
         return values(cells);
       }
-      (int, int) address(String token) {
-        final a1 = RegExp(r'^([A-Z]+)([1-9]\d*)$').firstMatch(token);
-        final rc = RegExp(r'^R([1-9]\d*)C([1-9]\d*)$').firstMatch(token);
-        if (rc != null)
-          return (int.parse(rc.group(1)!) - 1, int.parse(rc.group(2)!) - 1);
-        if (a1 == null)
-          throw FormatException('Referência não reconhecida: $token');
+      // Only existing cells participate, even when a reference extends beyond
+      // the table. Clamp addresses while parsing to avoid integer overflow on
+      // very large row/column names; no absent cells need to be materialized.
+      int rowIndex(String digits) =>
+          math.min(int.tryParse(digits) ?? map.rows + 1, map.rows + 1) - 1;
+      int columnIndex(String letters) {
         var col = 0;
-        for (final ch in a1.group(1)!.codeUnits) col = col * 26 + ch - 64;
-        return (int.parse(a1.group(2)!) - 1, col - 1);
+        for (final ch in letters.codeUnits) {
+          col = math.min(map.columns + 1, col * 26 + ch - 64);
+        }
+        return col - 1;
       }
 
       final parts = name.split(':');
+      if (parts.length == 2 &&
+          parts.every((part) => RegExp(r'^[A-Z]+$').hasMatch(part))) {
+        return values(map.cellsIn(
+            fromRow: 0,
+            toRow: map.rows - 1,
+            fromColumn: columnIndex(parts.first),
+            toColumn: columnIndex(parts.last)));
+      }
+      if (parts.length == 2 &&
+          parts.every((part) => RegExp(r'^[1-9]\d*$').hasMatch(part))) {
+        return values(map.cellsIn(
+            fromRow: rowIndex(parts.first),
+            toRow: rowIndex(parts.last),
+            fromColumn: 0,
+            toColumn: map.columns - 1));
+      }
+      (int, int) address(String token) {
+        final a1 = RegExp(r'^([A-Z]+)([1-9]\d*)$').firstMatch(token);
+        final rc = RegExp(r'^R([1-9]\d*)C([1-9]\d*)$').firstMatch(token);
+        if (rc != null) {
+          return (
+            rowIndex(rc.group(1)!),
+            math.min(int.tryParse(rc.group(2)!) ?? map.columns + 1,
+                    map.columns + 1) -
+                1
+          );
+        }
+        if (a1 == null) {
+          throw FormatException('Referência não reconhecida: $token');
+        }
+        // C1 means column C / row 1 in Word's A1 convention, not column 1.
+        return (rowIndex(a1.group(2)!), columnIndex(a1.group(1)!));
+      }
+
       final (r1, c1) = address(parts.first);
       final (r2, c2) = address(parts.last);
-      if (r1 >= map.rows ||
-          r2 >= map.rows ||
-          c1 >= map.columns ||
-          c2 >= map.columns)
-        throw FormatException('Referência fora da tabela: $name');
       return values(
           map.cellsIn(fromRow: r1, toRow: r2, fromColumn: c1, toColumn: c2));
     }
@@ -344,6 +374,13 @@ class _FormulaParser {
     }
     if (peek.isEmpty) throw const FormatException('Fórmula incompleta.');
     final token = tokens[index++];
+    // A whole-row range starts with a number, so recognize ':' before
+    // interpreting that token as a numeric constant.
+    if (take(':')) {
+      if (peek.isEmpty) throw const FormatException('Intervalo incompleto.');
+      final ref = '$token:${tokens[index++]}';
+      return () => reference(ref);
+    }
     final number = num.tryParse(token.replaceAll(',', '.'));
     if (number != null) return () => [number.toDouble()];
     if (!RegExp(r'^[A-Z]').hasMatch(token))
@@ -360,12 +397,7 @@ class _FormulaParser {
     }
     if (token == 'TRUE' || token == 'FALSE')
       return () => [token == 'TRUE' ? 1 : 0];
-    var ref = token;
-    if (take(':')) {
-      if (peek.isEmpty) throw const FormatException('Intervalo incompleto.');
-      ref += ':${tokens[index++]}';
-    }
-    return () => reference(ref);
+    return () => reference(token);
   }
 
   num function(String name, List<_Eval> args) {

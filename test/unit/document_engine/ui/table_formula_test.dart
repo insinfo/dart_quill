@@ -47,6 +47,66 @@ void main() {
             doc: doc, selection: TextSelection.create(doc, position)))),
         '=SUM(ABOVE)');
   });
+  test(
+      'Word whole columns and rows retain A1 ambiguity and exclude the formula cell',
+      () {
+    final doc = document([
+      ['10', '2', '100'],
+      ['20', '3', '200'],
+      ['', '7', '300']
+    ]);
+    final pos = OfficeTableMap.of(doc, 0).cellCovering(2, 0)!.pos + 2;
+    final cases = <String, num>{
+      '=SUM(A:A)': 30,
+      '=SUM(1:1)': 112,
+      '=SUM(A:B)+SUM(1:2)': 377,
+      '=SUM(C1)': 100,
+      '=SUM(R1)': 0,
+      '=SUM(A:C)': 642,
+      '=SUM(3:3)': 307,
+      '=COUNT(A:A)': 2,
+      '=AVERAGE(A:A)': 15,
+      '=SUM(A1:Z1)+SUM(A1:A99)+SUM(Z99)': 142,
+    };
+    for (final entry in cases.entries) {
+      expect(officeEvaluateFormula(doc, pos, entry.key), entry.value,
+          reason: entry.key);
+    }
+  });
+  test(
+      'whole ranges handle columns after Z and huge bounds without numeric overflow',
+      () {
+    final doc = document([
+      [for (var i = 1; i <= 28; i++) '$i'],
+      [for (var i = 1; i <= 28; i++) ''],
+    ]);
+    final pos = OfficeTableMap.of(doc, 0).cellCovering(1, 0)!.pos + 2;
+    expect(officeEvaluateFormula(doc, pos, '=SUM(AA:AB)'), 55);
+    expect(
+        officeEvaluateFormula(doc, pos, '=SUM(A:ZZZZZZZZZZZZZZZZZZZZZZ)'), 406);
+    expect(officeEvaluateFormula(doc, pos, '=SUM(1:99999999999999999999999)'),
+        406);
+    expect(officeEvaluateFormula(doc, pos, '=SUM(A1:A99999999999999999999999)'),
+        1);
+    expect(officeEvaluateFormula(doc, pos, '=SUM(R1)'), 18);
+    expect(officeEvaluateFormula(doc, pos, '=SUM(C1)'), 3);
+    expect(officeEvaluateFormula(doc, pos, '=SUM(ZZ:ZZ)'), 0);
+  });
+  test('invalid mixed and fractional ranges cannot become numeric constants',
+      () {
+    for (final expression in [
+      '=SUM(1:A)',
+      '=SUM(A:1)',
+      '=SUM(A1:B)',
+      '=SUM(0:2)',
+      '=SUM(1,5:2)',
+      '=SUM(1:)',
+      '=SUM(1:2:3)'
+    ]) {
+      expect(() => eval(expression), throwsFormatException, reason: expression);
+    }
+    expect(eval('=SUM(1;2)+1,5'), 4.5);
+  });
   test('function set evaluates ranges, lazy conditions and localized decimals',
       () {
     final cases = <String, num>{

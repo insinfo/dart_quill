@@ -4094,6 +4094,41 @@ As suítes completas passaram: **1.532 testes distintos (1.210 VM e 322 Chrome)*
 
 Ainda pendem referências a marcadores, referências abreviadas a linhas/colunas inteiras, formatos numéricos personalizados e outros idiomas, atualização automática ao abrir o documento e atualização conjunta com outros tipos de campo. Células mescladas, fórmulas aninhadas no mesmo parágrafo, campos divididos entre parágrafos e documentos com muitas dependências ainda precisam de comparação específica. A varredura direcional para em uma célula vazia e ignora texto não numérico; suas combinações com cabeçalhos e vazios precisam de comparação mais ampla com o Word. A apresentação dos erros e os detalhes nativos dos controles de lista também não têm paridade integral. **Colar marcador** ainda não foi implementado. Esta rodada não encerra a paridade de fórmulas nem a auditoria geral.
 
+## Rodada 139 — Fórmulas com linhas e colunas inteiras (UX-270)
+
+### Comparação no Word e diferença encontrada
+
+Criei no Word para macOS uma tabela com `10 | 2 | 100`, `20 | 3 | 200` e uma terceira linha cujo resultado fica na primeira célula, seguida de `7 | 300`. Os resultados observados foram:
+
+| Expressão na primeira célula da terceira linha | Resultado no Word |
+| --- | ---: |
+| `=SUM(A:A)` | 30 |
+| `=SUM(1:1)` | 112 |
+| `=SUM(A:B)+SUM(1:2)` | 377 |
+| `=SUM(C1)` | 100 |
+| `=SUM(R1)` | 0 |
+| `=SUM(A1:Z1)+SUM(A1:A99)+SUM(Z99)` | 142 |
+
+A documentação [Use a formula in a Word table](https://support.microsoft.com/en-us/word/use-a-formula-in-a-word-table) descreve referências A1 e RnCn, incluindo abreviações de linha/coluna. Porém, neste Word, `C1` foi interpretado como uma célula A1; `SUM(R)` e `SUM(C)` produziram erro de sintaxe. Por isso, a implementação desta rodada usa os intervalos inteiros **A:A / 1:1**, confirmados diretamente, e não redefine `C1` como primeira coluna. A divergência das abreviações R/C permanece registrada para comparação por plataforma/idioma.
+
+Salvei os casos com resultados `377` e `142` em `/Users/isaque/Downloads/dq139-intervalos-inteiros.docx` e `/Users/isaque/Downloads/dq139-limites-intervalos.docx`. Inspeção independente do XML confirmou as expressões e os resultados em cache. Fechei o documento temporário e restaurei o original do Word.
+
+### Correção e teste de experiência
+
+O analisador agora reconhece intervalos de colunas como `A:A`, `A:B`, `AA:AB` e intervalos de linhas como `1:1`, `1:2`. A célula da fórmula continua excluída da própria soma. Referências maiores que a tabela passam a usar somente as células existentes, como no teste do Word; antes eram rejeitadas. Endereços muito grandes são limitados durante a leitura, sem criar células inexistentes nem deixar o índice inteiro transbordar. Sintaxes mistas ou fracionárias inválidas continuam sendo rejeitadas.
+
+Importei o DOCX de referência no navegador e atualizei o campo por F9: `377` foi preservado pelo recálculo e a expressão apareceu corretamente no diálogo. Mudei para `SUM(A:A)`, obtendo `30`; inseri uma linha acima, colei `5` nas células selecionadas dessa linha e atualizei por F9: o resultado passou a `35`. Cmd+Z restaurou `30`, mantendo a linha inserida. No segundo arquivo, troquei `10` por `11` e F9 atualizou `142` para `144`, mostrando que a expressão com limites externos foi realmente recalculada. A aba temporária foi fechada.
+
+![Intervalos inteiros importados do Word](screenshots/ux-2026-12-02/editor-formula-intervalos.png)
+
+Três novos testes VM cobrem os resultados observados, preservação de C1, exclusão da própria célula, colunas após Z, índices enormes, células inexistentes e rejeição de intervalos inválidos. Dois testes Chrome cobrem diálogo, F9, desfazer/refazer, exportação/reabertura DOCX e inclusão de uma nova linha na soma da coluna.
+
+As suítes completas passaram: **1.537 testes distintos (1.213 VM e 324 Chrome)**. Análise estática sem problemas; as 133 classes públicas de ícones e seus assets foram verificadas. Logs: `/tmp/dq139_units.log`, `/tmp/dq139_browser.log`, `/tmp/dq139_analyze.log`.
+
+### Pendências
+
+Continuam pendentes marcadores, formatos personalizados, atualização automática ao abrir, atualização conjunta de diferentes campos e os casos complexos de dependências, campos aninhados e células mescladas listados na rodada 138. As abreviações R/C e possíveis diferenças entre Word para Windows, macOS e idiomas exigem comparação específica; o teste desta rodada não prova equivalência dessas variantes. A auditoria geral continua aberta.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
