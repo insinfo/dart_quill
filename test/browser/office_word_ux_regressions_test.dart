@@ -695,6 +695,41 @@ void main() {
     expect(editor.state.doc.toJSON(), before);
   });
 
+  test('external table formatting keeps header exceptions alignment and absolute width', () {
+    mount(paragraphs: 1);
+    editor.openDocument(schema.node('doc', null, Fragment.from([schema.node('paragraph')])));
+    editor.view.focus();
+    final incoming = web.DataTransfer()..setData('text/html',
+        '<table style="width:360pt"><tr><th>Produto</th>'
+        '<th style="font-weight:normal;text-align:left">Valor</th></tr>'
+        '<tr><td><p style="text-align:center">Centro</p></td>'
+        '<td align="right">123,45</td></tr></table><p style="text-align:right">Assinatura</p>');
+    web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste',
+        web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: incoming)));
+    final table = nativeHost.querySelector('[role="table"]')!;
+    expect(double.parse((table as web.HTMLElement).style.width.replaceAll('px', '')), closeTo(480, 1));
+    final cells = table.querySelectorAll('[role="cell"]');
+    final first = cells.item(0) as web.Element;
+    final custom = cells.item(1) as web.Element;
+    expect(web.window.getComputedStyle(first.querySelector('.dq-office-run')!).fontWeight, '700');
+    expect(web.window.getComputedStyle(custom.querySelector('.dq-office-run')!).fontWeight, '400');
+    final aligns = <String>[];
+    for (var i = 0; i < cells.length; i++) {
+      aligns.add(web.window.getComputedStyle((cells.item(i) as web.Element).querySelector('.dq-office-line')!).textAlign);
+    }
+    expect(aligns, ['center', 'left', 'center', 'right']);
+    expect(editor.state.doc.lastChild!.attrs['align'], 'right');
+    editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+    editor.view.focus();
+    final copied = web.DataTransfer();
+    web.document.activeElement!.dispatchEvent(web.ClipboardEvent('copy',
+        web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: copied)));
+    expect(copied.getData('text/html'), contains('text-align:right'));
+    expect(copied.getData('text/html'), contains('width:360pt'));
+    key('z', ctrl: true);
+    expect(editor.state.doc.textContent, isEmpty);
+  });
+
   test('external table clipboard preserves merged cells and supports editing and undo', () {
     mount(paragraphs: 1);
     editor.openDocument(schema.node('doc', null, Fragment.from([schema.node('paragraph')])));

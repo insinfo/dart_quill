@@ -1827,6 +1827,36 @@ Seis novas regressões VM cobrem término de rowspan na seção de linhas, mescl
 
 A estrutura foi validada em HTML produzido pelo teste e pelo Quill e na colagem de saída para Word. **Ainda não foi validada a leitura de todas as variantes de HTML geradas pelo clipboard nativo do Word.** Permanecem diferenças de aparência: tabela sem larguras explícitas usa ajuste automático no Word e ocupa a largura útil no Quill; os padrões visuais de `th` (negrito/alinhamento central) não são ainda equivalentes. Bordas detalhadas, padding, altura de linha, larguras percentuais, CSS de classes e estilos herdados de tabela continuam pendentes. As pendências de listas, imagens e caixas no HTML externo da rodada anterior também permanecem. Não há alegação de paridade completa.
 
+## Rodada 61 — cabeçalhos, alinhamento e largura de tabelas no clipboard
+
+### UX-148 — formatação do cabeçalho e alinhamento eram perdidos ao colar: corrigido
+
+Colei o mesmo HTML no Quill e no Microsoft Word local: uma tabela com `th` padrão, outro `th` explicitamente sem negrito e alinhado à esquerda, uma célula centralizada, um número à direita e um parágrafo externo à direita. Antes da correção, todos os textos ficaram à esquerda e o cabeçalho perdeu o negrito no Quill. No Word, os alinhamentos e a exceção do segundo cabeçalho foram respeitados.
+
+O parser agora aplica negrito e centralização padrão aos cabeçalhos HTML, permite sobrescrever ambos por CSS e resolve `text-align` e o atributo HTML `align` nos parágrafos/células. A herança passa por contêineres, linhas e células; CSS local prevalece sobre `align`, e parágrafos vazios também guardam o alinhamento. `align` da própria tabela não é confundido com alinhamento de texto. O HTML de saída explicita o alinhamento resolvido de cada bloco.
+
+A verificação no navegador mediu, nas quatro células, `center/left/center/right` e pesos `700/400/400/400`. A colagem do HTML copiado pelo editor, sem seus metadados privados, manteve essas escolhas no Word, inclusive “Valor” sem negrito e “Assinatura” à direita.
+
+### UX-149 — largura explícita ignorada e colunas redistribuídas na colagem: parcialmente corrigido
+
+A tabela de referência declarava 360 pt, mas o Quill a expandia até a largura útil da página. Agora uma largura absoluta de tabela sem grade é convertida em larguras de coluna no modelo; são aceitos pt, px, cm, mm e polegadas. No teste, 360 pt resultaram em **480 px a 100%**, confirmados na geometria DOM. Valores de coluna em mapas com `widthTwips` ou `unit: twips` também são escritos com a unidade correta.
+
+Na saída, o HTML passa a incluir largura total e larguras nas células, além do `colgroup`. O primeiro ensaio no Word revelou que apenas `colgroup` não impedia redistribuir as colunas pelo conteúdo; depois de explicitar as larguras em `td/th`, o Word manteve as duas colunas iguais. Tabelas sem grade explícita saem com largura relativa de 100%, correspondente ao uso da largura disponível no layout atual do Quill.
+
+**Pendência preservada:** quando a entrada informa somente largura total e nenhuma largura de coluna, o Quill distribui igualmente; o Word pode calcular proporções pelo conteúdo. Não foi implementado o algoritmo de ajuste automático intrínseco. Entrada com larguras percentuais, larguras declaradas exclusivamente nas células, interação de larguras conflitantes e limite de tabelas maiores que a página precisam de cobertura própria. A correção respeita dimensões absolutas e melhora a saída, mas não certifica a geometria de toda tabela HTML.
+
+![Cabeçalho, alinhamento e largura no Quill](screenshots/ux-2026-12-02/tabela-colada-alinhamento.png)
+
+![HTML do Quill colado no Word](screenshots/ux-2026-12-02/word-tabela-alinhamento.png)
+
+### Validação e limites
+
+**862 testes passaram: 703 VM e 159 Chrome**, com execução serial das suítes de navegador. A análise estática final não apontou problemas. Logs: `/tmp/dq61_clipboard.log`, `/tmp/dq61_focus.log`, `/tmp/dq61_units.log`, `/tmp/dq61_browser.log` e `/tmp/dq61_analyze.log`.
+
+Três novas regressões VM cobrem cabeçalho/exceções CSS, herança/prioridade de alinhamento e largura absoluta/unidades de coluna. Uma regressão Chrome cola HTML por evento de clipboard, mede largura e estilos renderizados, verifica HTML copiado e desfaz a colagem. Os documentos temporários do Word foram fechados sem salvar; o documento original não foi editado.
+
+Continuam pendentes estilos de tabela por classes/folhas externas, padrões completos de espaçamento e bordas do Word, ajuste intrínseco de colunas e os demais limites da rodada anterior. Esta rodada resolve o padrão visual de `th` e os alinhamentos físicos esquerdo/centro/direito/justificado; valores lógicos `start/end`, bidi e a cascata CSS completa não foram implementados aqui.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

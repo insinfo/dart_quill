@@ -116,6 +116,49 @@ void main() {
       expect(clipboard.serialize(slice).text, 'A\t\n\t');
     });
 
+    test('cabeçalho herda negrito e centro, mas respeita exceções CSS', () {
+      final slice = parse('<table><tr><th>Produto</th>'
+          '<th style="font-weight:normal;text-align:left">Valor</th></tr>'
+          '<tr><td align="right">123</td><td><p style="text-align:center">Centro</p></td></tr></table>');
+      final table = slice.content.firstChild!;
+      final header = table.child(0).child(0).firstChild!;
+      expect(header.attrs['align'], 'center');
+      expect(header.firstChild!.marks.any((m) => m.type.name == 'bold'), isTrue);
+      final custom = table.child(0).child(1).firstChild!;
+      expect(custom.attrs['align'], 'left');
+      expect(custom.firstChild!.marks.any((m) => m.type.name == 'bold'), isFalse);
+      expect(table.child(1).child(0).firstChild!.attrs['align'], 'right');
+      expect(table.child(1).child(1).firstChild!.attrs['align'], 'center');
+      expect(parse(external(slice)).content.eq(slice.content), isTrue);
+    });
+
+    test('alinhamento de parágrafos mantém herança, prioridade e blocos vazios', () {
+      final slice = parse('<div style="text-align:right">Solto<p>Herdado</p>'
+          '<p align="left" style="text-align:center!important">Centro</p>'
+          '<p style="text-align:inherit">Herdado 2</p><p></p>'
+          '<div style="text-align:left"><p>Esquerda</p></div></div>');
+      expect(slice.content.content.map((n) => n.attrs['align']),
+          ['right', 'right', 'center', 'right', 'right', 'left']);
+      expect(parse(external(slice)).content.eq(slice.content), isTrue);
+      final table = parse('<table align="right"><tr><td>Texto</td></tr></table>').content.firstChild!;
+      expect(table.child(0).child(0).firstChild!.attrs['align'], isNull);
+    });
+
+    test('largura total absoluta e colunas em twips são preservadas', () {
+      final slice = parse('<table style="width:12.7cm"><tr><td>A</td><td>B</td></tr></table>');
+      expect(slice.content.firstChild!.attrs['colWidths'], [3600, 3600]);
+      expect(external(slice), contains('width:360.0pt'));
+      expect(external(slice), contains('<td width="240" style="width:180.0pt">'));
+      expect(parse(external(slice)).content.eq(slice.content), isTrue);
+      final node = slice.content.firstChild!;
+      final mapped = schema.node('table', {'colWidths': [
+        {'widthTwips': 3600}, {'width': 3600, 'unit': 'twips'}
+      ]}, node.content);
+      final html = external(Slice(Fragment.from([mapped]), 0, 0));
+      expect(html, contains('width:360.0pt'));
+      expect(parse(html).content.firstChild!.attrs['colWidths'], [3600, 3600]);
+    });
+
     test('rowspan zero termina na seção de linhas e não invade o próximo tbody', () {
       final slice = parse('<table><tbody><tr><td rowspan="0">A</td><td>B</td></tr>'
           '<tr><td>C</td></tr></tbody><tbody><tr><td>D</td><td>E</td></tr></tbody></table>');

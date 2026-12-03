@@ -78,6 +78,11 @@ class OfficeClipboard {
     final styles = _fontCss(
         raw is Map ? raw['family'] ?? defaultFontFamily : defaultFontFamily,
         raw is Map ? raw['sizePt'] ?? defaultFontSizePt : defaultFontSizePt);
+    final align =
+        raw is Map ? raw['align'] ?? node.attrs['align'] : node.attrs['align'];
+    if (const ['left', 'center', 'right', 'justify'].contains(align)) {
+      styles.add('text-align:$align');
+    }
     buffer.write(
         '<$tag${styles.isEmpty ? '' : ' style="${_escapeAttribute(styles.join(';'))}"'}>');
     for (var i = 0; i < node.childCount; i++) {
@@ -185,17 +190,17 @@ class OfficeClipboard {
   void _writeTable(StringBuffer buffer, PMNode table, String? defaultFontFamily,
       double? defaultFontSizePt) {
     final border = '${_properties(table, 'anchor')['border'] ?? 1}';
-    buffer.write(
-        '<table border="${border == '0' ? '0' : '1'}" style="border-collapse:collapse">');
-    final widths = table.attrs['colWidths'];
-    if (widths is List && widths.isNotEmpty) {
+    final rawWidths = table.attrs['colWidths'];
+    final widths =
+        rawWidths is List ? rawWidths.map(_columnPoints).toList() : <double?>[];
+    final total = widths.isNotEmpty && widths.every((w) => w != null && w > 0)
+        ? widths.fold<double>(0, (sum, w) => sum + w!)
+        : null;
+    buffer.write('<table border="${border == '0' ? '0' : '1'}" '
+        'style="border-collapse:collapse;width:${total == null ? '100%' : '${total}pt'}">');
+    if (widths.isNotEmpty) {
       buffer.write('<colgroup>');
-      for (final width in widths) {
-        final pt = width is num
-            ? width / 20
-            : width is Map
-                ? _htmlPoints('${width['width'] ?? ''}')
-                : null;
+      for (final pt in widths) {
         buffer.write(pt == null ? '<col>' : '<col style="width:${pt}pt">');
       }
       buffer.write('</colgroup>');
@@ -213,7 +218,14 @@ class OfficeClipboard {
             props['vertical-align'] ??
             _properties(node, 'word')['vAlign'] ??
             css['vertical-align'];
+        final cellWidth =
+            total != null && entry.column + entry.columns <= widths.length
+                ? widths
+                    .sublist(entry.column, entry.column + entry.columns)
+                    .fold<double>(0, (sum, w) => sum + w!)
+                : null;
         final styles = <String>[
+          if (cellWidth != null) 'width:${cellWidth}pt',
           if (background != null && background != 'null')
             'background-color:$background',
           if (const ['top', 'middle', 'center', 'bottom'].contains(align))
@@ -221,7 +233,7 @@ class OfficeClipboard {
         ];
         final tag = node.attrs['tag'] == 'th' ? 'th' : 'td';
         buffer.write(
-            '<$tag${entry.columns > 1 ? ' colspan="${entry.columns}"' : ''}${entry.rows > 1 ? ' rowspan="${entry.rows}"' : ''}${styles.isEmpty ? '' : ' style="${_escapeAttribute(styles.join(';'))}"'}>');
+            '<$tag${cellWidth == null ? '' : ' width="${(cellWidth * 4 / 3).round()}"'}${entry.columns > 1 ? ' colspan="${entry.columns}"' : ''}${entry.rows > 1 ? ' rowspan="${entry.rows}"' : ''}${styles.isEmpty ? '' : ' style="${_escapeAttribute(styles.join(';'))}"'}>');
         for (final child in node.children) {
           _writeNode(buffer, child, defaultFontFamily, defaultFontSizePt);
         }
@@ -232,16 +244,37 @@ class OfficeClipboard {
     buffer.write('</table>');
   }
 
+  static double? _columnPoints(dynamic value) {
+    if (value is num) return value > 0 && value.isFinite ? value / 20 : null;
+    if (value is! Map) return null;
+    final twips = value['widthTwips'] ??
+        (value['unit'] == 'twips' ? value['width'] : null);
+    if (twips != null) {
+      final n = double.tryParse('$twips');
+      return n != null && n.isFinite && n > 0 ? n / 20 : null;
+    }
+    return _htmlPoints('${value['width'] ?? ''}');
+  }
+
   static double? _htmlPoints(String value) {
-    final match = RegExp(r'^([\d.]+)\s*(pt|px)?$', caseSensitive: false)
-        .firstMatch(value.trim());
+    final match =
+        RegExp(r'^([\d.]+)\s*(pt|px|in|cm|mm)?$', caseSensitive: false)
+            .firstMatch(value.trim());
     if (match == null) return null;
     final number = double.tryParse(match[1]!);
     if (number == null || !number.isFinite || number <= 0) return null;
-    return match[2]?.toLowerCase() == 'pt' ? number : number * 0.75;
+    return number *
+        switch (match[2]?.toLowerCase()) {
+          'pt' => 1.0,
+          'in' => 72.0,
+          'cm' => 72 / 2.54,
+          'mm' => 72 / 25.4,
+          _ => 0.75,
+        };
   }
 
-  PMNode? _parseTable(h.Element table, Schema schema, List<Mark> marks) {
+  PMNode? _parseTable(h.Element table, Schema schema, List<Mark> marks,
+      String? inheritedAlign) {
     if (schema.nodes['table'] == null) return null;
     final sourceRows = <h.Element>[];
     final rowGroupEnds = <int>[];
@@ -278,6 +311,7 @@ class OfficeClipboard {
       }
 
       final rowMarks = _marksFor('tr', row, schema, marks);
+      final rowAlign = _alignmentFor(row, inheritedAlign);
       for (final cell in row.children
           .where((e) => e.localName == 'td' || e.localName == 'th')) {
         continuations();
@@ -289,8 +323,11 @@ class OfficeClipboard {
             (rawRows == '0' ? remaining : _span(rawRows)).clamp(1, remaining);
         final blocks = <PMNode>[];
         final inherited = _marksFor(cell.localName!, cell, schema, rowMarks);
-        _collectBlocks(cell, schema, blocks, inherited);
-        if (blocks.isEmpty) blocks.add(schema.node('paragraph'));
+        _collectBlocks(
+            cell, schema, blocks, inherited, _alignmentFor(cell, rowAlign));
+        if (blocks.isEmpty)
+          blocks.add(schema
+              .node('paragraph', {'align': _alignmentFor(cell, rowAlign)}));
         final css = _declarations(cell.attributes['style']);
         final background =
             _color(css['background-color'] ?? cell.attributes['bgcolor']);
@@ -336,6 +373,31 @@ class OfficeClipboard {
         }
         widths.addAll(
             List.filled(_span(column.attributes['span']), (pt * 20).round()));
+      }
+    }
+    // The layout model stores absolute column widths. A preferred table
+    // width without a grid is distributed evenly until explicit column sizes
+    // are supplied; intrinsic content-based auto-fit remains a layout concern.
+    if (widths.isEmpty && validWidths) {
+      final preferred = _htmlPoints(
+          _declarations(table.attributes['style'])['width'] ??
+              table.attributes['width'] ??
+              '');
+      if (preferred != null) {
+        var count = 0;
+        for (final row in rows) {
+          var n = 0;
+          for (final cell in row.children)
+            n += _span(_properties(cell, 'cell')['colspan']);
+          if (n > count) count = n;
+        }
+        if (count > 0) {
+          final total = (preferred * 20).round();
+          for (var c = 0; c < count; c++) {
+            widths.add(((c + 1) * total / count).round() -
+                (c * total / count).round());
+          }
+        }
       }
     }
     return schema.node(
@@ -470,16 +532,17 @@ class OfficeClipboard {
     h.Node node,
     Schema schema,
     List<PMNode> blocks,
-    List<Mark> marks,
-  ) {
+    List<Mark> marks, [
+    String? inheritedAlign,
+  ]) {
     final pending = <PMNode>[];
 
     void flushInline() {
       if (pending.isEmpty) return;
       // CÓPIA: Fragment.from guarda a lista recebida, e limpar `pending`
       // esvaziaria o fragmento já construído (com o tamanho antigo).
-      blocks
-          .add(schema.node('paragraph', null, Fragment.from(List.of(pending))));
+      blocks.add(schema.node('paragraph', {'align': inheritedAlign},
+          Fragment.from(List.of(pending))));
       pending.clear();
     }
 
@@ -500,9 +563,10 @@ class OfficeClipboard {
         continue;
       }
       final childMarks = _marksFor(tag, child, schema, marks);
+      final childAlign = _alignmentFor(child, inheritedAlign);
       if (tag == 'table') {
         flushInline();
-        final table = _parseTable(child, schema, childMarks);
+        final table = _parseTable(child, schema, childMarks, childAlign);
         if (table != null) blocks.add(table);
         continue;
       }
@@ -516,7 +580,7 @@ class OfficeClipboard {
         // Container desconhecido (div, section, table...): desce nele em vez
         // de descartar o conteúdo.
         flushInline();
-        _collectBlocks(child, schema, blocks, childMarks);
+        _collectBlocks(child, schema, blocks, childMarks, childAlign);
         continue;
       }
 
@@ -525,11 +589,27 @@ class OfficeClipboard {
       if (inline.isEmpty && block != 'paragraph') continue;
       blocks.add(schema.node(
         block,
-        _attrsFor(block, tag),
+        {
+          ...?_attrsFor(block, tag),
+          if (childAlign != null) 'align': childAlign
+        },
         Fragment.from(inline),
       ));
     }
     flushInline();
+  }
+
+  static String? _alignmentFor(h.Element element, String? inherited) {
+    final css = _declarations(element.attributes['style']);
+    final raw = (css['text-align'] ??
+            (element.localName == 'table' ? null : element.attributes['align']))
+        ?.replaceFirst(RegExp(r'\s*!important$', caseSensitive: false), '')
+        .trim()
+        .toLowerCase();
+    if (const ['left', 'center', 'right', 'justify'].contains(raw)) return raw;
+    if (raw == 'inherit' || raw == 'unset') return inherited;
+    if (raw == 'initial') return 'left';
+    return element.localName == 'th' ? 'center' : inherited;
   }
 
   List<PMNode> _inlineOf(h.Node node, Schema schema, List<Mark> marks) {
@@ -569,8 +649,9 @@ class OfficeClipboard {
   }
 
   static double? _points(dynamic value) {
-    final match = RegExp(r'^([\d.]+)\s*(pt|px)?$', caseSensitive: false)
-        .firstMatch('$value'.trim());
+    final match =
+        RegExp(r'^([\d.]+)\s*(pt|px|in|cm|mm)?$', caseSensitive: false)
+            .firstMatch('$value'.trim());
     if (match == null) return null;
     final number = double.tryParse(match[1]!);
     if (number == null || !number.isFinite || number <= 0) return null;
@@ -636,6 +717,9 @@ class OfficeClipboard {
       if (value != null) marks = type.create({'value': value}).addToSet(marks);
     }
 
+    if (tag == 'th' && schema.marks['bold'] != null) {
+      marks = officeSetRunFlag(schema, marks, 'bold', true);
+    }
     final semantic = _markFor(tag, element, schema);
     if (semantic != null) marks = semantic.addToSet(marks);
     if (tag == 'sub' || tag == 'sup')
