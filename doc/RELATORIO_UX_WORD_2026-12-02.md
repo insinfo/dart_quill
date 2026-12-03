@@ -3171,6 +3171,38 @@ A comparação isolada de modo, usando o arquivo antigo da rodada 105, está em 
 
 Esta correção resolve a divergência da exportação de documentos novos. O compositor ainda não diferencia o deslocamento legado das tabelas de documentos importados em modos anteriores a 15; essa pendência permanece aberta. Também continuam pendentes estilos de tabela adicionais e resolução completa de temas.
 
+## Rodada 108 — alinhamento de tabelas importadas em modos antigos
+
+### UX-225 — compositor ignorava o modo de compatibilidade das tabelas — corrigido nos casos verificados
+
+O leitor agora interpreta `w:compat/w:compatSetting` com nome `compatibilityMode` e URI do Word; quando ausente, usa o padrão 12. A importação síncrona e assíncrona leva esse dado para a apresentação da tabela. O compositor diferencia tabelas antigas das de modo 15, preservando o dado original na exportação.
+
+Comparei no Word uma amostra de modo 12 com alinhamento à esquerda, recuo de 360 twips, margem de célula de 300 twips, centralização e alinhamento à direita. Em tabelas de nível superior, o deslocamento legado considera a margem da célula inicial à esquerda ou a margem da célula final à direita; a centralização permanece sobre a grade. Uma segunda amostra confirmou que a margem direta da primeira célula substitui a margem padrão nesse cálculo. O ajuste não é aplicado novamente às tabelas aninhadas. O cache de composição distingue esse contexto.
+
+### Verificação de UX e persistência
+
+Abri as duas amostras no Microsoft Word e no editor pelo seletor de DOCX. As bordas e o texto agora apresentam os deslocamentos relativos observados no Word: o primeiro texto acompanha o parágrafo externo quando não há recuo; com recuo, ambos se afastam pela medida declarada. A tabela centralizada permanece no centro, e a alinhada à direita avança sua borda pela margem interna. A tabela dentro da célula mantém a borda no início do conteúdo dessa célula.
+
+![Referência de alinhamentos no Word](screenshots/ux-2026-12-02/word-tabelas-alinhamento-legado.png)
+
+![Mesmos alinhamentos no editor](screenshots/ux-2026-12-02/editor-tabelas-alinhamento-legado.png)
+
+Na segunda amostra, digitei **editado** na primeira célula e exportei pelo botão DOCX. O pacote salvo contém o texto novo e continua declarando modo 12. As partes preservadas não são convertidas para modo 15. As amostras temporárias do Word e a aba do navegador foram fechadas.
+
+### Divergência adicional encontrada — ajuste automático da tabela aninhada
+
+A segunda comparação também revelou uma diferença de largura: o Word expande a grade aninhada muito estreita para acomodar palavras, enquanto o editor mantém as larguras declaradas e quebra o texto. Portanto, as capturas abaixo comprovam a posição inicial corrigida, mas **não** equivalência de largura, quebra de texto ou altura da tabela aninhada. Esse ajuste automático continua pendente.
+
+![Margem direta e tabela aninhada no Word](screenshots/ux-2026-12-02/word-legado-margem-celula-aninhada.png)
+
+![Margem direta corrigida e largura aninhada ainda divergente](screenshots/ux-2026-12-02/editor-legado-margem-celula-aninhada.png)
+
+### Validação e limites
+
+Quatro regressões cobrem configuração ausente e modos 12, 14 e 15, importação síncrona/assíncrona, recuo, margens de tabela/célula, alinhamento à esquerda/centro/direita, aninhamento e reabertura após exportação. Esta rodada não demonstra paridade para tabelas flutuantes, RTL, exceções de alinhamento por linha ou bordas compostas largas. Tabelas novas inseridas dentro de documentos antigos ainda precisam herdar o modo do documento; o dado tratado aqui vem das tabelas importadas.
+
+**1.341 testes distintos passaram: 1.105 VM e 236 Chrome**, com as suítes de navegador executadas serialmente. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs finais: `/tmp/dq108_units.log`, `/tmp/dq108_browser.log`, `/tmp/dq108_analyze.log`.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

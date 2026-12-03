@@ -1155,12 +1155,15 @@ class WpHeaderFooter {
 
 /// `word/settings.xml` (subset relevante ao corpus).
 class WpSettings {
+  /// Word defaults to the pre-2013 layout when the setting is absent.
+  final int compatibilityMode;
   final bool autoHyphenation;
   final int hyphenationZoneTwips;
   final bool evenAndOddHeaders;
   final int defaultTabStopTwips;
 
   const WpSettings({
+    this.compatibilityMode = 12,
     this.autoHyphenation = false,
     this.hyphenationZoneTwips = 360,
     this.evenAndOddHeaders = false,
@@ -1169,7 +1172,17 @@ class WpSettings {
 
   static WpSettings fromXml(XmlElement? root) {
     if (root == null) return const WpSettings();
+    var compatibilityMode = 12;
+    for (final setting in root.firstChild('w:compat')?.children
+        .whereType<XmlElement>() ?? const <XmlElement>[]) {
+      if (setting.qname == 'w:compatSetting' &&
+          setting.getAttribute('w:name') == 'compatibilityMode' &&
+          setting.getAttribute('w:uri') == 'http://schemas.microsoft.com/office/word') {
+        compatibilityMode = _intVal(setting) ?? 12;
+      }
+    }
     return WpSettings(
+      compatibilityMode: compatibilityMode,
       autoHyphenation: _onOff(root.firstChild('w:autoHyphenation')) ?? false,
       hyphenationZoneTwips:
           _intVal(root.firstChild('w:hyphenationZone')) ?? 360,

@@ -4749,6 +4749,8 @@ class OfficeDocxCodec {
   PMNode _tableFromRows(WpTable table, List<PMNode> rows, String nodeId) {
     final stylePresentation = _tableStylePresentation(table);
     final tableWord = <String, dynamic>{
+      // Presentation metadata only; the original settings part is preserved.
+      'compatibilityMode': _activeFile?.settings.compatibilityMode ?? 12,
       ...?_tablePropertiesToJson(table.properties),
       if (stylePresentation != null) 'stylePresentation': stylePresentation,
       if (_styles != null) 'textStyleContext': _tableTextStyleContext(table),

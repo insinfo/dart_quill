@@ -156,6 +156,7 @@ class LayoutTableCache {
 class _TableLayoutKey {
   const _TableLayoutKey({
     required this.table,
+    this.nested = false,
     required this.tableDocPos,
     required this.availableTwips,
     required this.honorRenderedPageBreaks,
@@ -170,6 +171,7 @@ class _TableLayoutKey {
   /// both edits and independently loaded embedded faces without hashing a
   /// potentially multi-megabyte table on every lookup.
   final PMNode table;
+  final bool nested;
   final int tableDocPos;
   final int availableTwips;
   final bool honorRenderedPageBreaks;
@@ -183,6 +185,7 @@ class _TableLayoutKey {
   bool operator ==(Object other) =>
       other is _TableLayoutKey &&
       identical(table, other.table) &&
+      nested == other.nested &&
       tableDocPos == other.tableDocPos &&
       availableTwips == other.availableTwips &&
       honorRenderedPageBreaks == other.honorRenderedPageBreaks &&
@@ -195,6 +198,7 @@ class _TableLayoutKey {
   @override
   int get hashCode => Object.hash(
         identityHashCode(table),
+        nested,
         tableDocPos,
         availableTwips,
         honorRenderedPageBreaks,
@@ -3889,12 +3893,14 @@ extension _TableComposition on LayoutComposer {
 
   _TableLayoutKey _tableLayoutKey(
     PMNode table, {
+    bool nested = false,
     required int tableDocPos,
     required int availableTwips,
     required bool honorRenderedPageBreaks,
   }) =>
       _TableLayoutKey(
         table: table,
+        nested: nested,
         tableDocPos: tableDocPos,
         availableTwips: availableTwips,
         honorRenderedPageBreaks: honorRenderedPageBreaks,
@@ -3908,12 +3914,14 @@ extension _TableComposition on LayoutComposer {
   List<TableRowBox> _composeTableRows(
     PMNode table,
     LayoutDiagnostics diagnostics, {
+    bool nested = false,
     required int tableDocPos,
     required int availableTwips,
     required bool honorRenderedPageBreaks,
   }) {
     final key = _tableLayoutKey(
       table,
+      nested: nested,
       tableDocPos: tableDocPos,
       availableTwips: availableTwips,
       honorRenderedPageBreaks: honorRenderedPageBreaks,
@@ -3929,6 +3937,7 @@ extension _TableComposition on LayoutComposer {
     final rows = _composeTableRowsFresh(
       table,
       localDiagnostics,
+      nested: nested,
       tableDocPos: tableDocPos,
       availableTwips: availableTwips,
       honorRenderedPageBreaks: honorRenderedPageBreaks,
@@ -3944,12 +3953,14 @@ extension _TableComposition on LayoutComposer {
   List<TableRowBox> _composeTableRowsFresh(
     PMNode table,
     LayoutDiagnostics diagnostics, {
+    bool nested = false,
     required int tableDocPos,
     required int availableTwips,
     required bool honorRenderedPageBreaks,
   }) {
     final build = _TableRowsBuild(
       table: table,
+      nested: nested,
       diagnostics: diagnostics,
       tableDocPos: tableDocPos,
       availableTwips: availableTwips,
@@ -4010,6 +4021,7 @@ extension _TableComposition on LayoutComposer {
       cell.node.content.forEach((block, offset, index) {
         if (block.type.name == 'table') {
           final nested = _composeTableRows(block, diagnostics,
+              nested: true,
               tableDocPos: cell.docPos + offset + 1,
               availableTwips: math.max(1, available - padding),
               honorRenderedPageBreaks: false);
@@ -4297,7 +4309,7 @@ extension _TableComposition on LayoutComposer {
         columnWidths.fold<int>(0, (sum, width) => sum + width);
     final remainingWidthTwips = availableTwips - gridWidthTwips;
     final tableJustification = '${tableWord?['jc'] ?? ''}'.toLowerCase();
-    final tableOffsetTwips = switch (tableJustification) {
+    var tableOffsetTwips = switch (tableJustification) {
       'center' => remainingWidthTwips > 0 ? remainingWidthTwips ~/ 2 : 0,
       'right' || 'end' => remainingWidthTwips > 0 ? remainingWidthTwips : 0,
       // Word only applies tblInd to left-aligned tables.  Keeping the
@@ -4306,6 +4318,21 @@ extension _TableComposition on LayoutComposer {
           ? (tableWord!['indentTwips'] as num).toInt()
           : int.tryParse('${tableWord?['indentTwips']}') ?? 0,
     };
+    // Word <= 2010 aligns top-level table text to the page margin.
+    // Nested tables and current-mode documents align their grid instead.
+    final compatibilityMode = tableWord?['compatibilityMode'];
+    if (!build.nested && compatibilityMode is num && compatibilityMode < 15) {
+      final firstRowCells = rowSpecs.isEmpty ? null : rowSpecs.first.cells;
+      final leadingMargin = firstRowCells == null || firstRowCells.isEmpty
+          ? tableMarginLeft : firstRowCells.first.marginLeftTwips;
+      final trailingMargin = firstRowCells == null || firstRowCells.isEmpty
+          ? tableMarginRight : firstRowCells.last.marginRightTwips;
+      if (tableJustification == 'right' || tableJustification == 'end') {
+        tableOffsetTwips += trailingMargin;
+      } else if (tableJustification != 'center') {
+        tableOffsetTwips -= leadingMargin;
+      }
+    }
     final columnX = <int>[tableOffsetTwips];
     for (final width in columnWidths) {
       columnX.add(columnX.last + width);
@@ -4364,6 +4391,7 @@ extension _TableComposition on LayoutComposer {
           if (inner.type.name == 'table') {
             final nestedPos = cell.docPos + innerOffset + 1;
             final nestedRows = _composeTableRows(inner, diagnostics,
+                nested: true,
                 tableDocPos: nestedPos,
                 availableTwips: innerWidth > 0 ? innerWidth : 1,
                 honorRenderedPageBreaks: honorRenderedPageBreaks);
@@ -5351,6 +5379,7 @@ Iterable<PositionMapEntry> _tablePositionEntries(
 class _TableRowsBuild {
   _TableRowsBuild({
     required this.table,
+    this.nested = false,
     required this.diagnostics,
     required this.tableDocPos,
     required this.availableTwips,
@@ -5358,6 +5387,7 @@ class _TableRowsBuild {
   });
 
   final PMNode table;
+  final bool nested;
   final LayoutDiagnostics diagnostics;
   final int tableDocPos;
   final int availableTwips;
