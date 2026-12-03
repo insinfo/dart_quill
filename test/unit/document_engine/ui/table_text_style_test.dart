@@ -11,6 +11,42 @@ import 'package:dart_quill/src/office/document/zip/zip_archive.dart';
 import '../../../support/conditional_table_fixture.dart';
 
 void main() {
+  test('inserting above and below preserves row height and selects the new row',
+      () {
+    for (final above in [true, false]) {
+      final schema = officeQuillSchema();
+      final codec = OfficeDocxCodec(schema: schema);
+      final snapshot = codec.import(conditionalTableTextFixture()).snapshot;
+      final doc = PMNode.fromJSON(schema, snapshot.body);
+      var state = EditorState.create(EditorStateConfig(
+          doc: doc,
+          selection: TextSelection.create(doc, 4),
+          plugins: [history.history(), officeTableTextStylePlugin()]));
+      void dispatch(Transaction tr) => state = state.apply(tr);
+      tableInsertRow(state, dispatch, schema, above: above);
+      final newIndex = above ? 0 : 1;
+      final row = state.doc.firstChild!.child(newIndex);
+      expect(row.attrs['word']['heightTwips'], 600);
+      expect(row.textContent, isEmpty);
+      final selection = state.selection as CellSelection;
+      final cells = OfficeTableMap.of(state.doc, 0)
+          .cells
+          .where((cell) => cell.row == newIndex)
+          .toList();
+      expect(selection.cellPositions, cells.map((cell) => cell.pos).toList());
+      expect(history.undo(state, dispatch), isTrue);
+      expect(state.selection.from, 4);
+      expect(state.doc.eq(doc), isTrue);
+      expect(history.redo(state, dispatch), isTrue);
+      expect(state.selection, isA<CellSelection>());
+      final saved = codec.exportEdited(snapshot, state.doc);
+      final reopened =
+          PMNode.fromJSON(schema, codec.import(saved).snapshot.body);
+      expect(reopened.firstChild!.child(newIndex).attrs['word']['heightTwips'],
+          600);
+    }
+  });
+
   test(
       'inserting above the header rebases inherited text, keeps direct exceptions and history',
       () {
@@ -41,7 +77,8 @@ void main() {
     expect(size(1, 1), '10.0pt');
     expect(p(0, 0).attrs['style']['sizePt'], 18);
     expect(p(0, 0).attrs['style']['align'], 'center');
-    expect(state.selection.fromRes.parent.textContent, 'Linha 1, coluna 1');
+    expect(state.selection, isA<CellSelection>());
+    expect(state.selection.fromRes.parent.textContent, isEmpty);
     expect(history.undo(state, dispatch), true);
     expect(state.doc.firstChild!.childCount, 5);
     expect(size(0, 0), '18.0pt');
@@ -209,12 +246,18 @@ void main() {
             .firstWhere((m) => m.type.name == 'size')
             .attrs['value'],
         '24.0pt');
-    state = state.apply(state.tr..setNodeAttribute(1, 'word', {
-      ...state.doc.firstChild!.firstChild!.attrs['word'] as Map, 'gridAfter':2,
-    }));
+    state = state.apply(state.tr
+      ..setNodeAttribute(1, 'word', {
+        ...state.doc.firstChild!.firstChild!.attrs['word'] as Map,
+        'gridAfter': 2,
+      }));
     expect(OfficeTableMap.of(state.doc, 0).columns, 5);
-    expect(state.doc.firstChild!.firstChild!.lastChild!.firstChild!.firstChild!.marks
-        .firstWhere((m) => m.type.name == 'size').attrs['value'], '14.0pt');
+    expect(
+        state.doc.firstChild!.firstChild!.lastChild!.firstChild!.firstChild!
+            .marks
+            .firstWhere((m) => m.type.name == 'size')
+            .attrs['value'],
+        '14.0pt');
   });
 
   test('merged cell reaching the last row receives the last-row typography',

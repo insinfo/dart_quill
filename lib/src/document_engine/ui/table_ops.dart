@@ -1375,13 +1375,25 @@ void tableInsertRow(
   if (depth == null) return;
   final resolved = state.selection.fromRes;
   final row = resolved.node(depth + 1);
+  // A new row inherits the reference row's explicit height, not its identity
+  // or source XML. Word also selects the inserted row for the next action.
+  final sourceWord = _mapOf(row.attrs['word']);
+  final height = <String, dynamic>{
+    for (final key in ['heightTwips', 'heightRule'])
+      if (sourceWord.containsKey(key)) key: sourceWord[key],
+  };
   final newRow = schema.node(
       'tableRow',
-      null,
+      height.isEmpty ? null : {'word': height},
       Fragment.from(
           [for (var c = 0; c < row.childCount; c++) _emptyCell(schema)]));
   final pos = above ? resolved.before(depth + 1) : resolved.after(depth + 1);
-  dispatch(state.tr..insert(pos, newRow));
+  final tr = state.tr..insert(pos, newRow);
+  final positions = <int>[];
+  newRow.content.forEach((cell, offset, index) => positions.add(pos + 1 + offset));
+  tr.setSelection(CellSelection.create(
+      tr.doc, positions.first, positions.last, positions));
+  dispatch(tr.scrollIntoView());
 }
 
 /// Tab na última célula: acrescenta uma linha e entra na primeira célula,

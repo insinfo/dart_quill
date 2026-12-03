@@ -650,6 +650,13 @@ void main() {
     editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 4)));
     expect(runStyle(0).fontSize, '24px');
     insertAbove();
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(editor.state.selection, isA<CellSelection>());
+    expect((editor.state.selection as CellSelection).cellPositions, hasLength(3));
+    expect(nativeHost.querySelectorAll('.dq-office-cellmark').length, 3);
+    expect(editor.state.doc.firstChild!.firstChild!.attrs['word']['heightTwips'], 600);
+    final insertedCell = nativeHost.querySelector('.dq-office-table-cell')!;
+    expect(insertedCell.getBoundingClientRect().height, greaterThanOrEqualTo(40));
     expect(runStyle(3).fontSize, '18.67px');
     expect(runStyle(3).fontWeight, '400');
     expect(runStyle(3).fontStyle, 'italic');

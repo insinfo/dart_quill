@@ -2983,6 +2983,27 @@ A galeria de estilos e suas opções continuam incompletas. Alterar globalmente 
 
 Na comparação visual, a altura da linha vazia inserida ainda difere do Word. A causa precisa ser confirmada com as propriedades da linha; não foi tratada como resolvida nesta rodada. A seleção após inserir acima também permanece na linha original no editor, enquanto na amostra do Word foi para a linha nova. Essas diferenças permanecem registradas para a próxima correção. O documento original aberto no Word não foi alterado; somente a amostra temporária foi usada e descartada. A aba de teste foi fechada.
 
+## Rodada 101 — altura e seleção da linha inserida
+
+### UX-213 — inserir acima/abaixo descartava a altura da linha de referência
+
+No Word para macOS, abri Propriedades da Tabela → Linha antes e depois de inserir acima. A linha original e a linha nova apresentam **1,06 cm, Pelo menos**, correspondentes aos 600 twips do arquivo. A nova linha inteira fica selecionada. O comando do editor criava uma linha sem propriedades de altura e mantinha a seleção antiga, explicando as duas diferenças registradas na rodada 100.
+
+`Inserir linha acima/abaixo` agora copia a altura explícita e sua regra, sem reutilizar identificadores ou XML da linha original, e seleciona as células da nova linha. A inserção e a seleção fazem parte de uma única transação, com rolagem para o resultado. Desfazer recupera o documento e a seleção anteriores; refazer seleciona novamente a linha nova. A tipografia condicional continua se atualizando pela rodada 100.
+
+No navegador, importei a mesma amostra, cliquei em uma célula, usei Tabela Layout → Acima e abri as propriedades da nova linha: **1,06 cm, Pelo menos**. A altura renderizada da célula foi 41,33 px, incluindo bordas. A seleção é desenhada por sobreposições separadas das células; não é um atributo `aria-selected` no elemento da célula.
+
+- [Altura da nova linha no Word](screenshots/ux-2026-12-02/word-linha-inserida-altura.png).
+- [Altura da nova linha no editor](screenshots/ux-2026-12-02/editor-linha-inserida-altura.png).
+
+### Validação e escopo
+
+A regressão falhou antes da correção porque a linha inserida não tinha `heightTwips` (`/tmp/dq101_before.log`). O novo teste VM cobre acima/abaixo, linha vazia, seleção da linha, desfazer/refazer e altura após exportação/reabertura. O teste Chrome existente foi ampliado para conferir altura renderizada e persistência da seleção após os eventos assíncronos de foco, inclusive as três sobreposições visuais de seleção.
+
+**1.284 testes distintos passaram: 1.061 VM (`layout`, `office`, `ui`) e 223 Chrome nas três suítes do editor, executadas serialmente.** Análise estática de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq101_units.log`, `/tmp/dq101_browser.log`, `/tmp/dq101_chrome_focused.log` e `/tmp/dq101_analyze.log`.
+
+Esta correção trata os comandos de inserir acima/abaixo. A inserção por Tab no fim da tabela usa outro caminho e ainda precisa da mesma comparação de altura com o Word. Inserções envolvendo mesclagens e seleção de várias linhas também continuam exigindo comparação específica. As pendências da galeria e dos contextos de estilos registradas na rodada 100 permanecem. O documento original do usuário no Word não foi editado; a amostra temporária foi fechada sem salvar, e a aba de teste foi encerrada.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
