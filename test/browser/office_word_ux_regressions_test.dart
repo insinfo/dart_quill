@@ -1843,6 +1843,94 @@ void main() {
     }
   });
 
+  for (final delta in [true, false]) {
+    test('Table Properties ${delta ? 'Delta' : 'styled Word'} changes only edited fields', () async {
+      mount(paragraphs: 1);
+      final deltaDoc = importQuillDelta([
+        for (var i = 0; i < 2; i++) {'insert': '\n', 'attributes': {'table-col': {'width': '100'}}},
+        for (var r = 0; r < 2; r++)
+          for (var c = 0; c < 2; c++) ...[
+            {'insert': 'R${r}C$c'},
+            {'insert': '\n', 'attributes': {'table-cell-block': 'c$r$c', 'table-cell': {'data-row': 'r$r'}}},
+          ],
+      ], schema).doc;
+      final table = deltaDoc.child(0);
+      final wordTable = table.type.create({...table.attrs, 'word': {
+        'layout': 'fixed',
+        'stylePresentation': {'table': {'cellMargins': {
+          'left': {'type': 'dxa', 'value': 160},
+          'top': {'type': 'dxa', 'value': 80},
+        }}},
+      }}, Fragment.from([
+        for (var r = 0; r < 2; r++) table.child(r).type.create({
+          ...table.child(r).attrs,
+          'word': {'heightTwips': 600 + r * 300, 'heightRule': 'atLeast'},
+        }, Fragment.from([
+          for (var c = 0; c < 2; c++) table.child(r).child(c).type.create({
+            ...table.child(r).child(c).attrs,
+            'word': {'vAlign': c == 0 ? 'center' : 'bottom', 'margins': {
+              'right': {'type': 'dxa', 'value': 200 + c * 50},
+            }},
+          }, table.child(r).child(c).content),
+        ])),
+      ]));
+      final doc = delta ? deltaDoc : deltaDoc.copy(Fragment.from([wordTable]));
+      editor.openDocument(doc);
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 4)));
+      editor.view.focus();
+      selectWholeTable(editor.state, editor.view.dispatch);
+      final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+      for (var i = 0; i < tabs.length; i++) {
+        final tab = tabs.item(i)! as web.HTMLElement;
+        if (tab.textContent == 'Tabela Layout') tab.click();
+      }
+      void open() => (nativeHost.querySelector('[title="Propriedades da Tabela"]')! as web.HTMLElement).click();
+      void apply() => (nativeHost.querySelector('.dq-office-dialog-primary')! as web.HTMLElement).click();
+      open();
+      expect(field('tableMarginLeft').value, delta ? '0.11' : '0.28');
+      expect(field('tableMarginTop').value, delta ? '0.11' : '0.14');
+      expect(field('tableMarginRight').value, delta ? '0.11' : '0.19',
+          reason: 'table default must not display the selected cell override');
+      apply();
+      expect(editor.state.doc.eq(doc), isTrue, reason: 'unchanged dialog is a no-op');
+      open();
+      field('tableMarginLeft').value = '0.5';
+      apply();
+      final result = editor.state.doc;
+      expect(result.child(0).attrs['word']['cellMargins']['left']['value'], 284);
+      expect(result.child(0).content.eq(doc.child(0).content), isTrue,
+          reason: 'table margin cannot rewrite cells, row heights or alignment');
+      expect(result.child(0).attrs['colWidths'], doc.child(0).attrs['colWidths']);
+      final rendered = editor.view.pageGraph.pages.single.fragments.whereType<TableFragment>().single;
+      for (final row in rendered.rows) {
+        for (final cell in row.cells) {
+          expect(cell.marginLeftTwips, 284);
+          expect(cell.marginTopTwips, delta ? 60 : 80);
+          if (delta) expect(cell.borders.top!.isVisible, isTrue);
+        }
+      }
+      key('z', ctrl: true);
+      expect(editor.state.doc.eq(doc), isTrue);
+      key('y', ctrl: true);
+      expect(editor.state.doc.eq(result), isTrue);
+      if (delta) {
+        final loaded = PMNode.fromJSON(schema,
+            OfficeDocxCodec(schema: schema).import(await editor.exportDocxAsync()).snapshot.body);
+        editor.openDocument(loaded);
+        final savedTable = editor.view.pageGraph.pages.single.fragments.whereType<TableFragment>().single;
+        for (final row in savedTable.rows) {
+          for (final cell in row.cells) {
+            expect(cell.widthTwips, 1500);
+            expect(cell.marginLeftTwips, 284);
+            expect(cell.marginTopTwips, 60);
+            expect(cell.marginRightTwips, 60);
+            expect(cell.borders.top!.widthTwips, 15);
+          }
+        }
+      }
+    });
+  }
+
   test('HTML minimum row grows with content while Word exact height stays fixed', () {
     mount(paragraphs: 1);
     editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));

@@ -754,7 +754,9 @@ void main() {
       expect(xml, contains('<w:vAlign w:val="bottom"/>'));
       expect(
           xml,
-          contains('<w:tblCellMar><w:left w:w="200" w:type="dxa"/>'
+          contains('<w:tblCellMar><w:top w:w="60" w:type="dxa"/>'
+              '<w:left w:w="200" w:type="dxa"/>'
+              '<w:bottom w:w="60" w:type="dxa"/>'
               '<w:right w:w="200" w:type="dxa"/></w:tblCellMar>'));
     });
   });

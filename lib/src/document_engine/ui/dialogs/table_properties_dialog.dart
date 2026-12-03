@@ -16,6 +16,7 @@
 library;
 
 import '../../layout/page_graph.dart';
+import '../../office/table_style.dart';
 import '../controller.dart';
 import '../table_geometry.dart';
 import '../table_map.dart';
@@ -66,115 +67,123 @@ void openTablePropertiesDialog(
   // compositor só honra a corrida INICIAL de `w:tblHeader`.
   final headerAvailable = scope.cells.any((cell) => cell.row == 0);
 
+  final fields = <OfficeDialogField>[
+    for (final (key, label) in const [
+      ('tableMarginTop', 'Margem interna padrão: superior'),
+      ('tableMarginBottom', 'Margem interna padrão: inferior'),
+      ('tableMarginLeft', 'Margem interna padrão: esquerda'),
+      ('tableMarginRight', 'Margem interna padrão: direita'),
+    ])
+      OfficeDialogField(
+        key: key,
+        label: label,
+        kind: 'number',
+        step: '0.05',
+        min: '0',
+        group: officeTableTab,
+        value: margin(_tableMargin(map, key)),
+        hint: 'cm — vale nas células que não declaram a sua',
+      ),
+    OfficeDialogField(
+      key: 'rowHeight',
+      label: 'Altura da linha',
+      kind: 'number',
+      step: '0.1',
+      min: '0',
+      group: officeRowTab,
+      value: heightTwips is num ? _cm(heightTwips.toInt()) : '0',
+      hint: 'cm — 0 deixa a altura automática',
+    ),
+    OfficeDialogField(
+      key: 'rowHeightRule',
+      label: 'Regra da altura',
+      kind: 'select',
+      options: const ['Pelo menos', 'Exatamente'],
+      group: officeRowTab,
+      value: rowMap['heightRule'] == 'exact' ? 'Exatamente' : 'Pelo menos',
+      hint: '"Exatamente" corta o conteúdo que não couber, como no Word',
+    ),
+    OfficeDialogField(
+      key: 'rowCantSplit',
+      label: 'Permitir quebra da linha entre páginas',
+      kind: 'check',
+      group: officeRowTab,
+      value: rowMap['cantSplit'] == true ? 'false' : 'true',
+    ),
+    if (headerAvailable)
+      OfficeDialogField(
+        key: 'repeatHeader',
+        label: 'Repetir como linha de cabeçalho em cada página',
+        kind: 'check',
+        group: officeRowTab,
+        value: ops.tableHeaderRowCount(map) > 0 ? 'true' : 'false',
+      ),
+    OfficeDialogField(
+      key: 'columnWidth',
+      label: 'Largura da coluna',
+      kind: 'number',
+      step: '0.1',
+      min: '0',
+      group: officeColumnTab,
+      value: columnWidth > 0 ? _cm(columnWidth) : '',
+      hint: 'cm — grava a grade (w:tblGrid) e o w:tcW das células dela',
+    ),
+    OfficeDialogField(
+      key: 'cellWidth',
+      label: 'Largura preferida da célula',
+      kind: 'number',
+      step: '0.1',
+      min: '0',
+      group: officeCellTab,
+      value: box == null ? '' : _cm(box.widthTwips),
+      hint: 'cm',
+    ),
+    OfficeDialogField(
+      key: 'cellVerticalAlign',
+      label: 'Alinhamento vertical',
+      kind: 'select',
+      options: const ['Superior', 'Centro', 'Inferior'],
+      group: officeCellTab,
+      value: switch (box?.verticalAlign) {
+        TableCellVerticalAlign.center => 'Centro',
+        TableCellVerticalAlign.bottom => 'Inferior',
+        _ => 'Superior',
+      },
+    ),
+    for (final (key, label, twips) in [
+      ('cellMarginTop', 'Margem interna: superior', box?.marginTopTwips),
+      ('cellMarginBottom', 'Margem interna: inferior', box?.marginBottomTwips),
+      ('cellMarginLeft', 'Margem interna: esquerda', box?.marginLeftTwips),
+      ('cellMarginRight', 'Margem interna: direita', box?.marginRightTwips),
+    ])
+      OfficeDialogField(
+        key: key,
+        label: label,
+        kind: 'number',
+        step: '0.05',
+        min: '0',
+        group: officeCellTab,
+        value: margin(twips),
+        hint: 'cm',
+      ),
+  ];
+  final initial = {for (final field in fields) field.key: field.value};
   OfficeDialog(
     controller: controller,
     title: 'Propriedades da Tabela',
     initialGroup: initialGroup,
-    fields: [
-      for (final (key, label) in const [
-        ('tableMarginTop', 'Margem interna padrão: superior'),
-        ('tableMarginBottom', 'Margem interna padrão: inferior'),
-        ('tableMarginLeft', 'Margem interna padrão: esquerda'),
-        ('tableMarginRight', 'Margem interna padrão: direita'),
-      ])
-        OfficeDialogField(
-          key: key,
-          label: label,
-          kind: 'number',
-          step: '0.05',
-          min: '0',
-          group: officeTableTab,
-          value: margin(_tableMargin(map, key)),
-          hint: 'cm — vale nas células que não declaram a sua',
-        ),
-      OfficeDialogField(
-        key: 'rowHeight',
-        label: 'Altura da linha',
-        kind: 'number',
-        step: '0.1',
-        min: '0',
-        group: officeRowTab,
-        value: heightTwips is num ? _cm(heightTwips.toInt()) : '0',
-        hint: 'cm — 0 deixa a altura automática',
-      ),
-      OfficeDialogField(
-        key: 'rowHeightRule',
-        label: 'Regra da altura',
-        kind: 'select',
-        options: const ['Pelo menos', 'Exatamente'],
-        group: officeRowTab,
-        value: rowMap['heightRule'] == 'exact' ? 'Exatamente' : 'Pelo menos',
-        hint: '"Exatamente" corta o conteúdo que não couber, como no Word',
-      ),
-      OfficeDialogField(
-        key: 'rowCantSplit',
-        label: 'Permitir quebra da linha entre páginas',
-        kind: 'check',
-        group: officeRowTab,
-        value: rowMap['cantSplit'] == true ? 'false' : 'true',
-      ),
-      if (headerAvailable)
-        OfficeDialogField(
-          key: 'repeatHeader',
-          label: 'Repetir como linha de cabeçalho em cada página',
-          kind: 'check',
-          group: officeRowTab,
-          value: ops.tableHeaderRowCount(map) > 0 ? 'true' : 'false',
-        ),
-      OfficeDialogField(
-        key: 'columnWidth',
-        label: 'Largura da coluna',
-        kind: 'number',
-        step: '0.1',
-        min: '0',
-        group: officeColumnTab,
-        value: columnWidth > 0 ? _cm(columnWidth) : '',
-        hint: 'cm — grava a grade (w:tblGrid) e o w:tcW das células dela',
-      ),
-      OfficeDialogField(
-        key: 'cellWidth',
-        label: 'Largura preferida da célula',
-        kind: 'number',
-        step: '0.1',
-        min: '0',
-        group: officeCellTab,
-        value: box == null ? '' : _cm(box.widthTwips),
-        hint: 'cm',
-      ),
-      OfficeDialogField(
-        key: 'cellVerticalAlign',
-        label: 'Alinhamento vertical',
-        kind: 'select',
-        options: const ['Superior', 'Centro', 'Inferior'],
-        group: officeCellTab,
-        value: switch (box?.verticalAlign) {
-          TableCellVerticalAlign.center => 'Centro',
-          TableCellVerticalAlign.bottom => 'Inferior',
-          _ => 'Superior',
-        },
-      ),
-      for (final (key, label, twips) in [
-        ('cellMarginTop', 'Margem interna: superior', box?.marginTopTwips),
-        (
-          'cellMarginBottom',
-          'Margem interna: inferior',
-          box?.marginBottomTwips
-        ),
-        ('cellMarginLeft', 'Margem interna: esquerda', box?.marginLeftTwips),
-        ('cellMarginRight', 'Margem interna: direita', box?.marginRightTwips),
-      ])
-        OfficeDialogField(
-          key: key,
-          label: label,
-          kind: 'number',
-          step: '0.05',
-          min: '0',
-          group: officeCellTab,
-          value: margin(twips),
-          hint: 'cm',
-        ),
-    ],
+    fields: fields,
     onApply: (values) {
+      bool changed(String key) {
+        if (!values.containsKey(key)) return false;
+        final before = (initial[key] ?? '').trim().replaceAll(',', '.');
+        final after = (values[key] ?? '').trim().replaceAll(',', '.');
+        final number = double.tryParse(before);
+        return number != null
+            ? number != double.tryParse(after)
+            : before != after;
+      }
+
       int? twips(String key) {
         final raw = (values[key] ?? '').trim().replaceAll(',', '.');
         if (raw.isEmpty) return null;
@@ -187,7 +196,9 @@ void openTablePropertiesDialog(
         final sides = <String, int>{};
         for (final side in const ['Top', 'Bottom', 'Left', 'Right']) {
           final value = twips('$prefix$side');
-          if (value != null) sides[side.toLowerCase()] = value;
+          if (changed('$prefix$side') && value != null) {
+            sides[side.toLowerCase()] = value;
+          }
         }
         return sides;
       }
@@ -196,49 +207,62 @@ void openTablePropertiesDialog(
         controller.activeView.state,
         controller.dispatch,
         tableCellMargins: margins('tableMargin'),
-        rowHeightTwips: twips('rowHeight'),
+        rowHeightTwips: changed('rowHeight') || changed('rowHeightRule')
+            ? twips('rowHeight')
+            : null,
         rowHeightRule:
             values['rowHeightRule'] == 'Exatamente' ? 'exact' : 'atLeast',
-        rowCantSplit: values['rowCantSplit'] != 'true',
+        rowCantSplit:
+            changed('rowCantSplit') ? values['rowCantSplit'] != 'true' : null,
         // Ausente quando a aba Linha não ofereceu a caixinha: aí a seleção
         // não alcança a primeira linha e não há cabeçalho a decidir.
-        repeatHeaderRows: values.containsKey('repeatHeader')
-            ? values['repeatHeader'] == 'true'
-            : null,
-        columnWidthTwips:
-            values['columnWidth'] == (columnWidth > 0 ? _cm(columnWidth) : '')
-                ? null
-                : twips('columnWidth'),
-        cellWidthTwips: twips('cellWidth'),
-        cellVerticalAlign: switch (values['cellVerticalAlign']) {
-          'Centro' => 'center',
-          'Inferior' => 'bottom',
-          _ => 'top',
-        },
+        repeatHeaderRows:
+            changed('repeatHeader') ? values['repeatHeader'] == 'true' : null,
+        columnWidthTwips: changed('columnWidth') ? twips('columnWidth') : null,
+        cellWidthTwips: changed('cellWidth') ? twips('cellWidth') : null,
+        cellVerticalAlign: !changed('cellVerticalAlign')
+            ? null
+            : switch (values['cellVerticalAlign']) {
+                'Centro' => 'center',
+                'Inferior' => 'bottom',
+                _ => 'top',
+              },
         cellMargins: margins('cellMargin'),
         projectedColumnWidths: columnWidths,
-        availableTwips: officeTableAvailableWidth(controller.activeView.pageGraph, map.tablePos),
+        availableTwips: officeTableAvailableWidth(
+            controller.activeView.pageGraph, map.tablePos),
       );
     },
   ).open();
 }
 
-/// A margem padrão DECLARADA pela tabela, ou null quando ela não declara.
-int? _tableMargin(OfficeTableMap map, String key) {
-  final word = map.table.attrs['word'];
-  if (word is! Map) return null;
-  final margins = word['cellMargins'];
-  if (margins is! Map) return null;
+/// Resolve the table default, independently of any selected cell override.
+int _tableMargin(OfficeTableMap map, String key) {
+  final rawWord = map.table.attrs['word'];
+  final word = rawWord is Map ? rawWord : null;
+  final style = word?['stylePresentation'];
+  final effective = style is Map
+      ? mergeTableStyleProperties(
+          OfficeTableStyle(Map<String, dynamic>.from(style),
+                  word?['tableLookXml'] as String?)
+              .table,
+          word)
+      : word;
   final side = switch (key) {
     'tableMarginTop' => 'top',
     'tableMarginBottom' => 'bottom',
     'tableMarginLeft' => 'left',
     _ => 'right',
   };
-  final value = margins[side];
-  if (value is! Map) return null;
+  final fallback =
+      effective == null ? 60 : (side == 'left' || side == 'right' ? 108 : 0);
+  final margins = effective?['cellMargins'];
+  final value = margins is Map ? margins[side] : null;
+  if (value is! Map || '${value['type'] ?? 'dxa'}'.toLowerCase() != 'dxa')
+    return fallback;
   final raw = value['value'];
-  return raw is num ? raw.toInt() : int.tryParse('$raw');
+  final parsed = raw is num ? raw.toInt() : int.tryParse('$raw');
+  return parsed != null && parsed >= 0 ? parsed : fallback;
 }
 
 /// twips → cm com duas casas, o formato dos campos do Word em pt-BR.

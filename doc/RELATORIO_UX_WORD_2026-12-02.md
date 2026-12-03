@@ -3426,6 +3426,42 @@ Duas regressões de unidade cobrem larguras em pixels, bordas, margens, cores, d
 
 Esta rodada cobre a divisão da célula mesclada da amostra e o comando sem medidas projetadas. Ainda faltam comparações de todas as combinações de mescla, estilos de borda, tabelas aninhadas e quebras entre páginas. O objetivo geral de paridade com Word permanece em andamento.
 
+## Rodada 116 — propriedades da tabela sem efeitos colaterais
+
+### UX-239 — alterar margem Delta perdia grade e outros padrões — corrigido
+
+Na amostra Delta com célula mesclada e fundos amarelo/ciano/verde, abri **Tabela Layout → Propriedades da Tabela** e alterei apenas a margem padrão esquerda para 0,5 cm. Antes da correção, a tabela encolhia verticalmente no editor e o DOCX abria no Word sem bordas, com a última coluna estreitada.
+
+O patch de propriedades criava um mapa Word vazio, eliminando implicitamente o layout fixo, as bordas e as margens Delta não editadas. Ele agora inicializa as propriedades de tabelas sem metadados Word pela mesma função compartilhada de padrões usada no exportador e nos demais comandos corrigidos. Propriedades Word existentes não recebem padrões novos.
+
+### UX-240 — confirmar o diálogo reaplicava campos não alterados — corrigido
+
+O formulário enviava margens de célula, largura preferida, alinhamento vertical e altura/estado de linhas mesmo quando o usuário só alterava uma margem da tabela. Isso criava formatação direta desnecessária, arredondava medidas não editadas e podia uniformizar células ou linhas com propriedades diferentes. O comando agora recebe somente os campos efetivamente alterados. Confirmar sem editar é uma operação sem mudança no documento; mudar a regra da altura continua enviando a altura correspondente.
+
+### UX-241 — margens padrão efetivas apareciam vazias — corrigido
+
+Os quatro campos da aba Tabela ficavam vazios para tabelas Delta, embora o compositor aplicasse 60 twips por lado. Agora mostram os valores efetivos: 0,11 cm nessa amostra. A resolução considera propriedades diretas, margens do estilo da tabela e os padrões Word ou Delta. O valor da tabela não é confundido com uma margem particular da célula selecionada. A exibição arredondada não regrava a medida original se o campo não for editado.
+
+### Teste visual
+
+Repeti a alteração da margem esquerda para 0,5 cm pela interface, exportei DOCX e abri no Word desktop. A célula mesclada, as cores, bordas e larguras permaneceram. A margem foi aplicada também à célula selecionada, sem criar nela uma margem direta que anulasse a alteração da tabela. Fechei a aba e os arquivos temporários após a conferência.
+
+![Exportação anterior após alterar a margem](screenshots/ux-2026-12-02/word-margem-delta-antes.png)
+
+![Margens efetivas mostradas no diálogo](screenshots/ux-2026-12-02/dialogo-margens-delta-efetivas.png)
+
+![Margem alterada no editor](screenshots/ux-2026-12-02/editor-margem-delta-corrigida.png)
+
+![Margem e grade preservadas no Word](screenshots/ux-2026-12-02/word-margem-delta-corrigida.png)
+
+### Validação e limites
+
+Duas regressões Chrome usam tabela Delta e tabela com estilo Word, margens particulares, alinhamentos distintos e alturas diferentes. Verificam os valores exibidos, confirmação sem mudanças, alteração isolada, preservação das células/linhas, desfazer/refazer e, para Delta, DOCX reaberto com bordas, larguras e margens corretas.
+
+**1.387 testes distintos passaram: 1.138 VM e 249 Chrome**, com execução serial das suítes Chrome. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq116_units.log`, `/tmp/dq116_browser.log`, `/tmp/dq116_analyze.log`. O teste XML existente foi atualizado para exigir também as margens superior/inferior de 60 twips preservadas, em vez de esperar sua omissão.
+
+O diálogo ainda precisa de auditoria para apresentação de valores mistos em seleções múltiplas e todos os controles equivalentes ao Word (por exemplo, posicionamento e quebra de texto ao redor da tabela). Esta rodada corrige a preservação dos campos não editados e as margens efetivas; não declara paridade completa do diálogo.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

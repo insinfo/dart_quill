@@ -846,7 +846,9 @@ class _TablePatch {
   Map<String, dynamic> mapOf(int pos, PMNode node, String key) {
     final attrs = attrsOf(pos, node);
     if (_copied.add((pos, key))) {
-      final copy = _mapOf(attrs[key]);
+      final copy = key == 'word' && node.type.name == 'table'
+          ? officeTableWordProperties(attrs[key])
+          : _mapOf(attrs[key]);
       attrs[key] = copy;
       return copy;
     }
