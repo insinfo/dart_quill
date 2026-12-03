@@ -3330,6 +3330,38 @@ Duas regressões de unidade cobrem os comandos fixo/distribuir sem metadados pr�
 
 A distribuição em tabelas importadas com AutoAjuste foi confirmada como correta para a amostra simples. Ainda faltam combinações de seleção parcial, mesclagem e modificadores de arrasto. Esta rodada não comprova a preservação de toda formatação de tabelas Delta exportadas diretamente, sem passar por um desses comandos.
 
+## Rodada 113 — exportação direta de tabelas Delta
+
+### UX-233 — pixels da grade Delta eram exportados como twips — corrigido
+
+Importei uma tabela Delta de três colunas, declaradas como mapas `width` de 40, 160 e 100 px. Sem aplicar qualquer comando de AutoAjuste, exportei pelo botão DOCX e abri no Word. A tabela ficou muito menor e perdeu a distribuição vista no editor. O XML confirmou a causa: `tblGrid` tinha 40/160/100 **twips**, em vez de 600/2400/1500.
+
+O compositor já interpretava esses mapas como pixels CSS; o exportador os tratava como twips. Ambos agora usam a mesma conversão em `office/table_width.dart`. Números simples de grades Word e valores explicitamente marcados como twips continuam nessa unidade. Valores decimais em pixels são convertidos e arredondados uma única vez. A correção alcança a exportação síncrona e a cooperativa assíncrona.
+
+### UX-234 — exportação direta omitia modo fixo e grade padrão — corrigido
+
+A tabela Delta sem metadados Word é composta com grade fixa, bordas pretas de 0,75 pt e margens internas de 60 twips. A exportação direta agora declara essas propriedades, sem exigir que o usuário passe por AutoAjuste antes. A rodada 112 havia corrigido apenas os comandos que introduzem propriedades Word.
+
+Tabelas que já possuem propriedades Word não recebem esses padrões: seu modo, bordas e estilos declarados continuam sendo respeitados. Isso evita transformar uma tabela Word propositalmente sem bordas em uma grade preta.
+
+### Comparação visual
+
+Na amostra `/tmp/dq113-delta.json`, a coluna de 40 px divide **CABECALHO** em quatro linhas. Antes da correção, o Word mostrava o texto em uma linha, com colunas encolhidas e sem bordas. Repeti a importação e a exportação direta após corrigir: o Word manteve as larguras, a grade e as quatro linhas **CA / BE / CAL / HO**, como o editor. Fechei a amostra e a aba temporária.
+
+![Tabela Delta original no editor](screenshots/ux-2026-12-02/editor-delta-exportacao-direta.png)
+
+![Exportação direta antes da correção no Word](screenshots/ux-2026-12-02/word-delta-direto-antes.png)
+
+![Exportação direta corrigida no Word](screenshots/ux-2026-12-02/word-delta-direto-corrigido.png)
+
+### Validação e limites
+
+Seis regressões cobrem pixels em texto, pixels decimais, números em twips, `widthTwips`, unidade explícita e preservação de propriedades Word. Os testes comparam grade, margens, bordas, conteúdo e número de linhas após exportação/reimportação, pelos caminhos síncrono e assíncrono. A amostra real também foi aberta no Word desktop.
+
+**1.373 testes distintos passaram: 1.127 VM e 246 Chrome**, com execução serial das suítes Chrome. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq113_units.log`, `/tmp/dq113_browser.log`, `/tmp/dq113_analyze.log`.
+
+Esta correção cobre grades com larguras declaradas válidas. Ainda é necessário ampliar a comparação para grades incompletas, larguras relativas em CSS, tabelas maiores que a área útil, mesclagens e toda a formatação CSS de células Delta. Não representa uma declaração de paridade completa da conversão Delta/DOCX.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

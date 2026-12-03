@@ -29,6 +29,7 @@ import '../office/run_formatting.dart';
 import '../office/numbering.dart';
 import '../office/list_counter.dart';
 import '../office/table_style.dart';
+import '../office/table_width.dart';
 import 'fonts.dart';
 import 'page_graph.dart';
 
@@ -3846,7 +3847,7 @@ extension _TableComposition on LayoutComposer {
     final colWidths = table.attrs['colWidths'];
     if (colWidths is List && colWidths.isNotEmpty) {
       for (final col in colWidths) {
-        final width = _columnWidthTwips(col);
+        final width = officeColumnWidthTwips(col);
         if (width != null && width > 0) widths.add(width);
       }
     }
@@ -3869,25 +3870,6 @@ extension _TableComposition on LayoutComposer {
       widths[widths.length - 1] += target - scaledTotal;
     }
     return widths;
-  }
-
-  int? _columnWidthTwips(dynamic value) {
-    // `tblGrid` importado: o número já é twips.
-    if (value is num) return value.round();
-    if (value is! Map) return null;
-
-    final explicitTwips = value['widthTwips'] ??
-        (value['unit'] == 'twips' ? value['width'] : null);
-    if (explicitTwips != null) {
-      return explicitTwips is num
-          ? explicitTwips.round()
-          : int.tryParse('$explicitTwips');
-    }
-
-    // Dialeto table-better/Quill: `width` está em CSS px.
-    final rawPx = value['width'];
-    final px = rawPx is num ? rawPx.toDouble() : double.tryParse('$rawPx');
-    return px == null ? null : (px * 15).round();
   }
 
   _TableLayoutKey _tableLayoutKey(

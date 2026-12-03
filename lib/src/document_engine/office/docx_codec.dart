@@ -45,6 +45,7 @@ import 'quill_codec.dart' show OfficeCompatibilityReport;
 import 'schema.dart';
 import 'style_catalog.dart';
 import 'table_style.dart';
+import 'table_width.dart';
 import 'sha256.dart';
 import 'snapshot.dart';
 import 'text_box_drawing.dart';
@@ -3177,7 +3178,7 @@ class OfficeDocxCodec {
     final widths = rawWidths is List
         ? [
             for (final value in rawWidths)
-              if (_widthTwipsOf(value) != null) _widthTwipsOf(value)!
+              if (officeColumnWidthTwips(value) != null) officeColumnWidthTwips(value)!
           ]
         : const <int>[];
     return WpTable(
@@ -3282,7 +3283,7 @@ class OfficeDocxCodec {
     final widths = rawWidths is List
         ? [
             for (final value in rawWidths)
-              if (_widthTwipsOf(value) != null) _widthTwipsOf(value)!
+              if (officeColumnWidthTwips(value) != null) officeColumnWidthTwips(value)!
           ]
         : const <int>[];
     return WpTable(
@@ -3754,16 +3755,6 @@ class OfficeDocxCodec {
         : null;
   }
 
-  static int? _widthTwipsOf(dynamic value) {
-    if (value is num) return value.round();
-    if (value is Map) {
-      final raw = value['widthTwips'] ?? value['value'] ?? value['width'];
-      if (raw is num) return raw.round();
-      return int.tryParse('$raw');
-    }
-    return int.tryParse('$value');
-  }
-
   static int? _intValue(dynamic value) => switch (value) {
         int number => number,
         num number => number.toInt(),
@@ -4149,6 +4140,13 @@ class OfficeDocxCodec {
     // Quill tables use 60 twips on every side. Omitting tblCellMar would
     // replace that with Word's 108/0 defaults on the next import.
     final map = _asMap(value) ?? {
+      // Delta tables already use a fixed grid with visible black borders.
+      // Omitting these properties lets Word resize and hide the table.
+      'layout': 'fixed',
+      'borders': {
+        for (final side in ['top', 'right', 'bottom', 'left', 'insideH', 'insideV'])
+          side: {'val': 'single', 'sizeEighths': 6, 'color': '000000'},
+      },
       'cellMargins': {
         for (final side in ['top', 'right', 'bottom', 'left'])
           side: {'type': 'dxa', 'value': 60},
