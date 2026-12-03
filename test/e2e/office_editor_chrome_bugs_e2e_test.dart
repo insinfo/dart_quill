@@ -152,6 +152,15 @@ void main() {
       'de tabela; a âncora seleciona a tabela inteira', () async {
     final cells = await insertTable();
     expect(cells, 9);
+    // O teste anterior deixa o cursor onde o clique direito caiu (rente à
+    // barra de status): a tabela nasce ali, e arrastar nas coordenadas dela
+    // acertaria a barra de status. Traz a tabela para o meio da tela.
+    await app.page.evaluate<void>('''async () => {
+      document.querySelectorAll('.dq-office-table-cell')[4]
+          .scrollIntoView({block: 'center'});
+      await new Promise(r => requestAnimationFrame(() =>
+          requestAnimationFrame(r)));
+    }''');
 
     final first = (await rectOf('.dq-office-table-cell', index: 0))!;
     final last = (await rectOf('.dq-office-table-cell', index: 4))!;
