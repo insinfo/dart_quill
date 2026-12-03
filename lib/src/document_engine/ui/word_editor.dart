@@ -1894,6 +1894,7 @@ class OfficeWordEditor implements OfficeWordController {
     _tableAdorner.clear();
     _headerFooter.dispose();
     _textBox.dispose();
+    _ribbon?.dispose();
     _overlay.dispose();
     _view.dispose();
     _kit.clear(host);

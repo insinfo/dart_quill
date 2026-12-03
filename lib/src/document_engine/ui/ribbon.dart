@@ -134,6 +134,13 @@ class OfficeRibbon {
   final Map<String, DomElement> _styleCards = {};
   final List<void Function()> _refreshHooks = [];
   DomElement? _styleSelect;
+  DomElement? _root;
+  DomElement? _displayOptions;
+  bool _singleLine = false;
+  bool _tabsOnly = false;
+  bool _temporary = false;
+  DomEventListener? _outsidePointerDown;
+  DomEventListener? _displayKeyDown;
   DomElement? _body;
   DomElement? _viewport;
   DomElement? _leftPaddle;
@@ -160,6 +167,7 @@ class OfficeRibbon {
   /// A ribbon completa (modo word), com abas.
   DomElement build() {
     final ribbon = kit.el('div', 'dq-office-ribbon');
+    _root = ribbon;
 
     final tabs = kit.el('div', 'dq-office-ribbon-tabs');
     _tabBar = tabs;
@@ -186,7 +194,9 @@ class OfficeRibbon {
         tab.classes.add('dq-office-ribbon-tab-contextual');
         tab.classes.add('dq-office-ribbon-tab-hidden');
       }
-      tab.addEventListener('click', (_) => showTab(key));
+      tab.addEventListener('mousedown', (event) => event.preventDefault());
+      tab.addEventListener('click', (_) => _activateTab(key));
+      tab.addEventListener('dblclick', (_) => _setTabsOnly(!_tabsOnly));
       tabs.append(tab);
     }
     _tabOverflow = kit.button('⌄', 'Mais guias', () {
@@ -196,7 +206,7 @@ class OfficeRibbon {
             OfficeMenuEntry(
                 label: entry.value.textContent ?? entry.key,
                 checked: entry.key == _activeTabKey,
-                onSelect: () => showTab(entry.key)),
+                onSelect: () => _activateTab(entry.key)),
       ]);
     }, extraClass: 'dq-office-ribbon-tab-overflow');
     tabs.append(_tabOverflow!);
@@ -215,9 +225,124 @@ class OfficeRibbon {
     viewport.append(_leftPaddle!);
     viewport.append(_rightPaddle!);
     _body!.addEventListener('scroll', (_) => _updatePaddles());
+    _displayOptions = kit.button(
+        '⌄', 'Opções de Exibição da Faixa', _openDisplayOptions,
+        extraClass: 'dq-office-ribbon-display-options');
+    _displayOptions!.setAttribute('aria-haspopup', 'true');
+    viewport.append(_displayOptions!);
     ribbon.append(viewport);
+    _outsidePointerDown = (event) {
+      if (!_temporary || ribbon.contains(event.target)) return;
+      // Popups/diálogos pertencem à interação com a faixa. Superfícies
+      // de cabeçalho, caixas e adornos também vivem no overlay, mas são
+      // documento: clicar nelas deve recolher a faixa temporária.
+      DomNode? node = event.target;
+      while (node != null) {
+        if (node is DomElement &&
+            (node.classes.contains('dq-office-popup') ||
+             node.classes.contains('dq-office-dialog'))) return;
+        node = node.parentNode;
+      }
+      _setTemporary(false);
+    };
+    _displayKeyDown = (event) {
+      if (event is! DomKeyboardEvent ||
+          event.key != 'Escape' ||
+          !_temporary ||
+          controller.overlay.hasOpenPopups) return;
+      _setTemporary(false);
+      controller.activeView.focus();
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    controller.adapter.document
+        .addEventListener('pointerdown', _outsidePointerDown!);
+    controller.adapter.document.addEventListener('keydown', _displayKeyDown!);
     showTab('home');
     return ribbon;
+  }
+
+  void _activateTab(String key) {
+    showTab(key);
+    if (_tabsOnly) _setTemporary(true);
+  }
+
+  void _setTemporary(bool open) {
+    _temporary = _tabsOnly && open;
+    if (_temporary) {
+      _root?.classes.add('dq-office-ribbon-temporary');
+    } else {
+      _root?.classes.remove('dq-office-ribbon-temporary');
+      controller.overlay.closeGroup('ribbon:group');
+    }
+    for (final entry in _tabs.entries) {
+      entry.value.setAttribute('aria-expanded',
+          '${entry.key == _activeTabKey && (!_tabsOnly || _temporary)}');
+    }
+    if (_temporary) {
+      _layoutWidth = -1;
+      refreshLayout();
+    }
+  }
+
+  void _setTabsOnly(bool enabled) {
+    _tabsOnly = enabled;
+    if (enabled) {
+      _root?.classes.add('dq-office-ribbon-tabs-only');
+    } else {
+      _root?.classes.remove('dq-office-ribbon-tabs-only');
+    }
+    _setTemporary(false);
+    _layoutWidth = -1;
+    refreshLayout();
+    controller.activeView.focus();
+  }
+
+  void _setSingleLine(bool enabled) {
+    _singleLine = enabled;
+    if (enabled) {
+      _root?.classes.add('dq-office-ribbon-single-line');
+    } else {
+      _root?.classes.remove('dq-office-ribbon-single-line');
+    }
+    rebuildActiveTab();
+    if (_tabsOnly) _setTemporary(false);
+    controller.activeView.focus();
+  }
+
+  void _openDisplayOptions() {
+    openMenu(controller, 'ribbon:display', _displayOptions!, [
+      const OfficeMenuEntry(label: 'Layout da faixa', enabled: false),
+      OfficeMenuEntry(
+          label: 'Faixa clássica',
+          checked: !_singleLine,
+          onSelect: () => _setSingleLine(false)),
+      OfficeMenuEntry(
+          label: 'Faixa de uma linha',
+          checked: _singleLine,
+          onSelect: () => _setSingleLine(true)),
+      const OfficeMenuEntry.separator(),
+      const OfficeMenuEntry(label: 'Mostrar faixa', enabled: false),
+      OfficeMenuEntry(
+          label: 'Sempre mostrar a faixa',
+          checked: !_tabsOnly,
+          onSelect: () => _setTabsOnly(false)),
+      OfficeMenuEntry(
+          label: 'Mostrar somente guias',
+          checked: _tabsOnly,
+          onSelect: () => _setTabsOnly(true)),
+    ]);
+  }
+
+  void dispose() {
+    final pointer = _outsidePointerDown;
+    final key = _displayKeyDown;
+    if (pointer != null)
+      controller.adapter.document.removeEventListener('pointerdown', pointer);
+    if (key != null)
+      controller.adapter.document.removeEventListener('keydown', key);
+    _outsidePointerDown = null;
+    _displayKeyDown = null;
   }
 
   /// Um contexto de construção SEM painel de abas.
@@ -252,6 +377,8 @@ class OfficeRibbon {
     if (body == null) return;
     _activeTabKey = key;
     _tabs.forEach((tabKey, tab) {
+      tab.setAttribute(
+          'aria-expanded', '${tabKey == key && (!_tabsOnly || _temporary)}');
       if (tabKey == key) {
         tab.classes.add('dq-office-ribbon-tab-active');
       } else {
@@ -286,7 +413,8 @@ class OfficeRibbon {
       'tableLayout' => buildTableLayoutTab(context),
       'headerfooter' => buildHeaderFooterTab(context),
       objectTabKey => buildObjectFormatTab(context),
-      _ => buildHomeTab(context),
+      _ =>
+        _singleLine ? buildSingleLineHomeTab(context) : buildHomeTab(context),
     };
     for (final group in groups) {
       _groups.add(group);
@@ -301,13 +429,25 @@ class OfficeRibbon {
           if (wasOpen) return;
           final panel = kit.el('div', 'dq-office-ribbon-group-panel');
           panel.setAttribute('aria-label', label);
+          final available = controller.hostElement.clientWidth - 24;
+          if (available > 0)
+            panel.setAttribute('style', 'max-width:${available}px;');
           panel.append(rows);
+          panel.addEventListener('keydown', (event) {
+            if (event is! DomKeyboardEvent || event.key != 'Escape') return;
+            event.preventDefault();
+            event.stopPropagation();
+            controller.overlay.closeGroup('ribbon:group');
+            controller.adapter.focus(trigger);
+          });
           trigger.setAttribute('aria-expanded', 'true');
           controller.overlay.open('ribbon:group', panel,
               anchor: trigger, allowInputFocus: true, onClose: () {
             group.append(rows);
             trigger.setAttribute('aria-expanded', 'false');
           });
+          final firstControl = panel.querySelector('input,button');
+          if (firstControl != null) controller.adapter.focus(firstControl);
         },
             icon: label == 'Fonte' ? 'fontcolor' : 'align-left',
             extraClass:
@@ -327,12 +467,12 @@ class OfficeRibbon {
     final viewport = _viewport;
     final body = _body;
     if (viewport == null || body == null) return;
-    final width = viewport.clientWidth;
+    final width = viewport.clientWidth - 28;
     if (width <= 0) return;
     _refreshTabs(width);
     if (_layoutWidth == width) return;
     _layoutWidth = width;
-    controller.overlay.closeGroup('ribbon:group');
+    controller.overlay.closeTransient();
     body.classes.remove('dq-office-ribbon-clipboard-compact');
     body.classes.remove('dq-office-ribbon-font-compact');
     DomElement? gallery;
@@ -345,8 +485,11 @@ class OfficeRibbon {
       }
     }
     int used() => _groups.fold(14, (sum, group) => sum + group.offsetWidth);
-    if (used() > width) body.classes.add('dq-office-ribbon-clipboard-compact');
-    if (used() > width) body.classes.add('dq-office-ribbon-font-compact');
+    if (!_singleLine) {
+      if (used() > width)
+        body.classes.add('dq-office-ribbon-clipboard-compact');
+      if (used() > width) body.classes.add('dq-office-ribbon-font-compact');
+    }
     for (final label in ['Parágrafo', 'Fonte']) {
       if (used() <= width) break;
       for (final group in _groups) {

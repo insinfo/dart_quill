@@ -2204,3 +2204,43 @@ button.dq-office-zoom-label { border: 0; background: transparent; font: inherit;
 
 .dq-office-ribbon-clipboard-compact [data-group-label='Área de Transferência'] .dq-office-btn-small { width: 24px; }
 .dq-office-ribbon-group[data-group-label='Edição'] .dq-office-btn-small { width: 108px; white-space: nowrap; text-align: left; }
+
+/* Ribbon layout/display options. A temporary ribbon overlays the page;
+   opening a tab must not move the document or its selection. */
+.dq-office-ribbon { position: relative; flex-shrink: 0; }
+.dq-office-ribbon-content { margin-right: 28px; }
+.dq-office-ribbon-paddle-right { right: 28px; }
+.dq-office-btn.dq-office-ribbon-display-options {
+  position: absolute; right: 1px; bottom: 2px; width: 25px; min-width: 25px;
+  height: 24px; padding: 0;
+}
+.dq-office-ribbon-tabs-only > .dq-office-ribbon-viewport { display: none; }
+.dq-office-ribbon-tabs-only.dq-office-ribbon-temporary > .dq-office-ribbon-viewport {
+  display: block; position: absolute; top: 30px; left: 0; right: 0;
+  background: #fff; z-index: 20; box-shadow: 0 4px 10px #0003;
+}
+.dq-office-ribbon-single-line .dq-office-ribbon-content { height: 42px; padding-top: 5px; padding-bottom: 5px; }
+.dq-office-ribbon-single-line .dq-office-ribbon-group { height: 32px; padding-bottom: 0; min-width: 0; }
+.dq-office-ribbon-single-line .dq-office-ribbon-group::after { content: none; }
+.dq-office-ribbon-single-line .dq-office-ribbon-rows,
+.dq-office-ribbon-single-line .dq-office-ribbon-row,
+.dq-office-ribbon-single-line .dq-office-btn-col { display: flex; flex-direction: row; height: 30px; align-items: center; gap: 2px; }
+.dq-office-ribbon-single-line .dq-office-btn-big { height: 29px; min-width: 29px; padding: 0 5px; flex-direction: row; }
+.dq-office-ribbon-single-line .dq-office-btn-big .dq-icon { width: 18px; height: 18px; font-size: 18px; }
+.dq-office-ribbon-single-line .dq-office-btn-labeled .dq-office-btn-text { display: none; }
+.dq-office-ribbon-single-line [data-group-label='Área de Transferência'] .dq-office-btn-small { width: 29px; height: 29px; }
+.dq-office-ribbon-single-line .dq-office-stylecard { height: 29px; padding: 2px 6px; }
+.dq-office-ribbon-single-line .dq-office-stylecard-sample { display: none; }
+.dq-office-ribbon-single-line .dq-office-stylecard-label { font-size: 12px; }
+.dq-office-ribbon-single-line .dq-office-stylegallery-nav > :not(.dq-office-stylegallery-more) { display: none; }
+.dq-office-ribbon-single-line .dq-office-stylegallery-more { height: 27px; }
+.dq-office-ribbon-single-line .dq-office-ribbon-paddle { top: 5px; bottom: 5px; }
+.dq-office-ribbon-single-line .dq-office-ribbon-group-collapsed > .dq-office-ribbon-rows { display: none; }
+.dq-office-ribbon-single-line .dq-office-ribbon-group-collapsed { width: 90px; }
+.dq-office-ribbon-single-line .dq-office-ribbon-group-trigger { height: 29px; }
+.dq-office-ribbon-single-line .dq-office-ribbon-group-trigger .dq-office-btn-text { display: inline; }
+.dq-office-ribbon-more-panel { display: flex; align-items: center; gap: 3px; padding: 6px; }
+.dq-office-ribbon-group-panel .dq-office-ribbon-rows { display: flex; flex-direction: column; }
+.dq-office-ribbon-group-panel .dq-office-ribbon-row { flex-wrap: wrap; max-width: 100%; }
+.dq-office-ribbon-single-line [data-group-label='Edição'] .dq-office-btn-small { width: auto; min-width: 29px; }
+.dq-office-ribbon-single-line [data-group-label='Edição'] .dq-office-btn-labeled { width: 29px; }

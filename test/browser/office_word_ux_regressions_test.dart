@@ -110,6 +110,113 @@ void main() {
     ])));
   }
 
+  void ribbonOption(String label) {
+    (nativeHost.querySelector('[title="Opções de Exibição da Faixa"]')!
+            as web.HTMLElement)
+        .click();
+    final labels = nativeHost.querySelectorAll(
+        '[data-popup-group="ribbon:display"] .dq-office-menu-label');
+    for (var i = 0; i < labels.length; i++) {
+      final item = labels.item(i)! as web.HTMLElement;
+      if (item.textContent == label) {
+        (item.parentElement!.parentElement! as web.HTMLElement).click();
+        return;
+      }
+    }
+    fail('Missing ribbon option: $label');
+  }
+
+  test(
+      'single line ribbon retains secondary commands and restores classic layout',
+      () async {
+    mount(paragraphs: 1);
+    nativeHost.style.width = '1900px';
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    editor.view.dispatch(editor.state.tr
+      ..setSelection(TextSelection.create(editor.state.doc, 1, 5)));
+    final before = editor.state.doc;
+    ribbonOption('Faixa de uma linha');
+    final content = nativeHost.querySelector('.dq-office-ribbon-content')!;
+    expect(content.getBoundingClientRect().height, lessThanOrEqualTo(48));
+    expect(editor.state.doc.eq(before), isTrue);
+    expect(editor.state.selection.from, 1);
+    expect(editor.state.selection.to, 5);
+    expect(nativeHost.querySelector('[title="Sobrescrito"]'), isNull);
+    final more = nativeHost.querySelector('[title="Mais opções de fonte"]')!
+        as web.HTMLElement;
+    more.click();
+    expect(more.getAttribute('aria-expanded'), 'true');
+    key('Escape');
+    expect(web.document.activeElement, more);
+    expect(more.getAttribute('aria-expanded'), 'false');
+    more.click();
+    (nativeHost.querySelector('[title="Sobrescrito"]')! as web.HTMLElement)
+        .click();
+    expect(
+        editor.state.doc.firstChild!.firstChild!.marks
+            .firstWhere((m) => m.type.name == 'script')
+            .attrs['value'],
+        'super');
+    editor.runCommand('undo');
+    expect(editor.state.doc.eq(before), isTrue);
+    nativeHost.style.width = '600px';
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(nativeHost.querySelector('.dq-office-ribbon-more-panel'), isNull);
+    ribbonOption('Faixa clássica');
+    expect(content.getBoundingClientRect().height, greaterThan(90));
+    expect(nativeHost.querySelectorAll('[title="Sobrescrito"]').length, 1);
+    expect(nativeHost.querySelector('[title="Mais opções de fonte"]'), isNull);
+    expect(editor.state.doc.eq(before), isTrue);
+  });
+
+  test('tabs only floats without shifting page and dismisses outside or Escape',
+      () async {
+    mount(paragraphs: 1);
+    final before = editor.state.doc;
+    ribbonOption('Mostrar somente guias');
+    final viewport = nativeHost.querySelector('.dq-office-ribbon-viewport')!;
+    expect(viewport.getBoundingClientRect().height, 0);
+    final pageTop = nativeHost
+        .querySelector('.dq-office-canvas')!
+        .getBoundingClientRect()
+        .top;
+    final home = nativeHost.querySelector('.dq-office-ribbon-tab-active')!
+        as web.HTMLElement;
+    home.click();
+    expect(viewport.getBoundingClientRect().height, greaterThan(90));
+    expect(
+        nativeHost
+            .querySelector('.dq-office-canvas')!
+            .getBoundingClientRect()
+            .top,
+        closeTo(pageTop, .1));
+    expect(home.getAttribute('aria-expanded'), 'true');
+    web.document.dispatchEvent(web.KeyboardEvent(
+        'keydown', web.KeyboardEventInit(key: 'Escape', bubbles: true)));
+    expect(viewport.getBoundingClientRect().height, 0);
+    expect(home.getAttribute('aria-expanded'), 'false');
+    home.click();
+    nativeHost.querySelector('.dq-office-canvas')!.dispatchEvent(
+        web.PointerEvent('pointerdown', web.PointerEventInit(bubbles: true)));
+    expect(viewport.getBoundingClientRect().height, 0);
+    home.click();
+    final floatingDocument = web.HTMLDivElement()..contentEditable = 'true';
+    nativeHost.querySelector('.dq-office-overlay')!.append(floatingDocument);
+    floatingDocument.dispatchEvent(web.PointerEvent('pointerdown', web.PointerEventInit(bubbles: true)));
+    expect(viewport.getBoundingClientRect().height, 0);
+    floatingDocument.remove();
+    home.click();
+    ribbonOption('Faixa de uma linha');
+    expect(viewport.getBoundingClientRect().height, 0);
+    home.click();
+    expect(viewport.getBoundingClientRect().height, lessThanOrEqualTo(48));
+    ribbonOption('Faixa clássica');
+    expect(viewport.getBoundingClientRect().height, 0);
+    home.click();
+    ribbonOption('Sempre mostrar a faixa');
+    expect(viewport.getBoundingClientRect().height, greaterThan(90));
+    expect(editor.state.doc.eq(before), isTrue);
+  });
   test('ribbon responsive keeps whole style cards and exposes overflow controls', () async {
     mount(paragraphs: 1);
     for (final width in [1500, 1000, 800, 600, 420, 1500]) {

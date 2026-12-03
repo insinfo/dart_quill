@@ -1474,6 +1474,41 @@ Teste manual em aba separada com larguras de 1.400, 1.000, 800, 600 e 420 px: co
 
 Esta rodada corrige a adaptação da faixa clássica; não implementa ainda as opções “Single Line Ribbon”, “Show tabs only” e “Adjust automatically” mostradas no menu do Word Online. Grupos de outras abas têm acesso por setas, mas ainda não reproduzem todas as etapas específicas de compactação do Word. A matriz completa de recursos e fidelidade permanece pendente; esta validação não certifica paridade integral.
 
+
+## Rodada 49 — Modos da faixa e abertura temporária (03/12/2026)
+
+### Comparação direta com Word Online
+
+A sessão autenticada foi localizada no Google Chrome pelo controle de desktop. Foi possível inspecionar `Ribbon Display Options`, ativar `Single Line Ribbon` e `Show tabs only`, abrir Home temporariamente e usar Escape. O Word mantém o documento no mesmo lugar ao abrir os comandos sobre a página. Na faixa de uma linha, fonte e parágrafo têm menus para comandos secundários. Ao terminar a comparação, as preferências do Word foram restauradas para `Classic Ribbon` e `Adjust automatically`; nenhum texto do documento de referência foi editado.
+
+### UX-124 — faltavam layout de uma linha e opções de exibição: implementado
+
+O botão “Opções de Exibição da Faixa” oferece Faixa clássica, Faixa de uma linha, Sempre mostrar a faixa e Mostrar somente guias. O modo de uma linha reorganiza Página Inicial, conserva os comandos de formatação, usa nomes compactos na galeria e menus para opções secundárias de fonte/parágrafo. As outras abas também usam uma linha com rolagem por setas quando necessário. O modo escolhido permanece ao trocar de aba ou reconstruir os controles, sem gravar alterações no documento.
+
+### UX-125 — recolher a faixa sem perder comandos ou deslocar a página: implementado
+
+Em “Somente guias”, clicar em uma guia abre os comandos temporariamente sobre a página. Clique fora ou Escape fecha a faixa; Escape retorna o foco ao editor ativo. Trocar o layout nesse modo volta a recolher os comandos. O menu permite fixar a faixa novamente. O duplo clique numa guia também alterna entre fixa e recolhida.
+
+Teste manual no navegador: o topo do canvas permaneceu em **57 px** antes e depois da abertura temporária. Após Escape, a faixa tinha altura zero e o elemento focado era `dq-office-page-content`.
+
+### UX-126 — foco dos painéis e popups após redimensionamento: corrigido
+
+Painéis de grupos recolhidos e menus de comandos secundários recebem foco ao abrir. Escape fecha o painel e devolve o foco ao seu botão. Ao redimensionar o contêiner, popups transitórios são fechados para não ficarem ancorados em controles que mudaram de posição ou desapareceram. Controles do painel se acomodam à largura disponível.
+
+No teste manual, “Mais opções de fonte” → Sobrescrito atuou sobre o texto selecionado; a projeção mostrou fonte reduzida e deslocamento vertical, e Desfazer restaurou o texto normal. Foram retestadas troca de layout, abertura do grupo Fonte em 600 px e seleção preservada. A aba de teste foi fechada e o tamanho temporário do navegador restaurado.
+
+![Faixa em uma linha](screenshots/ux-2026-12-02/ribbon-uma-linha.png)
+
+![Somente guias](screenshots/ux-2026-12-02/ribbon-somente-guias.png)
+
+![Comandos temporariamente sobre a página](screenshots/ux-2026-12-02/ribbon-temporaria.png)
+
+### Validação e limites
+
+**799 testes passaram: 670 VM e 129 Chrome.** As novas regressões cobrem alternância entre layouts sem editar o documento, comandos secundários, desfazer, foco/Escape, fechamento por clique externo, troca de layout enquanto recolhida, geometria da página e descarte de popup após resize. A suíte Chrome foi repetida após ajustar a troca de layout recolhida; quatro regressões focadas foram repetidas após distinguir menus de superfícies de documento na camada de overlay. Análise estática sem problemas; 129 classes de ícones verificadas. Logs: `/tmp/dq49_units.log`, `/tmp/dq49_browser_final.log`, `/tmp/dq49_analyze_final.log`, `/tmp/dq49_final_focus.log`.
+
+Ainda pendentes: reproduzir os critérios de “Adjust automatically”, persistir preferências entre sessões e refinar a ordem de compactação de cada grupo/aba para todas as larguras do Word Online. O agrupamento da faixa simplificada ainda não é idêntico em todas as larguras; essa divergência continua no backlog. As demais pendências do editor não foram encerradas por esta rodada.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

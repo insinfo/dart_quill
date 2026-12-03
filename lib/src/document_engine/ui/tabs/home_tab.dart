@@ -204,6 +204,87 @@ List<DomElement> buildHomeTab(RibbonContext ctx) {
   ];
 }
 
+/// Reaproveita os mesmos controles e registros de estado, organizando os
+/// comandos secundários em painéis, como a faixa simplificada do Word.
+List<DomElement> buildSingleLineHomeTab(RibbonContext ctx) {
+  final groups = buildHomeTab(ctx);
+  final kit = ctx.kit;
+  DomElement more(String label, List<DomElement> controls) {
+    late final DomElement trigger;
+    trigger = kit.button('…', label, () {
+      final group = 'ribbon:more:$label';
+      if (ctx.controller.overlay.closeGroup(group)) return;
+      final panel = kit.el('div', 'dq-office-ribbon-more-panel');
+      panel.setAttribute('aria-label', label);
+      for (final control in controls) {
+        panel.append(control);
+      }
+      trigger.setAttribute('aria-expanded', 'true');
+      panel.addEventListener('keydown', (event) {
+        if (event is! DomKeyboardEvent || event.key != 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        ctx.controller.overlay.closeGroup(group);
+        ctx.controller.adapter.focus(trigger);
+      });
+      ctx.controller.overlay.open(group, panel,
+          anchor: trigger,
+          onClose: () => trigger.setAttribute('aria-expanded', 'false'));
+      if (controls.isNotEmpty) ctx.controller.adapter.focus(controls.first);
+    });
+    trigger.setAttribute('aria-haspopup', 'true');
+    trigger.setAttribute('aria-expanded', 'false');
+    return trigger;
+  }
+
+  for (final group in groups) {
+    final label = group.getAttribute('data-group-label');
+    if (label != 'Fonte' && label != 'Parágrafo') continue;
+    final rows = group.querySelectorAll('.dq-office-ribbon-row');
+    final first = rows[0].childNodes.whereType<DomElement>().toList();
+    final second = rows[1].childNodes.whereType<DomElement>().toList();
+    final content = group.querySelector('.dq-office-ribbon-rows')!;
+    kit.clear(content);
+    if (label == 'Fonte') {
+      content.append(kit.row([
+        ...first.take(4),
+        ...second.take(4),
+        first[4],
+        ...second.skip(6),
+        more('Mais opções de fonte', [second[4], second[5], first[5]]),
+      ]));
+    } else {
+      content.append(kit.row([
+        first[0],
+        first[1],
+        first[3],
+        first[4],
+        menuButton(
+            ctx.controller,
+            'Alinhamento',
+            'Alinhamento do Texto',
+            'ribbon:alignment',
+            () => [
+                  for (final entry in const [
+                    ('À esquerda', 'left'),
+                    ('Centralizar', 'center'),
+                    ('À direita', 'right'),
+                    ('Justificar', 'justify')
+                  ])
+                    OfficeMenuEntry(
+                        label: entry.$1,
+                        onSelect: () =>
+                            actions.setAlign(ctx.controller, entry.$2)),
+                ],
+            icon: 'align-left'),
+        ...second.skip(4),
+        more('Mais opções de parágrafo', [first[2], first[5]]),
+      ]));
+    }
+  }
+  return groups;
+}
+
 // -- grupo Parágrafo: galerias de lista, entrelinha, sombreamento e bordas ----
 
 /// A biblioteca de marcadores.
