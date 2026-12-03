@@ -159,6 +159,27 @@ class OfficeOverlay {
     handle.element.remove();
   }
 
+  /// Cancel only the popup containing [content], keeping its parent panel
+  /// available. Nested menus return to their parent control; menus opened
+  /// directly from the ribbon or document return to the active document.
+  void dismissContaining(DomElement content) {
+    for (final handle in _open.reversed) {
+      if (!_containsTarget(handle.element, content)) continue;
+      final anchor = _anchors[handle];
+      close(handle);
+      final hasParent = anchor != null &&
+          _open.any((parent) => _containsTarget(parent.element, anchor));
+      if (hasParent) {
+        // Menus can be positioned against a wrapper around their button.
+        final control = anchor.querySelector('button,input,select,textarea,[tabindex]');
+        controller.adapter.focus(control ?? anchor);
+      } else {
+        controller.activeView.focus();
+      }
+      return;
+    }
+  }
+
   void closeAll() {
     for (final handle in [..._open]) {
       close(handle);

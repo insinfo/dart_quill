@@ -527,6 +527,68 @@ void main() {
     expect(editor.state.doc.eq(before), isTrue);
   });
 
+  for (final group in ['Fonte', 'Parágrafo']) {
+    for (final mode in ['wide', 'collapsed', 'tabsOnly']) {
+      test('Ribbon submenu Escape restores $group focus mode=$mode', () async {
+        mount(paragraphs: 1);
+        nativeHost.style.width = mode == 'wide' ? '1600px' : '550px';
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 1, 5)));
+        final original = editor.state.doc;
+        final selected = editor.state.selection;
+        final depth = history.undoDepth(editor.state);
+        if (mode == 'tabsOnly') {
+          ribbonOption('Mostrar somente guias');
+          (nativeHost.querySelector('.dq-office-ribbon-tab-active')! as web.HTMLElement).click();
+        }
+        final groupTrigger = nativeHost.querySelector('[title="Expandir $group"]')! as web.HTMLElement;
+        if (mode != 'wide') groupTrigger.click();
+        final title = group == 'Fonte' ? 'Alternar maiúsculas/minúsculas'
+            : 'Espaçamento entre Linhas e Parágrafos';
+        final trigger = nativeHost.querySelector('[title="$title"]')! as web.HTMLElement;
+        trigger.click();
+        expect(nativeHost.querySelector('[role="menu"]'), isNotNull);
+        expect(key('Escape').defaultPrevented, isTrue);
+        expect(nativeHost.querySelector('[role="menu"]'), isNull);
+        if (mode == 'wide') {
+          expect(web.document.activeElement!.classList.contains('dq-office-page-content'), isTrue);
+        } else {
+          expect(web.document.activeElement, trigger);
+        }
+        if (mode != 'wide') {
+          expect(nativeHost.querySelector('.dq-office-ribbon-group-panel'), isNotNull);
+          expect(groupTrigger.getAttribute('aria-expanded'), 'true');
+        }
+        // Synthetic key events do not run a native button's default click.
+        // Activate the restored control; real Enter is checked manually.
+        trigger.click();
+        expect(nativeHost.querySelector('[role="menu"]'), isNotNull);
+        key('ArrowDown');
+        key('Escape');
+        if (mode == 'wide') {
+          expect(web.document.activeElement!.classList.contains('dq-office-page-content'), isTrue);
+        } else {
+          expect(web.document.activeElement, trigger);
+        }
+        if (mode != 'wide') {
+          key('Escape');
+          expect(nativeHost.querySelector('.dq-office-ribbon-group-panel'), isNull);
+          expect(web.document.activeElement, groupTrigger);
+          expect(groupTrigger.getAttribute('aria-expanded'), 'false');
+        }
+        if (mode == 'tabsOnly') {
+          final viewport = nativeHost.querySelector('.dq-office-ribbon-viewport')!;
+          expect(viewport.getBoundingClientRect().height, greaterThan(0));
+          key('Escape');
+          expect(viewport.getBoundingClientRect().height, 0);
+        }
+        expect(editor.state.doc.eq(original), isTrue);
+        expect(editor.state.selection.eq(selected), isTrue);
+        expect(history.undoDepth(editor.state), depth);
+      });
+    }
+  }
+
   test('collapsed font panel preserves selection, nested palette and restores controls', () async {
     mount(paragraphs: 1);
     nativeHost.style.width = '550px';

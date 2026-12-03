@@ -141,8 +141,15 @@ DomElement buildMenu(
     menu.append(item);
   }
   menu.addEventListener('keydown', (event) {
-    if (event is! DomKeyboardEvent || event.isComposing || controls.isEmpty)
+    if (event is! DomKeyboardEvent || event.isComposing)
       return;
+    if (event.key == 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      controller.overlay.dismissContaining(menu);
+      return;
+    }
+    if (controls.isEmpty) return;
     final index = controls.indexWhere(controller.adapter.hasFocus);
     int? next;
     switch (event.key) {
@@ -161,11 +168,6 @@ DomElement buildMenu(
           event.stopPropagation();
           actions[index]();
         }
-      case 'Escape':
-        event.preventDefault();
-        event.stopPropagation();
-        controller.overlay.closeAll();
-        controller.activeView.focus();
     }
     if (next != null) {
       event.preventDefault();

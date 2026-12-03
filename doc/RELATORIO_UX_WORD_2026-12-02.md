@@ -3816,6 +3816,30 @@ Corrigi as expectativas antigas que tratavam todas as colunas como um único ras
 
 A comparação manual usou tabela simples sem mesclas. Alterações cruzadas entre abas, preferências conflitantes em várias linhas e seleção inicial de múltiplas colunas ainda precisam de comparação específica. O arranjo visual do diálogo e a paridade geral com o Word continuam pendentes; esta rodada corrige o comportamento de aplicação e histórico das colunas.
 
+## Rodada 128 — Escape nos menus da faixa responsiva
+
+### UX-258 — cancelar submenu fechava o grupo recolhido inteiro — corrigido
+
+Voltei à sessão do Word Online indicada pelo usuário, sem editar seu documento. A guia Layout mantém os campos de parágrafo expostos e usa rolagem quando falta espaço, confirmando o comportamento já implementado. Na Página Inicial compacta, Fonte e Parágrafo se tornam grupos expansíveis. Ao cancelar os submenus de realce e de maiúsculas/minúsculas no grupo Fonte, o Word mantém o painel e devolve o foco ao controle que abriu o submenu. Na faixa ampla, o menu de maiúsculas/minúsculas aberto diretamente na faixa devolve o foco ao documento. O zoom do Chrome foi restaurado a 100%; a referência manteve as 314 palavras e Desfazer desabilitado.
+
+No editor, reproduzi em 600 × 850 px: abrir Fonte → Aa → Escape removia ambos os níveis e focava a página. A causa era o tratamento de Escape no construtor compartilhado de menus, que executava `closeAll()`.
+
+Agora o cancelamento identifica e fecha somente o popup do menu. Se seu controle pertence a um painel ainda aberto, o foco retorna a esse controle, inclusive quando o popup está ancorado no elemento que envolve o botão. Sem painel pai, o foco retorna ao documento ativo, preservando o comportamento observado na faixa ampla e nos menus de contexto. A alteração também permite cancelar um menu sem itens habilitados. Aplicar um comando mantém seu fluxo anterior de fechamento e execução; não foi alterado com base na observação de Cancelar.
+
+### Verificação real e evidências
+
+Após a correção, Escape no menu Aa manteve Fonte aberto e destacou o botão Aa. Enter real reabriu o menu; Escape voltou ao botão e outro Escape fechou o grupo, focando Expandir Fonte. Não houve alteração do texto. A aba temporária foi fechada e o tamanho do navegador foi restaurado.
+
+![Word Online mantém Fonte e retorna ao botão Aa](screenshots/ux-2026-12-02/word-online-fonte-escape-submenu.png)
+
+![Editor mantém Fonte e retorna ao botão Aa](screenshots/ux-2026-12-02/editor-fonte-escape-submenu.png)
+
+Seis regressões Chrome cobrem os menus de Fonte e Parágrafo nas situações de faixa ampla, grupos recolhidos e somente guias. Verificam foco, reabertura, cancelamento em níveis, manutenção da faixa temporária até o último Escape e ausência de alterações no documento, seleção e histórico. O Enter real foi verificado manualmente, pois eventos sintéticos de teclado não executam o clique padrão dos botões nativos.
+
+**1.464 testes distintos passaram: 1.186 VM e 278 Chrome**, com as suítes Chrome em série. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq128_units.log`, `/tmp/dq128_browser.log`, `/tmp/dq128_analyze.log`.
+
+Esta rodada corrige a navegação de cancelamento nos menus compartilhados da faixa; não certifica todos os popups e diálogos nem todos os pontos de corte visuais do Word. A compactação de grupos não implementados, a geometria completa dos painéis e as demais diferenças do relatório continuam pendentes.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
