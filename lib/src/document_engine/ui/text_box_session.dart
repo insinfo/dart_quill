@@ -29,7 +29,7 @@ import '../layout/page_graph.dart';
 import '../model/index.dart';
 import '../office/style_catalog.dart';
 import '../office/text_box_identity.dart';
-import 'ribbon_actions.dart' show retargetCatalogStyles;
+import 'ribbon_actions.dart' show retargetCatalogStyles, stopHighlightPainter;
 import '../state/index.dart';
 import '../view/editor_view.dart';
 import '../view/extension.dart';
@@ -380,6 +380,7 @@ class OfficeTextBoxSession {
           event.key != 'Escape') return;
       event.preventDefault();
       event.stopPropagation();
+      if (stopHighlightPainter(controller)) return;
       final owner = ownerView;
       final pos = _ref!.pos;
       exit();

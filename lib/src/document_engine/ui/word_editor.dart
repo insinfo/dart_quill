@@ -1015,6 +1015,7 @@ class OfficeWordEditor implements OfficeWordController {
     OfficeStyleCatalog? styleCatalog,
   }) {
     if (_disposed) return;
+    ribbon_actions.stopHighlightPainter(this);
     _changeRevision++;
     documentHistory.clear();
     // O modo cabeçalho/rodapé descreve o documento que está saindo: manter a
@@ -1595,6 +1596,11 @@ class OfficeWordEditor implements OfficeWordController {
   /// browser abriria a busca da PÁGINA por cima do documento.
   void _handleChromeShortcut(DomEvent event) {
     if (_disposed || event is! DomKeyboardEvent || event.isComposing) return;
+    if (event.key == 'Escape' && ribbon_actions.stopHighlightPainter(this)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (event.key == 'F3' && event.shiftKey && !event.ctrlKey &&
         !event.metaKey && !event.altKey && _insideProjection(event) &&
         options.mode != OfficeWordMode.view) {
@@ -1658,6 +1664,11 @@ class OfficeWordEditor implements OfficeWordController {
     // que acabou de terminar é a DELES, e é sobre ela que a barra age.
     final target = activeView;
     target.syncSelectionFromDom();
+    if (event is DomMouseEvent && event.button != 0) return;
+    if (ribbon_actions.applyHighlightPainter(this)) {
+      _quickbar?.hide();
+      return;
+    }
     if (target.state.selection.empty) {
       _quickbar?.hide();
       return;
@@ -1872,6 +1883,7 @@ class OfficeWordEditor implements OfficeWordController {
 
   void dispose() {
     if (_disposed) return;
+    ribbon_actions.stopHighlightPainter(this);
     _disposed = true;
     for (final cancel in _resizeDisposers) {
       cancel();

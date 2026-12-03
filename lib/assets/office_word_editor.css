@@ -2250,3 +2250,10 @@ button.dq-office-zoom-label { border: 0; background: transparent; font: inherit;
 .dq-office-ribbon-group-trigger .dq-office-btn-text {
   white-space: normal; line-height: 13px; max-width: 100%;
 }
+
+/* Persistent text highlighter: cursor is scoped to editable text surfaces. */
+.dq-office-highlight-painter [contenteditable='true'],
+.dq-office-highlight-painter [contenteditable='true'] * {
+  cursor: url("office_highlight_cursor.svg") 1 25, text;
+}
+.dq-office-highlight-stop { grid-column: 1 / -1; width: 100%; }

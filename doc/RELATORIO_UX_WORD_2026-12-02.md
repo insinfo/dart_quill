@@ -1571,6 +1571,30 @@ Em aba de teste de 600 px, abri o grupo, depois Cabeçalho → Editar Cabeçalho
 
 Ainda não há paridade integral: outras abas e grupos precisam de comparação das etapas de redução, e a faixa simplificada ainda tem diferenças de organização. Permanecem também as ausências de funcionalidades registradas nas rodadas anteriores. Esta rodada corrige duas diferenças observadas, sem encerrar a auditoria geral.
 
+## Rodada 52 — Realçar vários trechos sem reabrir a paleta (03/12/2026)
+
+### Referência e falha reproduzida
+
+A pendência do modo pincel de realce estava registrada nas rodadas 43/44. O botão aplicava a cor a uma seleção, mas com apenas o cursor preparava uma marca para digitação e não realçava os próximos trechos selecionados. O fluxo esperado é ativar sem seleção, marcar vários trechos e encerrar com Escape ou Parar de Realçar, conforme a [documentação oficial da Microsoft](https://support.microsoft.com/en-us/word/apply-or-remove-highlighting). Nesta rodada a referência comportamental foi essa documentação; não houve nova comparação no Word nativo.
+
+### UX-131 — modo de realce contínuo: implementado
+
+Sem seleção, o botão principal ou a escolha de cor inicia o modo de realce. O botão fica pressionado e o ponteiro sobre o texto muda para um marcador. Cada seleção feita com o botão principal do mouse recebe somente a cor de fundo; outras marcas permanecem. O modo continua ativo entre trechos. A paleta permite trocar a cor e usar Sem cor como apagador. Uma seleção já existente, fora desse modo, continua recebendo a cor imediatamente como antes.
+
+Escape, outro clique no botão principal ou Parar de Realçar na paleta encerra o modo. Cada gesto tem sua própria operação de desfazer. Clique direito não pinta. O estado pertence a cada editor e é descartado ao abrir outro documento ou desmontar o editor. O comportamento atua na raiz ativa, incluindo cabeçalho e caixa de texto; dentro da caixa, o primeiro Escape cancela o realce, e o próximo volta a encerrar a edição da caixa.
+
+### Experiência no navegador
+
+Em uma aba isolada, ativei o realce com o cursor, arrastei sobre `aalfa` e depois `gama`, sem reabrir a paleta. Os dois trechos ficaram amarelos, enquanto `beta` e `delta` permaneceram sem fundo. Escape deixou o botão inativo. Um clique em Desfazer removeu o realce de `gama` e preservou `aalfa`. A aba de teste foi fechada e o viewport temporário restaurado.
+
+![Dois trechos realçados por gestos sucessivos](screenshots/ux-2026-12-02/realce-continuo-dois-trechos.png)
+
+### Validação e limites
+
+**806 testes distintos validados: 670 VM e 136 Chrome.** A primeira execução VM encontrou uma falha na regra que proíbe imagens `data:` no CSS. O cursor foi movido para `lib/assets/office_highlight_cursor.svg`; o arquivo foi aberto e renderizado no navegador e os 79 testes do arquivo afetado passaram no reteste. Os outros 591 testes VM já haviam passado. As novas regressões cobrem dois gestos independentes, desfazer/refazer, apagador, clique direito, cancelamento pela paleta/Escape/botão, ausência de marca de digitação na ativação, cabeçalho, caixa de texto e abertura de outro documento. Análise estática sem problemas. Logs: `/tmp/dq52_focus.log`, `/tmp/dq52_browser.log`, `/tmp/dq52_units.log`, `/tmp/dq52_unit_recheck.log`, `/tmp/dq52_analyze_final.log`.
+
+O modo contínuo foi validado para seleção textual com mouse. A seleção retangular de células, gestos de toque/caneta e todas as combinações de arrasto entre páginas ainda precisam de comparação específica. A digitação após o cancelamento continua seguindo as marcas do contexto normal do editor; o modo não introduz uma marca de digitação ao ser ativado. Permanecem as demais diferenças de recursos e fidelidade registradas neste relatório.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

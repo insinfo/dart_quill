@@ -381,6 +381,71 @@ void _retargetClearedStylePreview(
   });
 }
 
+// A non-null session also represents the eraser (color == null).
+final _highlightPainters = Expando<_HighlightPainter>('officeHighlightPainter');
+class _HighlightPainter {
+  _HighlightPainter(this.color);
+  String? color;
+}
+
+bool highlightPainterArmed(OfficeWordController c) => _highlightPainters[c] != null;
+
+void refreshHighlightPainter(OfficeWordController c) {
+  final armed = highlightPainterArmed(c);
+  c.hostElement.classes.toggle('dq-office-highlight-painter', armed);
+  for (final button in c.hostElement.querySelectorAll('[data-highlight-tool]')) {
+    button.setAttribute('aria-pressed', '$armed');
+    button.classes.toggle('dq-office-btn-active', armed);
+  }
+}
+
+bool stopHighlightPainter(OfficeWordController c) {
+  if (!highlightPainterArmed(c)) return false;
+  _highlightPainters[c] = null;
+  refreshHighlightPainter(c);
+  return true;
+}
+
+/// A selection is colored immediately. With a caret, start the persistent
+/// highlighter instead of setting a typing mark; another main-button click
+/// or Escape stops it. Choosing another palette color keeps it armed.
+void chooseHighlightColor(OfficeWordController c, String? color,
+    {bool toggle = false}) {
+  if (toggle && stopHighlightPainter(c)) return;
+  c.syncSelection();
+  if (!highlightPainterArmed(c) && !c.activeView.state.selection.empty) {
+    applyMarkColor(c, 'background', color);
+    return;
+  }
+  _highlightPainters[c] = _HighlightPainter(color);
+  refreshHighlightPainter(c);
+  c.activeView.focus();
+}
+
+/// Called only after a selection gesture in an editable projection.
+/// Each stroke is an independent undo event and preserves all other marks.
+bool applyHighlightPainter(OfficeWordController c) {
+  final painter = _highlightPainters[c];
+  if (painter == null) return false;
+  c.syncSelection();
+  final state = c.activeView.state;
+  final selection = state.selection;
+  if (selection.empty || selection is! TextSelection) return true;
+  final type = c.schema.marks['background'];
+  if (type == null) return true;
+  final tr = closeHistory(state.tr);
+  if (painter.color == null) {
+    tr.removeMark(selection.from, selection.to, type);
+  } else {
+    tr.addMark(selection.from, selection.to, type.create({'value': painter.color}));
+  }
+  if (tr.docChanged) {
+    c.dispatch(tr);
+    c.dispatch(closeHistory(c.activeView.state.tr));
+  }
+  return true;
+}
+
 /// Cor da fonte / realce: aplica a marca, ou a remove com [color] null.
 void applyMarkColor(OfficeWordController c, String markName, String? color) {
   final type = c.schema.marks[markName];

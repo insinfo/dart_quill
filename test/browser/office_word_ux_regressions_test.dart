@@ -694,6 +694,102 @@ void main() {
     expect(editor.state.doc.toJSON(), before);
   });
 
+  test('continuous highlight paints separate selections, erases and cancels without typing marks', () {
+    mount(paragraphs: 1);
+    final initial = editor.state.doc;
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 1)));
+    clickButton('Cor do Realce do Texto');
+    expect(nativeHost.classList.contains('dq-office-highlight-painter'), isTrue);
+    expect(nativeHost.querySelector('[data-highlight-tool]')!.getAttribute('aria-pressed'), 'true');
+    expect(editor.state.storedMarks, isNull);
+    expect(editor.state.doc.eq(initial), isTrue);
+    void stroke(int from, int to) {
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, from, to)));
+      nativeHost.querySelector('.dq-office-page-content')!.dispatchEvent(
+          web.MouseEvent('mouseup', web.MouseEventInit(bubbles: true)));
+    }
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 1, 5)));
+    nativeHost.querySelector('.dq-office-page-content')!.dispatchEvent(
+        web.MouseEvent('mouseup', web.MouseEventInit(bubbles: true, button: 2)));
+    expect(editor.state.doc.eq(initial), isTrue, reason: 'right click is not a highlighting stroke');
+    stroke(1, 5);
+    final first = editor.state.doc;
+    stroke(6, 10);
+    expect(editor.state.doc.firstChild!.child(0).marks.single.type.name, 'background');
+    expect(editor.state.doc.firstChild!.child(2).marks.single.type.name, 'background');
+    expect(nativeHost.classList.contains('dq-office-highlight-painter'), isTrue);
+    editor.runCommand('undo');
+    expect(editor.state.doc.eq(first), isTrue);
+    editor.runCommand('undo');
+    expect(editor.state.doc.eq(initial), isTrue);
+    editor.runCommand('redo');
+    clickButton('Opções de Cor do Realce do Texto');
+    clickButton('Sem cor');
+    expect(nativeHost.classList.contains('dq-office-highlight-painter'), isTrue);
+    stroke(1, 5);
+    expect(editor.state.doc.eq(initial), isTrue);
+    clickButton('Opções de Cor do Realce do Texto');
+    clickButton('Parar de Realçar (Esc)');
+    expect(nativeHost.classList.contains('dq-office-highlight-painter'), isFalse);
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 1)));
+    clickButton('Cor do Realce do Texto');
+    expect(nativeHost.classList.contains('dq-office-highlight-painter'), isTrue);
+    editor.view.focus();
+    key('Escape');
+    expect(nativeHost.classList.contains('dq-office-highlight-painter'), isFalse);
+    expect(nativeHost.querySelector('[data-highlight-tool]')!.getAttribute('aria-pressed'), 'false');
+    stroke(6, 10);
+    expect(editor.state.doc.eq(initial), isTrue);
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 1)));
+    clickButton('Cor do Realce do Texto');
+    clickButton('Cor do Realce do Texto');
+    expect(nativeHost.classList.contains('dq-office-highlight-painter'), isFalse);
+  });
+
+  test('continuous highlight operates in header and text box and Escape stays inside box', () {
+    mount(paragraphs: 1);
+    editor.headerFooter.enter(header: true, pageIndex: 0);
+    editor.activeView.dispatch(editor.activeView.state.tr..insertText('cabecalho teste'));
+    void home() {
+      final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+      for (var i = 0; i < tabs.length; i++) {
+        final tab = tabs.item(i)! as web.HTMLElement;
+        if (tab.textContent == 'Página Inicial') tab.click();
+      }
+    }
+    home();
+    clickButton('Cor do Realce do Texto');
+    editor.activeView.dispatch(editor.activeView.state.tr
+      ..setSelection(TextSelection.create(editor.activeView.state.doc, 1, 10)));
+    nativeHost.querySelector('.dq-office-hf-surface [contenteditable="true"]')!.dispatchEvent(
+      web.MouseEvent('mouseup', web.MouseEventInit(bubbles: true)));
+    expect(editor.activeView.state.doc.firstChild!.firstChild!.marks.any((m) => m.type.name == 'background'), isTrue);
+    editor.activeView.focus();
+    key('Escape');
+    editor.headerFooter.exit();
+    final pos = insertTextBox(editor)!;
+    editor.activeView.dispatch(editor.activeView.state.tr..insertText('caixa teste'));
+    home();
+    clickButton('Cor do Realce do Texto');
+    editor.activeView.dispatch(editor.activeView.state.tr
+      ..setSelection(TextSelection.create(editor.activeView.state.doc, 1, 6)));
+    nativeHost.querySelector('.dq-office-tb-surface [contenteditable="true"]')!.dispatchEvent(
+      web.MouseEvent('mouseup', web.MouseEventInit(bubbles: true)));
+    expect(editor.activeView.state.doc.firstChild!.firstChild!.marks.any((m) => m.type.name == 'background'), isTrue);
+    editor.activeView.focus();
+    key('Escape');
+    expect(editor.textBoxSession.isActive, isTrue);
+    expect(nativeHost.classList.contains('dq-office-highlight-painter'), isFalse);
+    key('Escape');
+    expect(editor.textBoxSession.isActive, isFalse);
+    expect(editor.state.doc.nodeAt(pos), isNotNull);
+    home();
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 1)));
+    clickButton('Cor do Realce do Texto');
+    editor.openDocument(schema.node('doc', null, Fragment.from([schema.node('paragraph')])));
+    expect(nativeHost.classList.contains('dq-office-highlight-painter'), isFalse);
+  });
+
   test('paleta de realce pinta seleção, remove cor e desfaz', () {
     mount(paragraphs: 1);
     editor.view.dispatch(editor.state.tr

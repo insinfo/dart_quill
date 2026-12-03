@@ -780,12 +780,21 @@ DomElement buildPaletteButton(RibbonContext ctx,
     palette.setAttribute('aria-label', title);
     final swatches = <DomElement>[];
     void choose(int index) {
-      final color = colors[index];
       controller.overlay.closeGroup(group);
+      if (index == colors.length) {
+        actions.stopHighlightPainter(controller);
+        controller.activeView.focus();
+        return;
+      }
+      final color = colors[index];
       controller.syncSelection();
       selected[mark] = color;
       refreshColor();
-      actions.applyMarkColor(controller, mark, color);
+      if (mark == 'background') {
+        actions.chooseHighlightColor(controller, color);
+      } else {
+        actions.applyMarkColor(controller, mark, color);
+      }
     }
 
     for (var index = 0; index < colors.length; index++) {
@@ -814,6 +823,13 @@ DomElement buildPaletteButton(RibbonContext ctx,
       });
       swatches.add(swatch);
       palette.append(swatch);
+    }
+    if (mark == 'background' && actions.highlightPainterArmed(controller)) {
+      final stop = kit.button('Parar de Realçar', 'Parar de Realçar (Esc)',
+          () => choose(colors.length), extraClass: 'dq-office-highlight-stop');
+      stop.setAttribute('tabindex', '-1');
+      swatches.add(stop);
+      palette.append(stop);
     }
     palette.addEventListener('keydown', (event) {
       if (event is! DomKeyboardEvent || event.isComposing) return;
@@ -866,8 +882,22 @@ DomElement buildPaletteButton(RibbonContext ctx,
 
   final apply = kit.button(text, title, () {
     controller.overlay.closeGroup(group);
-    actions.applyMarkColor(controller, mark, currentColor());
+    if (mark == 'background') {
+      actions.chooseHighlightColor(controller, currentColor(), toggle: true);
+    } else {
+      actions.applyMarkColor(controller, mark, currentColor());
+    }
   }, icon: icon, extraClass: 'dq-office-color-apply');
+  if (mark == 'background') {
+    apply.setAttribute('data-highlight-tool', 'true');
+    void refreshPainter() {
+      final armed = actions.highlightPainterArmed(controller);
+      apply.setAttribute('aria-pressed', '$armed');
+      apply.classes.toggle('dq-office-btn-active', armed);
+    }
+    ctx.registerRefresh(refreshPainter);
+    refreshPainter();
+  }
   apply.append(indicator);
   wrap.append(apply);
   dropdown = kit.button('▾', 'Opções de $title', openPalette,
