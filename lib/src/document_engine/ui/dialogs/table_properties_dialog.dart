@@ -116,15 +116,16 @@ void openTablePropertiesDialog(
   final rowWord = row?.attrs['word'];
   final rowMap = rowWord is Map ? rowWord : const {};
   final heightTwips = rowMap['heightTwips'];
+  var currentRow = cell.row;
+  final rowHeightEnabled = heightTwips is num && heightTwips > 0;
 
   // A margem interna EFETIVA da célula é a que o compositor resolveu (tcMar
   // → tblCellMar → padrão), e é ela que o usuário vê. Sem projeção (documento
   // ainda não composto) o campo fica vazio em vez de inventar um número.
   String margin(int? twips) => twips == null ? '' : _cm(twips);
 
-  // A aba Linha só oferece "repetir como cabeçalho" quando a seleção alcança
-  // a primeira linha — fora daí a caixinha não teria efeito nenhum, porque o
-  // compositor só honra a corrida INICIAL de `w:tblHeader`.
+  // Repetição fica visível, mas desabilitada fora da primeira linha, como
+  // no Word. O compositor honra a corrida INICIAL de `w:tblHeader`.
   final headerAvailable = scope.cells.any((cell) => cell.row == 0);
 
   final fields = <OfficeDialogField>[
@@ -196,14 +197,23 @@ void openTablePropertiesDialog(
         hint: 'cm — vale nas células que não declaram a sua',
       ),
     OfficeDialogField(
+      key: 'currentRow', label: 'Linha', kind: 'statistic', group: officeRowTab,
+      value: '${currentRow + 1} de ${map.rows}',
+    ),
+    OfficeDialogField(
+      key: 'rowHeightEnabled', label: 'Especifique a altura', kind: 'check',
+      group: officeRowTab, value: '$rowHeightEnabled',
+    ),
+    OfficeDialogField(
       key: 'rowHeight',
       label: 'Altura da linha',
-      kind: 'number',
+      kind: 'text',
       step: '0.1',
       min: '0',
       group: officeRowTab,
       value: heightTwips is num ? _cm(heightTwips.toInt()) : '0',
-      hint: 'cm — 0 deixa a altura automática',
+      hint: 'cm',
+      disabled: !rowHeightEnabled,
     ),
     OfficeDialogField(
       key: 'rowHeightRule',
@@ -212,6 +222,7 @@ void openTablePropertiesDialog(
       options: const ['Pelo menos', 'Exatamente'],
       group: officeRowTab,
       value: rowMap['heightRule'] == 'exact' ? 'Exatamente' : 'Pelo menos',
+      disabled: !rowHeightEnabled,
       hint: '"Exatamente" corta o conteúdo que não couber, como no Word',
     ),
     OfficeDialogField(
@@ -221,14 +232,20 @@ void openTablePropertiesDialog(
       group: officeRowTab,
       value: rowMap['cantSplit'] == true ? 'false' : 'true',
     ),
-    if (headerAvailable)
-      OfficeDialogField(
+    OfficeDialogField(
         key: 'repeatHeader',
         label: 'Repetir como linha de cabeçalho em cada página',
         kind: 'check',
         group: officeRowTab,
-        value: ops.tableHeaderRowCount(map) > 0 ? 'true' : 'false',
+        value: rowMap['tblHeader'] == true ? 'true' : 'false',
+        disabled: !headerAvailable,
       ),
+    const OfficeDialogField(
+      key: 'previousRow', label: 'Linha Anterior', kind: 'button', group: officeRowTab,
+    ),
+    const OfficeDialogField(
+      key: 'nextRow', label: 'Próxima Linha', kind: 'button', group: officeRowTab,
+    ),
     OfficeDialogField(
       key: 'currentColumn',
       label: 'Coluna',
@@ -306,6 +323,24 @@ void openTablePropertiesDialog(
       ),
   ];
   final initial = {for (final field in fields) field.key: field.value};
+  bool rowChanged(String key, Map<String, String> values) {
+    final before = (initial[key] ?? '').replaceAll(',', '.');
+    final after = (values[key] ?? '').replaceAll(',', '.');
+    final number = double.tryParse(before);
+    return number == null ? before != after : number != double.tryParse(after);
+  }
+  String? rowError(Map<String, String> values) {
+    if (values['rowHeightEnabled'] != 'true') return null;
+    final value = double.tryParse((values['rowHeight'] ?? '').replaceAll(',', '.'));
+    return value == null || !value.isFinite || value < 0
+        ? 'Informe uma altura válida, maior ou igual a zero.' : null;
+  }
+  int? rowHeightChange(Map<String, String> values) {
+    if (!['rowHeightEnabled', 'rowHeight', 'rowHeightRule']
+        .any((key) => rowChanged(key, values))) return null;
+    return values['rowHeightEnabled'] != 'true' ? 0 :
+        (double.parse(values['rowHeight']!.replaceAll(',', '.')) * 567).round();
+  }
   late OfficeDialog dialog;
   dialog = OfficeDialog(
     controller: controller,
@@ -313,6 +348,51 @@ void openTablePropertiesDialog(
     initialGroup: initialGroup,
     fields: fields,
     onAction: (key) {
+      if (key == 'previousRow' || key == 'nextRow') {
+        const rowKeys = ['rowHeightEnabled', 'rowHeight', 'rowHeightRule',
+          'rowCantSplit', 'repeatHeader'];
+        final values = {for (final name in rowKeys) name: dialog.fieldValue(name) ?? ''};
+        final error = rowError(values);
+        dialog.showValidationError(error);
+        if (error != null) { dialog.focusField('rowHeight'); return; }
+        // Word applies the current row before navigating. Cancel only discards
+        // the current unapplied edits; each visited edit has its own undo step.
+        ops.applyTableProperties(controller.activeView.state, controller.dispatch,
+            rowHeightTwips: rowHeightChange(values),
+            rowHeightRule: values['rowHeightRule'] == 'Exatamente' ? 'exact' : 'atLeast',
+            rowCantSplit: rowChanged('rowCantSplit', values) ? values['rowCantSplit'] != 'true' : null,
+            repeatHeaderRows: rowChanged('repeatHeader', values) ? values['repeatHeader'] == 'true' : null);
+        currentRow = (currentRow + (key == 'nextRow' ? 1 : -1)) % map.rows;
+        final currentMap = OfficeTableMap.of(controller.activeView.state.doc, map.tablePos);
+        final first = currentMap.cellCovering(currentRow, 0);
+        final last = currentMap.cellCovering(currentRow, currentMap.columns - 1);
+        if (first != null && last != null) {
+          ops.selectCellRange(controller.activeView.state, controller.dispatch,
+              first.pos + 1, last.pos + 1);
+        }
+        final row = controller.activeView.state.doc.nodeAt(ops.tableRowPositions(currentMap)[currentRow]);
+        final rawWord = row?.attrs['word'];
+        final word = rawWord is Map ? rawWord : const {};
+        final height = word['heightTwips'];
+        final enabled = height is num && height > 0;
+        final next = <String, String>{
+          'rowHeightEnabled': '$enabled',
+          'rowHeight': height is num ? _cm(height.toInt()) : '0',
+          'rowHeightRule': word['heightRule'] == 'exact' ? 'Exatamente' : 'Pelo menos',
+          'rowCantSplit': word['cantSplit'] == true ? 'false' : 'true',
+          'repeatHeader': word['tblHeader'] == true ? 'true' : 'false',
+        };
+        for (final entry in next.entries) {
+          initial[entry.key] = entry.value;
+          dialog.setFieldValue(entry.key, entry.value);
+        }
+        dialog.setFieldValue('currentRow', '${currentRow + 1} de ${map.rows}');
+        dialog.setFieldDisabled('rowHeight', !enabled);
+        dialog.setFieldDisabled('rowHeightRule', !enabled);
+        dialog.setFieldDisabled('repeatHeader', currentRow != 0);
+        dialog.focusField(enabled ? 'rowHeight' : 'rowHeightEnabled');
+        return;
+      }
       if (key != 'previousColumn' && key != 'nextColumn') return;
       storeColumn(dialog.fieldValue('columnWidth') ?? '');
       currentColumn = (currentColumn + (key == 'nextColumn' ? 1 : -1)) % map.columns;
@@ -345,6 +425,8 @@ void openTablePropertiesDialog(
       dialog.focusField('columnWidth');
     },
     validate: (values) {
+      final error = rowError(values);
+      if (error != null) return error;
       storeColumn(values['columnWidth'] ?? '');
       for (final entry in draftColumnValues.entries) {
         if (automaticColumns.containsKey(entry.key)) continue;
@@ -384,6 +466,11 @@ void openTablePropertiesDialog(
       return null;
     },
     onFieldChanged: (key) {
+      if (key == 'rowHeightEnabled') {
+        final disabled = dialog.fieldValue(key) != 'true';
+        dialog.setFieldDisabled('rowHeight', disabled);
+        dialog.setFieldDisabled('rowHeightRule', disabled);
+      }
       if (key == 'columnWidthEnabled') {
         columnWidthEnabled = dialog.fieldValue(key) == 'true';
         if (columnWidthEnabled) {
@@ -498,15 +585,12 @@ void openTablePropertiesDialog(
             values['tableAlignLeft'] == 'true' && changed('tableIndent')
                 ? twips('tableIndent', allowNegative: true)
                 : null,
-        rowHeightTwips: changed('rowHeight') || changed('rowHeightRule')
-            ? twips('rowHeight')
-            : null,
+        rowHeightTwips: rowHeightChange(values),
         rowHeightRule:
             values['rowHeightRule'] == 'Exatamente' ? 'exact' : 'atLeast',
         rowCantSplit:
             changed('rowCantSplit') ? values['rowCantSplit'] != 'true' : null,
-        // Ausente quando a aba Linha não ofereceu a caixinha: aí a seleção
-        // não alcança a primeira linha e não há cabeçalho a decidir.
+        // Disabled away from the initial row; unchanged controls are a no-op.
         repeatHeaderRows:
             changed('repeatHeader') ? values['repeatHeader'] == 'true' : null,
         columnWidthsTwips: {

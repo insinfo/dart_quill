@@ -3750,6 +3750,44 @@ Quatro novas regressões Chrome combinam Ctrl/Command+End, zoom de 100%/150% e t
 
 A comparação nativa foi uma amostra curta de uma página. Os testes já existentes continuam cobrindo navegação em documento longo, paginação parcial, cabeçalho e caixa de texto. Isso não prova todos os atalhos ou todas as condições de rolagem do Word.
 
+## Rodada 126 — navegação e altura nas propriedades das linhas
+
+### UX-255 — faltavam Linha Anterior/Próxima Linha e a seleção contextual — corrigido no fluxo verificado
+
+Comparei a aba Linha do Word com uma tabela descartável de três linhas: 1 cm mínimo, 1,5 cm exato e 2 cm mínimo. O Word oferece navegação circular e atualiza os campos e a seleção real da linha. Agora o editor oferece os dois botões, indica a linha atual, mantém o foco no campo aplicável e seleciona todas as células da linha visitada. Cancelar mantém essa seleção.
+
+A comparação revelou uma diferença essencial em relação a tratar tudo como rascunho até OK: **o Word aplica as propriedades da linha atual quando se navega para outra**. Alterei a primeira para 1,2 cm, avancei, alterei a segunda para 1,7 cm, avancei novamente e cancelei. O arquivo salvo pelo Word manteve 680/964/1.134 twips. Um único Desfazer restaurou apenas a segunda para 850 twips, conservando a primeira em 680. O editor segue esse comportamento: cada edição aplicada pela navegação tem sua própria etapa no histórico; Cancelar descarta somente a edição atual ainda não aplicada.
+
+### UX-256 — faltava Especifique a altura e a entrada decimal dependia do campo numérico nativo — corrigido
+
+Acrescentei a caixa Especifique a altura. Desmarcá-la desabilita altura e regra; aplicar ou navegar retira a preferência `trHeight`. Ao voltar à linha, a caixa permanece desmarcada, o valor é 0 e a regra fica desabilitada, como na referência. O campo de altura agora aceita vírgula ou ponto decimal. Valores negativos, inválidos ou não finitos impedem aplicar/navegar e apresentam erro sem alterar o documento.
+
+A opção de repetir cabeçalho permanece visível, porém desabilitada fora da primeira linha, em vez de desaparecer. Os valores de altura mínima/exata, quebra entre páginas e repetição são recarregados da linha visitada, sem aplicar valores antigos à nova linha.
+
+### Teste real, exportação e evidências
+
+No navegador, repeti a sequência 1,2 cm → Próxima Linha → 1,7 cm → Próxima Linha → Linha Anterior → Cancelar. A exportação manteve **680 twips mínimo, 964 twips exato e 1.134 twips mínimo**, correspondentes ao resultado nativo observado. Em seguida retirei a altura da primeira linha, avancei e voltei: a preferência estava desmarcada e desabilitada. Exportei novamente e abri no Word; a primeira linha ficou automática e a segunda conservou 1,7 cm exatos. O XML confirmou ausência de `trHeight` somente na primeira linha.
+
+![Navegação de linhas nas propriedades do Word](screenshots/ux-2026-12-02/word-propriedades-navegacao-linha.png)
+
+![Segunda linha e altura exata no editor](screenshots/ux-2026-12-02/editor-propriedades-navegacao-linha.png)
+
+![Seleção mantida após Cancelar](screenshots/ux-2026-12-02/editor-linha-selecionada-apos-cancelar.png)
+
+![Altura automática após revisitar a linha](screenshots/ux-2026-12-02/editor-linha-altura-automatica.png)
+
+![DOCX exportado aberto no Word](screenshots/ux-2026-12-02/word-linhas-exportadas.png)
+
+As amostras descartáveis e a aba temporária foram fechadas. O documento original do usuário permaneceu intocado.
+
+### Validação e limites
+
+Quatro novas regressões Chrome cobrem os fluxos de altura explícita/automática, no corpo e no cabeçalho: navegação circular sem edição não cria histórico; edição seguida de navegação é aplicada; Cancelar descarta a edição atual; seleção, valores, regras, cabeçalho, vírgula decimal, validação, desfazer/refazer e exportação/reimportação são verificados.
+
+**1.456 testes distintos passaram: 1.186 VM e 270 Chrome**, com as suítes Chrome executadas em série. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq126_units.log`, `/tmp/dq126_browser.log`, `/tmp/dq126_analyze.log`.
+
+A comparação manual usou tabela simples sem mesclas. Mesclas verticais, seleção inicial de várias linhas, alterações cruzadas entre abas e aceitação de sufixos de unidade no campo ainda precisam de comparação. A descoberta sobre aplicação durante a navegação também exige rever separadamente a hipótese de Cancelar na aba Coluna descrita nas rodadas anteriores; não foi estendida por suposição nesta rodada. A geometria visual completa do diálogo ainda difere do Word.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

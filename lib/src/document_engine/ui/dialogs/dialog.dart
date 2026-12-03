@@ -102,6 +102,12 @@ class OfficeDialog {
   final void Function(String key)? onFieldChanged;
   final void Function(String key)? onAction;
 
+  /// Validation feedback for actions that keep the dialog open.
+  void showValidationError(String? message) {
+    final error = _error;
+    if (error != null) _kit.setText(error, message ?? '');
+  }
+
   void focusField(String key) {
     final input = _inputs[key];
     if (input != null) controller.adapter.focus(input);

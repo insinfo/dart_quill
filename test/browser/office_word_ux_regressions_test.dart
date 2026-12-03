@@ -4439,6 +4439,114 @@ void main() {
     }
   }
 
+  for (final inHeader in [false, true]) {
+    for (final automatic in [false, true]) {
+      test('Row properties navigation commits before moving header=$inHeader automatic=$automatic', () async {
+        mount(paragraphs: 1);
+        final table = schema.node('table', {'colWidths': [2268, 2268]}, Fragment.from([
+          for (var r = 0; r < 3; r++) schema.node('tableRow', {'word': {
+            'heightTwips': [567, 850, 1134][r], 'heightRule': r == 1 ? 'exact' : 'atLeast',
+          }}, Fragment.from([
+            for (var c = 0; c < 2; c++) schema.node('tableCell', null, Fragment.from([
+              schema.node('paragraph', null, Fragment.from([schema.text('R$r C$c')])),
+            ])),
+          ])),
+        ]));
+        if (inHeader) {
+          editor.headerFooter.enter(header: true, pageIndex: 0);
+          final v = editor.activeView;
+          v.dispatch(v.state.tr..replaceWith(0, v.state.doc.content.size, Fragment.from([table])));
+        } else {
+          editor.openDocument(schema.node('doc', null, Fragment.from([table])));
+        }
+        final view = editor.activeView;
+        view.dispatch(view.state.tr..setSelection(TextSelection.create(view.state.doc, 4)));
+        view.focus();
+        final original = view.state.doc;
+        final depth = history.undoDepth(view.state);
+        final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+        for (var i = 0; i < tabs.length; i++) {
+          final tab = tabs.item(i)! as web.HTMLElement;
+          if (tab.textContent == 'Tabela Layout') tab.click();
+        }
+        void action(String name) => (nativeHost.querySelector('[data-field="$name"]')! as web.HTMLElement).click();
+        void open() {
+          (nativeHost.querySelector('[title="Propriedades da Tabela"]')! as web.HTMLElement).click();
+          (nativeHost.querySelector('[data-tab="Linha"]')! as web.HTMLElement).click();
+        }
+        String current() => nativeHost.querySelector('[data-field="currentRow"]')!.textContent!;
+        Map word(int row) => view.state.doc.child(0).child(row).attrs['word'] as Map;
+        open();
+        expect(field('rowHeightEnabled').checked, isTrue);
+        input(field('rowHeight'), '1,2');
+        key('Escape');
+        expect(view.state.doc.eq(original), isTrue);
+        open();
+        action('previousRow');
+        expect(current(), '3 de 3');
+        action('nextRow');
+        expect(current(), '1 de 3');
+        expect(history.undoDepth(view.state), depth);
+        if (automatic) {
+          action('rowHeightEnabled');
+          expect(field('rowHeight').disabled, isTrue);
+          expect((nativeHost.querySelector('[data-field="rowHeightRule"]')! as web.HTMLSelectElement).disabled, isTrue);
+          action('repeatHeader');
+          action('nextRow');
+          expect(word(0).containsKey('heightTwips'), isFalse);
+          expect(word(0)['tblHeader'], isTrue);
+          expect(field('repeatHeader').disabled, isTrue);
+          action('previousRow');
+          expect(field('rowHeightEnabled').checked, isFalse);
+          expect(field('rowHeight').value, '0');
+          action('nextRow');
+          input(field('rowHeight'), '-1');
+          action('nextRow');
+          expect(current(), '2 de 3');
+          expect(nativeHost.querySelector('[role="alert"]')!.textContent, contains('altura válida'));
+          expect(word(1)['heightTwips'], 850);
+          input(field('rowHeight'), '1.5');
+          action('rowHeightEnabled');
+          (nativeHost.querySelector('.dq-office-dialog-primary')! as web.HTMLElement).click();
+          expect(word(1).containsKey('heightTwips'), isFalse);
+        } else {
+          input(field('rowHeight'), '1,2');
+          action('nextRow');
+          expect(word(0)['heightTwips'], 680);
+          expect(double.parse(field('rowHeight').value), 1.5);
+          expect((nativeHost.querySelector('[data-field="rowHeightRule"]')! as web.HTMLSelectElement).value, 'Exatamente');
+          input(field('rowHeight'), '1,7');
+          action('nextRow');
+          expect(word(1)['heightTwips'], 964);
+          input(field('rowHeight'), '2.2');
+          key('Escape');
+          expect(word(2)['heightTwips'], 1134);
+          final map = OfficeTableMap.of(view.state.doc, 0);
+          expect((view.state.selection as CellSelection).cellPositions,
+              [map.cellCovering(2, 0)!.pos, map.cellCovering(2, 1)!.pos]);
+        }
+        final edited = view.state.doc;
+        expect(history.undoDepth(view.state), depth + 2);
+        editor.runCommand('undo');
+        expect(word(1)['heightTwips'], 850);
+        editor.runCommand('undo');
+        expect(view.state.doc.eq(original), isTrue);
+        editor.runCommand('redo');
+        editor.runCommand('redo');
+        expect(view.state.doc.eq(edited), isTrue);
+        final snapshot = OfficeDocxCodec(schema: schema).import(await editor.exportDocxAsync()).snapshot;
+        final restored = inHeader ? OfficeDocxCodec.regionOf(snapshot.headers, schema)! : PMNode.fromJSON(schema, snapshot.body);
+        for (var r = 0; r < 3; r++) {
+          final restoredWord = restored.child(0).child(r).attrs['word'] as Map;
+          for (final key in ['heightTwips', 'heightRule', 'tblHeader']) {
+            expect(key == 'tblHeader' ? restoredWord[key] == true : restoredWord[key],
+                key == 'tblHeader' ? word(r)[key] == true : word(r)[key]);
+          }
+        }
+      });
+    }
+  }
+
   test('document boundary shortcuts reveal the real tail and preserve selection anchor', () async {
     mount(paragraphs: 350, progressive: const OfficeProgressivePagination(initialPages: 1, pagesPerSlice: 1));
     nativeHost.style.height = '600px';
