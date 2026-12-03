@@ -3726,6 +3726,30 @@ Esta rodada trata o URI Transitional de WordprocessingML. Prefixos alternativos 
 
 Durante o teste manual, após enviar ControlOrMeta+End à superfície editável, o texto recebeu a digitação, mas a captura mostrou a área branca inferior da página. Ao reabrir e clicar no texto, ele voltou a ficar visível. É necessário reproduzir esse fluxo isoladamente e comparar o atalho nativo no macOS; o resultado da importação/exportação foi confirmado separadamente.
 
+## Rodada 125 — conferir visibilidade após atalhos de início/fim
+
+### UX-254 — salto após Command+End era provocado pelo refoco da automação — encerrado como não reproduzido com teclado nativo
+
+A observação da rodada 124 foi reproduzida usando `locator.press` sobre a superfície `contenteditable` inteira: o comando refocava a página e sua rolagem mudava antes da entrada da tecla. Na amostra de duas linhas, a rolagem passou de 0 para 116 px após End e para 324 px após a digitação, deixando o texto acima da área visível. Essa sequência não isolava o comportamento do teclado do usuário.
+
+Repeti a comparação usando entrada nativa, sem refocar um elemento a cada tecla. No Word, Command+End levou o cursor ao fim da segunda linha e a digitação permaneceu visível. No editor, a mesma sequência manteve `scrollTop=0`: o cursor ficou entre **301,39 e 318,39 px**, dentro do viewport de **161 a 688 px**. O texto foi inserido no fim correto. Portanto, esta evidência não justifica alterar a implementação de rolagem do editor.
+
+Também comparei Home e End sem modificadores. Em ambos, End levou ao fim da primeira linha e Home ao início da mesma linha. Letras inseridas nas extremidades confirmaram os destinos. A amostra do Word foi restaurada com Desfazer antes de fechar; o documento original do usuário não foi alterado. A aba temporária foi fechada.
+
+![Command+End seguido de digitação no Word](screenshots/ux-2026-12-02/word-fim-documento-cursor.png)
+
+![Refoco da automação deslocava a página — não representa entrada nativa](screenshots/ux-2026-12-02/editor-fim-documento-refoco-automacao.png)
+
+![Entrada nativa mantém texto e cursor visíveis no editor](screenshots/ux-2026-12-02/editor-fim-documento-teclado-nativo.png)
+
+### Regressões e limites
+
+Quatro novas regressões Chrome combinam Ctrl/Command+End, zoom de 100%/150% e três eventos consecutivos de digitação. Verificam a seleção no fim real, a ausência de rolagem quando o destino já está visível, o texto inserido e os limites do cursor dentro do viewport. Elas já passam antes de qualquer mudança de implementação, confirmando que esta rodada acrescenta cobertura e corrige a conclusão da investigação, sem alegar uma correção inexistente no produto.
+
+**266 testes Chrome passaram nesta rodada**, executados em série; análise do arquivo de testes sem problemas. Logs: `/tmp/dq125_browser.log` e `/tmp/dq125_analyze.log`. A implementação de produção não mudou. Os 1.186 testes VM aprovados na rodada 124 não foram repetidos; a cobertura acumulada passa a 1.452 testes distintos.
+
+A comparação nativa foi uma amostra curta de uma página. Os testes já existentes continuam cobrindo navegação em documento longo, paginação parcial, cabeçalho e caixa de texto. Isso não prova todos os atalhos ou todas as condições de rolagem do Word.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

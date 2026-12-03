@@ -4406,6 +4406,39 @@ void main() {
     expect(view.state.selection.head, 1);
   });
 
+  for (final zoom in [1.0, 1.5]) {
+    for (final mac in [false, true]) {
+      test('short document end and typing keep caret visible zoom=$zoom mac=$mac', () async {
+        mount(paragraphs: 2);
+        nativeHost.style.height = '600px';
+        editor.setZoom(zoom);
+        editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 3)));
+        editor.view.focus();
+        final canvas = nativeHost.querySelector('.dq-office-canvas')! as web.HTMLElement;
+        canvas.scrollTop = 0;
+        final before = canvas.scrollTop;
+        final event = web.KeyboardEvent('keydown', web.KeyboardEventInit(key: 'End',
+            ctrlKey: !mac, metaKey: mac, bubbles: true, cancelable: true));
+        web.document.activeElement!.dispatchEvent(event);
+        expect(event.defaultPrevented, isTrue);
+        expect(editor.state.selection.head, Selection.atEnd(editor.state.doc).head);
+        expect(canvas.scrollTop, before, reason: 'visible caret must not move the viewport');
+        for (var i = 0; i < 3; i++) {
+          web.document.activeElement!.dispatchEvent(web.InputEvent('beforeinput',
+              web.InputEventInit(bubbles: true, cancelable: true, inputType: 'insertText', data: '!')));
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          final position = const OfficeDomPositionMap().domPositionFor(editor.view.host, editor.state.selection.head)!;
+          final bounds = adapter.getRangeBounds(position.node, position.offset, position.node, position.offset)!;
+          final viewport = canvas.getBoundingClientRect();
+          expect((bounds['top'] as num).toDouble(), greaterThanOrEqualTo(viewport.top));
+          expect((bounds['bottom'] as num).toDouble(), lessThanOrEqualTo(viewport.bottom));
+          expect(canvas.scrollTop, before, reason: 'typing must not focus-scroll the whole page');
+        }
+        expect(editor.state.doc.textContent, endsWith('!!!'));
+      });
+    }
+  }
+
   test('document boundary shortcuts reveal the real tail and preserve selection anchor', () async {
     mount(paragraphs: 350, progressive: const OfficeProgressivePagination(initialPages: 1, pagesPerSlice: 1));
     nativeHost.style.height = '600px';
