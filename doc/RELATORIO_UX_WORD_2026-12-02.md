@@ -1437,6 +1437,43 @@ No Word nativo, aplicar realce amarelo e clicar em Limpar Formatação mantém o
 
 Ainda requerem comparação adicional: seleções que começam/terminam parcialmente em vários parágrafos, listas multinível, estilos de caractere complexos e efeitos herdados que o catálogo ainda não representa. A distinção entre propriedade herdada e formatação direta de valor idêntico continua limitada pelo achatamento feito na importação. A galeria de estilos comprimida em janelas estreitas também continua pendente. Os testes manuais desta rodada usaram uma aba separada; o documento do usuário na aba original foi preservado.
 
+
+## Rodada 48 — Ribbon clássica responsiva (03/12/2026)
+
+### Referência examinada
+
+As capturas do Word Online fornecidas pelo usuário mostram a sequência: reduzir rótulos da área de transferência, reorganizar Fonte em três linhas, recolher Parágrafo e Fonte em botões e manter um cartão de estilo inteiro. Abaixo da largura mínima dos grupos, setas laterais percorrem a faixa, sem barra de rolagem visível. Abas excedentes ficam em um menu.
+
+O exemplo salvo em `resources/word.example` foi consultado. O arquivo `appchrome.min.js` contém os controles `LeftPaddle`, `RightPaddle` e contêineres dos grupos. A implementação do editor foi feita no código próprio; nenhum script do Word foi incorporado. A tentativa de acessar o link do documento pelo navegador integrado chegou à tela de entrada da Microsoft, portanto a comparação desta rodada se baseia nas capturas e no exemplo salvo, não em uma sessão autenticada do Word Online.
+
+### UX-122 — galeria ilegível e comandos cortados em janela estreita: corrigido
+
+A faixa mede a largura do contêiner do editor. A galeria preserva cartões inteiros de 92 px, com espaço reservado para as setas; o avanço da galeria também usa passos inteiros. Área de Transferência perde os rótulos menores quando necessário; Fonte passa a três linhas e os grupos Parágrafo/Fonte se recolhem progressivamente. Edição organiza os três comandos verticalmente.
+
+Os grupos recolhidos abrem os controles existentes em um painel do overlay, preservando eventos, estado e seleção. Fechar o painel ou ampliar a janela devolve os controles ao grupo original. Campos editáveis aceitam foco; botões continuam preservando a seleção do documento. Os botões e painéis usam os ícones já existentes no editor.
+
+### UX-123 — comandos e guias inacessíveis abaixo da largura mínima: corrigido
+
+Setas à esquerda/direita percorrem os grupos quando a faixa compactada ainda excede a janela. A barra de rolagem da faixa fica oculta. Essa navegação também atende as demais abas, inclusive contextuais. O menu “Mais guias” permite acessar as abas excedentes e mantém visível a guia ativa.
+
+### Testes de experiência e evidências
+
+Teste manual em aba separada com larguras de 1.400, 1.000, 800, 600 e 420 px: compactação, expansão, abertura do painel Fonte, rolagem lateral e acesso aos comandos à direita. No texto `Teste de faixa responsiva`, apliquei negrito, tamanho 18 pt e realce verde pelo painel Fonte. A inspeção do DOM confirmou o mesmo texto em negrito, 24 px (18 pt) e fundo `#00ff00`. A aba original do usuário não foi recarregada. A largura temporária do navegador foi restaurada e a aba de teste fechada.
+
+![Faixa expandida](screenshots/ux-2026-12-02/ribbon-responsiva-1400.png)
+
+![Fonte em três linhas e Parágrafo recolhido](screenshots/ux-2026-12-02/ribbon-responsiva-800.png)
+
+![Painel Fonte em janela estreita](screenshots/ux-2026-12-02/ribbon-responsiva-fonte.png)
+
+![Rolagem por setas em 420 px](screenshots/ux-2026-12-02/ribbon-responsiva-420.png)
+
+### Validação e pendências
+
+**797 testes passaram: 670 VM e 127 Chrome.** As novas regressões verificam cartões inteiros de 1.500 até 420 px e de volta, grupos recolhidos, setas de rolagem, menu de guias, preservação da seleção, negrito, tamanho digitado, paleta aninhada e restauração dos controles após ampliar a janela. `dart analyze lib test example/office_editor`: sem problemas. Verificação de ícones: 129 classes válidas. Logs: `/tmp/dq48_units.log`, `/tmp/dq48_browser.log`, `/tmp/dq48_analyze.log`.
+
+Esta rodada corrige a adaptação da faixa clássica; não implementa ainda as opções “Single Line Ribbon”, “Show tabs only” e “Adjust automatically” mostradas no menu do Word Online. Grupos de outras abas têm acesso por setas, mas ainda não reproduzem todas as etapas específicas de compactação do Word. A matriz completa de recursos e fidelidade permanece pendente; esta validação não certifica paridade integral.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

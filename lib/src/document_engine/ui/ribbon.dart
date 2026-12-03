@@ -9,6 +9,7 @@ library;
 import '../../platform/dom.dart';
 import '../office/run_formatting.dart';
 import 'controller.dart';
+import 'menu.dart';
 import 'ribbon_actions.dart' as actions;
 import 'table_ops.dart' as table_ops;
 import 'tabs/file_tab.dart';
@@ -134,6 +135,14 @@ class OfficeRibbon {
   final List<void Function()> _refreshHooks = [];
   DomElement? _styleSelect;
   DomElement? _body;
+  DomElement? _viewport;
+  DomElement? _leftPaddle;
+  DomElement? _rightPaddle;
+  DomElement? _tabOverflow;
+  DomElement? _tabBar;
+  int _layoutWidth = -1;
+  String _tabLayoutKey = '';
+  final List<DomElement> _groups = [];
 
   /// A aba em exibição — para [rebuildActiveTab] refazer a MESMA aba quando
   /// o catálogo de estilos muda por fora de uma transação.
@@ -153,6 +162,7 @@ class OfficeRibbon {
     final ribbon = kit.el('div', 'dq-office-ribbon');
 
     final tabs = kit.el('div', 'dq-office-ribbon-tabs');
+    _tabBar = tabs;
     for (final (key, label) in const [
       ('file', 'Arquivo'),
       ('home', 'Página Inicial'),
@@ -179,10 +189,33 @@ class OfficeRibbon {
       tab.addEventListener('click', (_) => showTab(key));
       tabs.append(tab);
     }
+    _tabOverflow = kit.button('⌄', 'Mais guias', () {
+      openMenu(controller, 'ribbon:tabs', _tabOverflow!, [
+        for (final entry in _tabs.entries)
+          if (!entry.value.classes.contains('dq-office-ribbon-tab-hidden'))
+            OfficeMenuEntry(
+                label: entry.value.textContent ?? entry.key,
+                checked: entry.key == _activeTabKey,
+                onSelect: () => showTab(entry.key)),
+      ]);
+    }, extraClass: 'dq-office-ribbon-tab-overflow');
+    tabs.append(_tabOverflow!);
     ribbon.append(tabs);
 
     _body = kit.el('div', 'dq-office-ribbon-content');
-    ribbon.append(_body!);
+    final viewport = kit.el('div', 'dq-office-ribbon-viewport');
+    _viewport = viewport;
+    viewport.append(_body!);
+    _leftPaddle = kit.button(
+        '‹', 'Rolar faixa para a esquerda', () => _scrollRibbon(-1),
+        extraClass: 'dq-office-ribbon-paddle dq-office-ribbon-paddle-left');
+    _rightPaddle = kit.button(
+        '›', 'Rolar faixa para a direita', () => _scrollRibbon(1),
+        extraClass: 'dq-office-ribbon-paddle dq-office-ribbon-paddle-right');
+    viewport.append(_leftPaddle!);
+    viewport.append(_rightPaddle!);
+    _body!.addEventListener('scroll', (_) => _updatePaddles());
+    ribbon.append(viewport);
     showTab('home');
     return ribbon;
   }
@@ -225,7 +258,10 @@ class OfficeRibbon {
         tab.classes.remove('dq-office-ribbon-tab-active');
       }
     });
+    controller.overlay.closeGroup('ribbon:group');
     kit.clear(body);
+    _groups.clear();
+    _layoutWidth = -1;
     // A aba anterior foi descartada: qualquer popup ancorado nela (paleta,
     // lista de fontes) perdeu o âncora e não pode continuar aberto.
     controller.overlay.closeAll();
@@ -253,9 +289,126 @@ class OfficeRibbon {
       _ => buildHomeTab(context),
     };
     for (final group in groups) {
+      _groups.add(group);
       body.append(group);
+      final label = group.getAttribute('data-group-label');
+      if (label == 'Fonte' || label == 'Parágrafo') {
+        final rows = group.querySelector('.dq-office-ribbon-rows')!;
+        late final DomElement trigger;
+        trigger = kit.button(label!, 'Expandir $label', () {
+          final wasOpen = trigger.getAttribute('aria-expanded') == 'true';
+          controller.overlay.closeGroup('ribbon:group');
+          if (wasOpen) return;
+          final panel = kit.el('div', 'dq-office-ribbon-group-panel');
+          panel.setAttribute('aria-label', label);
+          panel.append(rows);
+          trigger.setAttribute('aria-expanded', 'true');
+          controller.overlay.open('ribbon:group', panel,
+              anchor: trigger, allowInputFocus: true, onClose: () {
+            group.append(rows);
+            trigger.setAttribute('aria-expanded', 'false');
+          });
+        },
+            icon: label == 'Fonte' ? 'fontcolor' : 'align-left',
+            extraClass:
+                'dq-office-btn-big dq-office-btn-labeled dq-office-ribbon-group-trigger');
+        trigger.setAttribute('aria-haspopup', 'true');
+        trigger.setAttribute('aria-expanded', 'false');
+        group.append(trigger);
+      }
     }
     refreshState();
+    refreshLayout();
+  }
+
+  /// Compacta grupos antes de habilitar as setas. Mede o contêiner do
+  /// editor, inclusive quando ele ocupa apenas parte da janela.
+  void refreshLayout() {
+    final viewport = _viewport;
+    final body = _body;
+    if (viewport == null || body == null) return;
+    final width = viewport.clientWidth;
+    if (width <= 0) return;
+    _refreshTabs(width);
+    if (_layoutWidth == width) return;
+    _layoutWidth = width;
+    controller.overlay.closeGroup('ribbon:group');
+    body.classes.remove('dq-office-ribbon-clipboard-compact');
+    body.classes.remove('dq-office-ribbon-font-compact');
+    DomElement? gallery;
+    for (final group in _groups) {
+      group.classes.remove('dq-office-ribbon-group-collapsed');
+      if (group.getAttribute('data-group-label') == 'Estilos') {
+        gallery = group;
+        // Cartão 92 + navegação 20 + gap 2 + padding/borda 19.
+        gallery.setAttribute('style', 'width:133px;');
+      }
+    }
+    int used() => _groups.fold(14, (sum, group) => sum + group.offsetWidth);
+    if (used() > width) body.classes.add('dq-office-ribbon-clipboard-compact');
+    if (used() > width) body.classes.add('dq-office-ribbon-font-compact');
+    for (final label in ['Parágrafo', 'Fonte']) {
+      if (used() <= width) break;
+      for (final group in _groups) {
+        if (group.getAttribute('data-group-label') == label) {
+          group.classes.add('dq-office-ribbon-group-collapsed');
+        }
+      }
+    }
+    if (gallery != null) {
+      final extraCards = ((width - used()) / 94).floor().clamp(0, 20);
+      gallery.setAttribute('style', 'width:${133 + extraCards * 94}px;');
+    }
+    body.scrollLeft = 0;
+    _updatePaddles();
+  }
+
+  void _scrollRibbon(int direction) {
+    final body = _body!;
+    controller.overlay.closeTransient();
+    body.scrollBy(
+        direction * (body.clientWidth - 64).clamp(100, 600).toDouble(), 0);
+    _updatePaddles();
+  }
+
+  void _updatePaddles() {
+    final body = _body!;
+    final total = _groups.fold(14, (sum, group) => sum + group.offsetWidth);
+    _leftPaddle?.setAttribute(
+        'style', body.scrollLeft > 0 ? '' : 'display:none;');
+    _rightPaddle?.setAttribute('style',
+        body.scrollLeft + body.clientWidth < total - 1 ? '' : 'display:none;');
+  }
+
+  void _refreshTabs(int width) {
+    final bar = _tabBar;
+    if (bar == null) return;
+    final key = '$width:$_activeTabKey:' +
+        _tabs.entries
+            .where((entry) =>
+                !entry.value.classes.contains('dq-office-ribbon-tab-hidden'))
+            .map((entry) => '${entry.key}:${entry.value.textContent}')
+            .join('|');
+    if (_tabLayoutKey == key) return;
+    _tabLayoutKey = key;
+    var used = 48;
+    var overflow = false;
+    // A guia ativa continua visível; o menu dá acesso a todas as guias.
+    for (final tab in _tabs.values) {
+      tab.classes.remove('dq-office-ribbon-tab-overflowed');
+    }
+    final active = _tabs[_activeTabKey];
+    used += active?.offsetWidth ?? 0;
+    for (final tab in _tabs.values) {
+      if (tab == active || tab.classes.contains('dq-office-ribbon-tab-hidden'))
+        continue;
+      used += tab.offsetWidth;
+      if (used > width) {
+        tab.classes.add('dq-office-ribbon-tab-overflowed');
+        overflow = true;
+      }
+    }
+    _tabOverflow?.setAttribute('style', overflow ? '' : 'display:none;');
   }
 
   /// A shell é CONTEXTUAL: as duas abas de tabela existem enquanto a

@@ -189,16 +189,17 @@ List<DomElement> buildHomeTab(RibbonContext ctx) {
       kit.row(buildStyleGallery(ctx)),
     ]),
     kit.group('Edição', [
-      kit.row([
-        kit.button('Selecionar Tudo', 'Selecionar Tudo (Ctrl+A)',
-            () => c.runCommand('selectAll')),
-        kit.button('🔍', 'Localizar (Ctrl+F)',
+      kit.row([_column(kit, [
+        kit.button('Localizar', 'Localizar (Ctrl+F)',
             () => officeFindPanel(c).open(withReplace: false),
-            icon: 'search'),
-        kit.button('⇄', 'Substituir (Ctrl+H)',
+            extraClass: 'dq-office-btn-labeled dq-office-btn-small', icon: 'search'),
+        kit.button('Substituir', 'Substituir (Ctrl+H)',
             () => officeFindPanel(c).open(withReplace: true),
-            icon: 'replace'),
-      ]),
+            extraClass: 'dq-office-btn-labeled dq-office-btn-small', icon: 'replace'),
+        kit.button('Selecionar Tudo', 'Selecionar Tudo (Ctrl+A)',
+            () => c.runCommand('selectAll'),
+            extraClass: 'dq-office-btn-small'),
+      ])]),
     ]),
   ];
 }
@@ -865,7 +866,8 @@ DomElement _styleGalleryViewport(RibbonContext ctx) {
   // Uma "página" é a largura visível da trilha — o mesmo passo do ▲/▼ do
   // Word, que anda uma fileira inteira e não um cartão.
   void step(int direction) {
-    final page = track.clientWidth > 0 ? track.clientWidth.toDouble() : 300.0;
+    final page = track.clientWidth > 0
+        ? ((track.clientWidth + 2) ~/ 94).clamp(1, 20) * 94.0 : 282.0;
     track.scrollBy(direction * page, 0);
   }
 

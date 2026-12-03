@@ -133,10 +133,7 @@
 }
 
 /* ribbon: grupos de duas linhas, rotulo embaixo (padrao Word) */
-/* A faixa NUNCA rola horizontalmente: no Word ela é do tamanho da janela e
-   quem tem conteúdo demais (a galeria de estilos) encolhe e rola por dentro.
-   `overflow-x:auto` aqui produzia a barra que atravessava a ribbon inteira
-   num DOCX com 30 estilos qFormat. */
+/* Os grupos se adaptam à largura; abaixo do mínimo, setas percorrem a faixa. */
 .dq-office-ribbon-content {
   display: flex;
   align-items: stretch;
@@ -2163,3 +2160,47 @@ button.dq-office-zoom-label { border: 0; background: transparent; font: inherit;
 .dq-office-objframe-editing { border-style: dashed; }
 /* A moldura com alças é compartilhada entre seleção e edição interna. */
 .dq-office-tb-frame { border: 0; }
+
+/* Classic ribbon: compact groups first; paddles retain access below their
+   minimum width, as in Word Online. Never shrink a style card to a fragment. */
+.dq-office-ribbon-viewport { position: relative; min-width: 0; }
+.dq-office-ribbon-content { overflow-x: auto; scrollbar-width: none; }
+.dq-office-ribbon-content::-webkit-scrollbar { display: none; }
+.dq-office-ribbon-group[data-group-label='Estilos'] { flex: 0 0 auto; min-width: 133px; }
+.dq-office-ribbon-paddle {
+  position: absolute; top: 6px; bottom: 16px; height: auto; width: 24px;
+  min-width: 24px; padding: 0; background: #fff; border: 1px solid #d5d5d5;
+  z-index: 2; font-size: 24px;
+}
+.dq-office-ribbon-paddle-left { left: 0; }
+.dq-office-ribbon-paddle-right { right: 0; }
+.dq-office-ribbon-group-trigger { display: none; }
+.dq-office-ribbon-group-collapsed { width: 76px; }
+.dq-office-ribbon-group-collapsed > .dq-office-ribbon-rows { display: none; }
+.dq-office-ribbon-group-collapsed > .dq-office-ribbon-group-trigger {
+  display: flex; width: 100%; height: 68px; padding: 3px 0; font-size: 11px;
+}
+.dq-office-ribbon-group-trigger::after { content: '⌄'; font-size: 12px; }
+.dq-office-ribbon-group-collapsed::after { content: none; }
+.dq-office-ribbon-group-panel { padding: 5px; width: max-content; max-width: 100%; }
+.dq-office-ribbon-group-panel .dq-office-ribbon-rows { height: auto; min-height: 68px; }
+.dq-office-ribbon-clipboard-compact [data-group-label='Área de Transferência'] .dq-office-btn-small .dq-office-btn-text { display: none; }
+.dq-office-ribbon-clipboard-compact [data-group-label='Área de Transferência'] { width: 90px; }
+.dq-office-ribbon-clipboard-compact [data-group-label='Área de Transferência'] .dq-office-btn-small { min-width: 24px; padding: 0 3px; }
+.dq-office-ribbon-font-compact [data-group-label='Fonte']:not(.dq-office-ribbon-group-collapsed) .dq-office-ribbon-rows {
+  display: grid; grid-template-columns: repeat(8, 27px); grid-template-rows: repeat(3, 22px); gap: 2px;
+}
+.dq-office-ribbon-font-compact [data-group-label='Fonte']:not(.dq-office-ribbon-group-collapsed) .dq-office-ribbon-row { display: contents; }
+.dq-office-ribbon-font-compact [data-group-label='Fonte']:not(.dq-office-ribbon-group-collapsed) .dq-office-combo:first-child { grid-column: span 5; }
+.dq-office-ribbon-font-compact [data-group-label='Fonte']:not(.dq-office-ribbon-group-collapsed) .dq-office-combo:nth-child(2) { grid-column: span 3; }
+.dq-office-ribbon-font-compact [data-group-label='Fonte']:not(.dq-office-ribbon-group-collapsed) .dq-office-combo-input { width: 100%; }
+.dq-office-ribbon-font-compact [data-group-label='Fonte']:not(.dq-office-ribbon-group-collapsed) .dq-office-btn { min-width: 0; width: 100%; height: 22px; padding: 0 2px; }
+.dq-office-ribbon-font-compact [data-group-label='Fonte']:not(.dq-office-ribbon-group-collapsed) .dq-office-combo { height: 22px; min-width: 0; }
+.dq-office-ribbon-font-compact [data-group-label='Fonte']:not(.dq-office-ribbon-group-collapsed) .dq-office-colorwrap { grid-column: span 2; }
+.dq-office-ribbon-tabs { overflow: hidden; flex-shrink: 0; }
+.dq-office-ribbon-tab { flex: 0 0 auto; }
+.dq-office-ribbon-tab-overflowed { display: none; }
+.dq-office-ribbon-tab-overflow { margin-left: auto; flex: 0 0 30px; }
+
+.dq-office-ribbon-clipboard-compact [data-group-label='Área de Transferência'] .dq-office-btn-small { width: 24px; }
+.dq-office-ribbon-group[data-group-label='Edição'] .dq-office-btn-small { width: 108px; white-space: nowrap; text-align: left; }

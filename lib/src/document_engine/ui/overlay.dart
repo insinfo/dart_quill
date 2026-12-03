@@ -42,7 +42,7 @@ enum OfficePopupPlacement {
 /// (o normal é deixar o host fechar).
 class OfficePopupHandle {
   OfficePopupHandle._(this.group, this.element, this._host,
-      {this.persistent = false});
+      {this.persistent = false, this.onClose});
 
   /// Popups do MESMO grupo se excluem: abrir um fecha o outro, como as
   /// galerias da ribbon do Word.
@@ -57,6 +57,7 @@ class OfficePopupHandle {
   /// ele quem manda o documento rolar até a ocorrência; fechá-lo no
   /// resultado do próprio comando seria absurdo.
   final bool persistent;
+  final void Function()? onClose;
 
   final OfficeOverlay _host;
 
@@ -110,6 +111,8 @@ class OfficeOverlay {
     num? y,
     String? extraClass,
     bool persistent = false,
+    void Function()? onClose,
+    bool allowInputFocus = false,
   }) {
     closeGroup(group);
     final layer = _layer;
@@ -118,12 +121,21 @@ class OfficeOverlay {
     popup.setAttribute('data-popup-group', group);
     // A regra que mantém o caret: interagir com o popup nunca tira o foco do
     // documento, então o comando age na seleção que o usuário está vendo.
-    popup.addEventListener('pointerdown', (event) => event.preventDefault());
+    popup.addEventListener('pointerdown', (event) {
+      final target = event.target;
+      if (allowInputFocus &&
+          target is DomElement &&
+          ['INPUT', 'SELECT', 'TEXTAREA']
+              .contains(target.tagName.toUpperCase())) {
+        return;
+      }
+      event.preventDefault();
+    });
     popup.append(content);
     layer?.append(popup);
 
-    final handle =
-        OfficePopupHandle._(group, popup, this, persistent: persistent);
+    final handle = OfficePopupHandle._(group, popup, this,
+        persistent: persistent, onClose: onClose);
     _open.add(handle);
     _anchors[handle] = anchor;
     _position(popup, anchor, placement, x, y);
@@ -143,6 +155,7 @@ class OfficeOverlay {
   void close(OfficePopupHandle handle) {
     if (!_open.remove(handle)) return;
     _anchors.remove(handle);
+    handle.onClose?.call();
     handle.element.remove();
   }
 

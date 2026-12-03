@@ -1336,6 +1336,7 @@ class OfficeWordEditor implements OfficeWordController {
             .observeElementResize(element, () {
           if (_disposed || !_viewReady) return;
           officeViewPreferences(this).refreshLayout();
+          _ribbon?.refreshLayout();
           _headerFooter.reposition();
           _textBox.reposition();
           _restoreRegionAfterPagination();
@@ -1834,6 +1835,7 @@ class OfficeWordEditor implements OfficeWordController {
     _statusBar?.update();
     _ribbon?.refreshState();
     _ribbon?.refreshContextual();
+    _ribbon?.refreshLayout();
     _quickbar?.refreshState();
     _objectAdorner.refresh();
     _tableAdorner.refresh();

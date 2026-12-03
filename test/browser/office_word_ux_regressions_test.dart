@@ -110,6 +110,70 @@ void main() {
     ])));
   }
 
+  test('ribbon responsive keeps whole style cards and exposes overflow controls', () async {
+    mount(paragraphs: 1);
+    for (final width in [1500, 1000, 800, 600, 420, 1500]) {
+      nativeHost.style.width = '${width}px';
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      final track = nativeHost.querySelector('.dq-office-stylegallery-track')!;
+      final card = track.firstElementChild!;
+      expect(track.clientWidth, greaterThanOrEqualTo(card.getBoundingClientRect().width), reason: '$width');
+      final content = nativeHost.querySelector('.dq-office-ribbon-content')!;
+      expect(content.clientWidth, lessThanOrEqualTo(width));
+      final collapsed = nativeHost.querySelectorAll('.dq-office-ribbon-group-collapsed').length;
+      if (width <= 600) expect(collapsed, 2);
+      if (width == 1500) expect(collapsed, 0);
+      if (width == 420) {
+        final right = nativeHost.querySelector('.dq-office-ribbon-paddle-right')! as web.HTMLElement;
+        expect(right.getBoundingClientRect().width, greaterThan(0));
+        right.click();
+        expect(content.scrollLeft, greaterThan(0));
+        final left = nativeHost.querySelector('.dq-office-ribbon-paddle-left')! as web.HTMLElement;
+        expect(left.getBoundingClientRect().width, greaterThan(0));
+        left.click();
+        expect(content.scrollLeft, 0);
+        (nativeHost.querySelector('[title="Mais guias"]')! as web.HTMLElement).click();
+        final view = [for (var n = 0; n < nativeHost.querySelectorAll('.dq-office-menu-item').length; n++) nativeHost.querySelectorAll('.dq-office-menu-item').item(n)]
+            .whereType<web.HTMLElement>().firstWhere((e) => e.textContent!.contains('Exibir'));
+        view.click();
+        expect(nativeHost.querySelector('.dq-office-ribbon-tab-active')!.textContent, 'Exibir');
+        ([for (var n = 0; n < nativeHost.querySelectorAll('.dq-office-ribbon-tab').length; n++) nativeHost.querySelectorAll('.dq-office-ribbon-tab').item(n)]
+            .whereType<web.HTMLElement>().firstWhere((e) => e.textContent == 'Página Inicial')).click();
+      }
+    }
+  });
+
+  test('collapsed font panel preserves selection, nested palette and restores controls', () async {
+    mount(paragraphs: 1);
+    nativeHost.style.width = '550px';
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 1, 5)));
+    final font = nativeHost.querySelector('[title="Expandir Fonte"]')! as web.HTMLElement;
+    font.click();
+    final panel = nativeHost.querySelector('.dq-office-ribbon-group-panel')!;
+    (panel.querySelector('[title="Negrito (Ctrl+B)"]')! as web.HTMLElement).click();
+    expect(editor.state.doc.firstChild!.firstChild!.marks.any((m) => m.type.name == 'bold'), isTrue);
+    final size = panel.querySelector('.dq-office-font-size')! as web.HTMLInputElement;
+    final pointer = web.PointerEvent('pointerdown', web.PointerEventInit(bubbles: true, cancelable: true));
+    size.dispatchEvent(pointer);
+    expect(pointer.defaultPrevented, isFalse);
+    size.value = '18';
+    size.dispatchEvent(web.Event('change', web.EventInit(bubbles: true)));
+    expect(editor.state.doc.firstChild!.firstChild!.marks.firstWhere((m) => m.type.name == 'size').attrs['value'], '18pt');
+    (panel.querySelector('[title="Opções de Cor do Realce do Texto"]')! as web.HTMLElement).click();
+    final swatch = nativeHost.querySelector('[data-popup-group="palette:background"] button[title="#00ff00"]')! as web.HTMLElement;
+    swatch.dispatchEvent(web.PointerEvent('pointerdown', web.PointerEventInit(bubbles: true)));
+    swatch.click();
+    expect(editor.state.doc.firstChild!.firstChild!.marks.firstWhere((m) => m.type.name == 'background').attrs['value'], '#00ff00');
+    nativeHost.style.width = '1500px';
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(nativeHost.querySelectorAll('.dq-office-ribbon-group-panel').length, 0);
+    expect(nativeHost.querySelectorAll('.dq-office-font-size').length, 1);
+    final restored = nativeHost.querySelector('.dq-office-font-size')! as web.HTMLInputElement;
+    expect(restored.getBoundingClientRect().width, greaterThan(0));
+    expect(restored.value, '18');
+  });
+
   test('sumário SDT importado projeta entradas e atualiza pelo diálogo', () async {
     mount();
     final codec = OfficeDocxCodec(schema: schema);
