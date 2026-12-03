@@ -629,6 +629,81 @@ void main() {
     expect(firstStyle().fontSize, '24px');
   });
 
+  test('galeria de tabela aplica definição completa e acompanha desfazer e DOCX', () async {
+    mount(); nativeHost.style.width='1400px';
+    final codec=OfficeDocxCodec(schema:schema); final bytes=conditionalTableTextFixture(); final imported=codec.import(bytes);
+    editor.openDocument(PMNode.fromJSON(schema,imported.snapshot.body),sourceDocxBytes:bytes,sourceMap:imported.snapshot.sourceMap,styleCatalog:imported.styleCatalog);
+    editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc,4)));
+    web.HTMLElement card(String id)=>nativeHost.querySelector('[data-table-style-id="$id"]')! as web.HTMLElement;
+    expect(card('ConditionalExample').getAttribute('aria-pressed'),'true');
+    card('ConditionalBase').click();
+    expect(card('ConditionalBase').getAttribute('aria-pressed'),'true');
+    final cells=nativeHost.querySelectorAll('.dq-office-table-cell');
+    web.Element cell(int n)=>cells.item(n)! as web.Element;
+    expect(web.window.getComputedStyle(cell(1)).backgroundColor,'rgb(217, 226, 243)');
+    expect(web.window.getComputedStyle(cell(11)).backgroundColor,'rgb(255, 255, 0)');
+    expect(web.window.getComputedStyle(cell(0).querySelector('.dq-office-run')!).fontSize,'18.67px');
+    expect(web.window.getComputedStyle(cell(1).querySelector('.dq-office-run')!).fontFamily,contains('Arial'));
+    expect(web.window.getComputedStyle(cell(1).querySelector('.dq-office-run')!).fontStyle,'italic');
+    editor.runCommand('undo'); expect(card('ConditionalExample').getAttribute('aria-pressed'),'true');
+    editor.runCommand('redo'); expect(card('ConditionalBase').getAttribute('aria-pressed'),'true');
+    final saved=await editor.exportDocxAsync(); final reopened=codec.import(saved);
+    editor.openDocument(PMNode.fromJSON(schema,reopened.snapshot.body),sourceDocxBytes:saved,sourceMap:reopened.snapshot.sourceMap,styleCatalog:reopened.styleCatalog);
+    editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc,4)));
+    expect(card('ConditionalBase').getAttribute('aria-pressed'),'true');
+    expect(nativeHost.querySelectorAll('[data-table-style-id]').length,2);
+  });
+
+  for(final box in [false,true]) {
+    test('galeria de tabela atua no ${box ? 'texto da caixa' : 'cabeçalho'}', () {
+      mount(); nativeHost.style.width='1400px';
+      final imported=OfficeDocxCodec(schema:schema).import(conditionalTableTextFixture());
+      final content=PMNode.fromJSON(schema,imported.snapshot.body);
+      editor.openDocument(content,styleCatalog:imported.styleCatalog);
+      final before=editor.state.doc;
+      if(box) { insertTextBox(editor); } else { editor.headerFooter.enter(header:true,pageIndex:0); }
+      final bodyAfterOpening=editor.state.doc;
+      final view=editor.activeView;
+      view.dispatch(view.state.tr..replaceWith(0,view.state.doc.content.size,content.content));
+      view.dispatch(view.state.tr..setSelection(TextSelection.create(view.state.doc,4)));
+      (nativeHost.querySelector('[data-table-style-id="ConditionalBase"]')! as web.HTMLElement).click();
+      expect(view.state.doc.firstChild!.attrs['word']['styleId'],'ConditionalBase');
+      expect(view.state.doc.firstChild!.firstChild!.firstChild!.firstChild!.attrs['style']['sizePt'],14);
+      expect(editor.state.doc.eq(bodyAfterOpening),true);
+      expect(before.firstChild!.attrs['word']['styleId'],'ConditionalExample');
+    });
+  }
+
+  test('galeria de tabela recolhe sem cortar cartões e permite teclado no painel', () async {
+    mount();
+    final imported=OfficeDocxCodec(schema:schema).import(conditionalTableTextFixture());
+    editor.openDocument(PMNode.fromJSON(schema,imported.snapshot.body),styleCatalog:imported.styleCatalog);
+    editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc,4)));
+    for(final single in [false,true]) {
+      nativeHost.style.width=single ? '1400px' : '560px';
+      if(single) ribbonOption('Faixa de uma linha');
+      await Future<void>.delayed(const Duration(milliseconds:80));
+      final trigger=nativeHost.querySelector('[title="Expandir Estilos de Tabela"]')! as web.HTMLElement;
+      expect(trigger.getBoundingClientRect().height,greaterThan(0)); trigger.click();
+      final group=nativeHost.querySelector('.dq-office-ribbon-group-panel')!;
+      final card=group.querySelector('[data-table-style-id="ConditionalBase"]')! as web.HTMLElement;
+      expect(card.getBoundingClientRect().width,greaterThanOrEqualTo(70));
+      (group.querySelector('[title="Mais estilos de tabela"]')! as web.HTMLElement).click();
+      final panel=nativeHost.querySelector('.dq-office-table-gallery-panel')!;
+      expect(panel.querySelectorAll('button').length,2);
+      expect(panel.contains(web.document.activeElement),true);
+      expect(key('Escape').defaultPrevented,true);
+      expect(nativeHost.querySelector('.dq-office-table-gallery-panel'),isNull);
+      expect((web.document.activeElement as web.Element).getAttribute('title'),'Mais estilos de tabela');
+      expect(key('Escape').defaultPrevented,true);
+      expect(web.document.activeElement,trigger);
+      trigger.click();
+      (nativeHost.querySelector('.dq-office-ribbon-group-panel [data-table-style-id="ConditionalBase"]')! as web.HTMLElement).click();
+      expect(editor.state.doc.firstChild!.attrs['word']['styleId'],'ConditionalBase');
+      expect(nativeHost.querySelector('.dq-office-ribbon-group-panel'),isNull);
+    }
+  });
+
   test('opções de estilo da tabela atualizam aparência, histórico e DOCX', () async {
     mount();
     nativeHost.style.width = '1400px';

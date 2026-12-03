@@ -9,6 +9,7 @@ import '../history/history.dart' show closeHistory;
 
 import '../model/index.dart';
 import '../office/table_style.dart';
+import '../office/style_catalog.dart';
 import '../state/index.dart';
 import 'table_map.dart';
 import 'table_cell_split.dart';
@@ -1361,6 +1362,26 @@ Map<String, dynamic> _cellAttrsWithWidth(PMNode cell, int widthTwips) {
 Map<String, dynamic> _mapOf(Object? value) => value is Map
     ? Map<String, dynamic>.from(value.cast<String, dynamic>())
     : <String, dynamic>{};
+
+/// Switch the table's style identity; retain direct cell/run properties and
+/// appearance flags. The typography plugin reprojects inherited text in undo.
+bool setTableStyle(EditorState state, void Function(Transaction) dispatch,
+    OfficeStyleCatalog catalog, String id) {
+  final presentation = catalog.tablePresentation(id);
+  final map = OfficeTableMap.at(state.doc, state.selection.from);
+  if (map == null || presentation == null) return false;
+  final word = _mapOf(map.table.attrs['word']);
+  if (word['styleId'] == id && compareDeep(word['stylePresentation'], presentation)) return false;
+  final tr = closeHistory(state.tr)..setNodeAttribute(map.tablePos, 'word', {
+    ...word,
+    'styleId': id,
+    'stylePresentation': presentation,
+    'textStyleContext': word['textStyleContext'] ?? catalog.tableTextContext,
+  });
+  _preserveCellSelection(state, tr);
+  dispatch(tr);
+  return true;
+}
 
 /// Apply a table-wide appearance option without changing direct cell/row
 /// formatting or the print-header setting. One toggle is one undo event.

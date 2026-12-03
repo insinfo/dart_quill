@@ -162,8 +162,11 @@ class OfficeTableStyle {
       }
     }
 
+    final styledFirstRow = look['firstRow']! && regions?['firstRow'] is Map;
+    final styledLastRow = look['lastRow']! && regions?['lastRow'] is Map;
     if (!look['noHBand']!) {
-      band('Horz', row - (look['firstRow']! ? 1 : 0), firstRow || lastRow,
+      band('Horz', row - (styledFirstRow ? 1 : 0),
+          (styledFirstRow && firstRow) || (styledLastRow && lastRow),
           data['rowBandSize']);
     }
     if (!look['noVBand']!) {

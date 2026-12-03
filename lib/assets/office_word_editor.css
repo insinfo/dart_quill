@@ -2281,3 +2281,14 @@ button.dq-office-zoom-label { border: 0; background: transparent; font: inherit;
 .dq-office-cell-align-icon[data-text-direction="btLr"] { transform:rotate(-90deg); }
 .dq-office-cell-align-extras { display:flex; align-items:center; gap:3px; }
 .dq-office-cell-align-extras .dq-office-btn-text { white-space:normal; text-align:center; }
+
+/* Table style thumbnails keep their size; the group collapses before clipping. */
+.dq-office-table-gallery { display:flex; width:246px; height:66px; gap:2px; }
+.dq-office-table-gallery-track { display:flex; flex:1; min-width:0; overflow:hidden; align-items:center; gap:2px; }
+.dq-office-table-stylecard { flex:0 0 72px; width:72px; height:60px; padding:4px; border:1px solid transparent; background:white; border-radius:3px; }
+.dq-office-table-stylecard:hover, .dq-office-table-stylecard[aria-pressed="true"] { border-color:#8aaed5; background:#e5f1ff; }
+.dq-office-table-stylecard:focus-visible { outline:2px solid #185abd; outline-offset:-2px; }
+.dq-office-table-style-preview { display:grid; grid-template-columns:repeat(4,1fr); grid-template-rows:repeat(5,1fr); width:62px; height:46px; }
+.dq-office-table-style-preview-cell { box-sizing:border-box; font:7px/8px Arial,sans-serif; text-align:center; overflow:hidden; }
+.dq-office-table-gallery-panel { display:flex; flex-wrap:wrap; gap:6px; max-width:480px; max-height:340px; overflow:auto; padding:8px; }
+.dq-office-table-gallery-empty { font-size:11px; white-space:normal; padding:4px; }

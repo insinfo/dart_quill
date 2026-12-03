@@ -33,6 +33,7 @@ library;
 import '../../office/document/docx/model.dart';
 import '../../office/document/docx/styles.dart';
 import 'snapshot.dart';
+import 'docx_codec.dart' show OfficeDocxCodec;
 import '../layout/layout_composer.dart' show LayoutComposer;
 
 /// As propriedades de um estilo que o editor pode EDITAR.
@@ -271,6 +272,22 @@ class OfficeStyleCatalog {
 
   final Map<String, OfficeStyleDefinition> _byId;
 
+  // Projection uses the importer's resolver so a card and an imported table
+  // cannot disagree about the same basedOn chain. Original XML stays in DOCX.
+  Map<String, Map<String, dynamic>> _tablePresentations = {};
+  Map<String, dynamic> _tableTextContext = {};
+  Map<String, dynamic>? tablePresentation(String id) => _tablePresentations[id];
+  Map<String, dynamic> get tableTextContext => _tableTextContext;
+  List<OfficeStyleDefinition> get tableStyles {
+    final result = [for (final id in _creationOrder)
+      if (_byId[id]?.type == 'table' && _tablePresentations.containsKey(id)) _byId[id]!];
+    result.sort((a, b) {
+      final priority = a.uiPriority.compareTo(b.uiPriority);
+      return priority != 0 ? priority : _creationOrder.indexOf(a.id).compareTo(_creationOrder.indexOf(b.id));
+    });
+    return result;
+  }
+
   /// A ordem de declaração no `styles.xml`. Empates de `uiPriority` na
   /// galeria são desempatados por ela, não pelo hash do mapa — senão a
   /// galeria embaralharia a cada abertura do mesmo documento.
@@ -286,9 +303,13 @@ class OfficeStyleCatalog {
       OfficeStyleCatalog._(Map.of(_byId), List.of(_creationOrder))
         .._edited.addAll(_edited)
         .._directFormatting.addAll(_directFormatting)
-        .._defaults = _defaults;
+        .._defaults = _defaults
+        .._tablePresentations = Map.of(_tablePresentations)
+        .._tableTextContext = _tableTextContext;
 
   Map<String, dynamic> toHistoryJson() => {
+        'tablePresentations': _tablePresentations,
+        'tableTextContext': _tableTextContext,
         'edited': List.of(_edited),
         'defaults': _defaults.toBlockStyle(),
         'styles': [
@@ -347,6 +368,8 @@ class OfficeStyleCatalog {
       );
     }
     return OfficeStyleCatalog._(byId, byId.keys.toList())
+      .._tablePresentations = {for (final entry in (json['tablePresentations'] as Map? ?? {}).entries) entry.key as String: Map<String, dynamic>.from(entry.value as Map)}
+      .._tableTextContext = Map<String, dynamic>.from(json['tableTextContext'] as Map? ?? {})
       .._edited.addAll((json['edited'] as List).cast<String>())
       .._directFormatting.addAll(direct)
       .._defaults = OfficeStyleFormatting.fromBlockStyle(
@@ -362,6 +385,10 @@ class OfficeStyleCatalog {
       byId[entry.key] = _definitionOf(sheet, entry.value);
     }
     final catalog = OfficeStyleCatalog._(byId, order);
+    for (final style in sheet.byId.values.where((style) => style.type == 'table')) {
+      catalog._tablePresentations[style.id] = OfficeDocxCodec.tableStylePresentation(sheet, style.id) ?? {};
+    }
+    catalog._tableTextContext = OfficeDocxCodec.tableTextStyleContext(sheet);
     catalog._defaults = _definitionOf(
             WpStyleSheet(
                 docDefaultsRun: sheet.docDefaultsRun,

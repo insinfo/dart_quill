@@ -4630,10 +4630,6 @@ class OfficeDocxCodec {
     for (var r = 0; r < table.rows.length; r++) {
       final row = <Map?>[];
       for (var c = 0; c < table.rows[r].cells.length; c++) {
-        if (style == null || !style.hasTextFormatting) {
-          row.add(null);
-          continue;
-        }
         final cell = table.rows[r].cells[c];
         final column = starts[r][c];
         final span = (cell.properties?.gridSpan ?? 1).clamp(1, 10000);
@@ -4648,9 +4644,11 @@ class OfficeDocxCodec {
             end++;
           }
         }
-        final resolved = style.cell(
+        // Record direct-vs-inherited typography even without a table style:
+        // choosing one later must replace document defaults, not freeze them.
+        final resolved = style?.cell(
             row: r, rowEnd: end, rows: table.rows.length,
-            column: column, columnEnd: column + span, columns: columns);
+            column: column, columnEnd: column + span, columns: columns) ?? <String, dynamic>{};
         row.add(resolved);
       }
       result.add(row);
@@ -4658,11 +4656,13 @@ class OfficeDocxCodec {
     return result;
   }
 
-  Map<String, dynamic>? _tableStylePresentation(WpTable table) {
-    final styles = _styles;
-    if (styles == null) return null;
-    final chain = styles.chainOf(table.properties?.styleId ??
-        styles.defaultOf('table')?.id).where((style) => style.type == 'table');
+  Map<String, dynamic>? _tableStylePresentation(WpTable table) =>
+      _styles == null ? null : tableStylePresentation(
+          _styles!, table.properties?.styleId ?? _styles!.defaultOf('table')?.id);
+
+  /// Shared by import and the table gallery: never flatten this into tcPr/rPr.
+  static Map<String, dynamic>? tableStylePresentation(WpStyleSheet styles, String? id) {
+    final chain = styles.chainOf(id).where((style) => style.type == 'table');
     if (chain.isEmpty) return null;
     var tableProperties = <String, dynamic>{};
     var cellProperties = <String, dynamic>{};
@@ -4717,6 +4717,12 @@ class OfficeDocxCodec {
         }
       }
     }
+    return tableTextStyleContext(styles, ids: ids);
+  }
+
+  /// Document defaults and paragraph/character chains for a newly styled table.
+  static Map<String, dynamic> tableTextStyleContext(WpStyleSheet styles, {Iterable<String>? ids}) {
+    ids ??= styles.byId.keys.where((id) => styles[id]!.type != 'table');
     return {
       'defaultsRun': _runPropertiesToJson(styles.docDefaultsRun),
       'defaultsParagraph': _paragraphPropertiesToJson(styles.docDefaultsParagraph),
@@ -4736,7 +4742,7 @@ class OfficeDocxCodec {
     final tableWord = <String, dynamic>{
       ...?_tablePropertiesToJson(table.properties),
       if (stylePresentation != null) 'stylePresentation': stylePresentation,
-      if (stylePresentation != null) 'textStyleContext': _tableTextStyleContext(table),
+      if (_styles != null) 'textStyleContext': _tableTextStyleContext(table),
       if (table.childOrder.isNotEmpty)
         'childOrder': _tableChildOrderToJson(table.childOrder),
     };

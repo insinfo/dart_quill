@@ -3051,6 +3051,38 @@ Três testes VM novos cobrem as seis flags, inversão das flags de faixas, prece
 
 Esta rodada entrega as opções de aparência do estilo já associado à tabela. A **galeria para escolher/trocar estilos de tabela continua pendente**, assim como a validação completa de temas e dos contextos de estilos copiados entre tabelas. Em uma tabela cujo estilo não define determinada região, ligar a opção pode não alterar sua aparência, como ocorre com uma opção sem propriedades aplicáveis. A paridade completa não está demonstrada. A amostra do Word foi fechada sem salvar; a faixa do navegador voltou ao modo clássico antes de encerrar a aba de teste.
 
+## Rodada 104 — galeria responsiva dos estilos de tabela do documento
+
+### UX-216 — faltava escolher o estilo da tabela
+
+A aba Design da Tabela agora oferece cartões para os estilos de tabela presentes no `styles.xml`, com miniaturas, identificação do estilo ativo, navegação entre cartões e painel **Mais estilos de tabela**. O catálogo reutiliza a resolução de herança do importador, conserva a ordem por prioridade/declaração e acompanha cópias e serialização do histórico. Aplicar um cartão troca a identidade do estilo e sua apresentação herdada; não converte cores, bordas ou tipografia herdadas em formatação direta.
+
+Comparei no Word para macOS a troca de **Exemplo condicional** para **Base condicional** na amostra de cinco linhas. O Word retirou o cabeçalho azul/laranja, mudou a tipografia herdada para Courier New 14 pt, itálico, vermelho e alinhamento à direita, mantendo a exceção Arial 10 pt e a célula amarela aplicada diretamente. Repeti a troca no navegador e conferi o mesmo resultado. A definição original de `styles.xml` permanece idêntica após exportar e reabrir; `tblStyle` passa a indicar o estilo escolhido. Cada troca constitui uma etapa de desfazer e não altera as opções `tblLook`.
+
+O grupo **Estilos de Tabela** se recolhe quando falta espaço e na faixa de uma linha. No navegador, abri o painel, usei Tab e Enter para aplicar o segundo cartão e confirmei o estado ativo. Escape no painel Mais estilos devolve o foco ao botão Mais; outro Escape no grupo recolhido devolve o foco ao botão Estilos de Tabela. Os testes cobrem a faixa de 560 px, o modo de uma linha, além de tabelas no cabeçalho e no texto da caixa.
+
+### UX-217 — aplicar estilo a tabela sem estilo congelava a fonte anterior
+
+A nova regressão reproduziu uma tabela importada sem `tblStyle` que mantinha 12 pt ao receber um estilo de 18 pt (`/tmp/dq104_unstyled_before.log`). A importação só registrava a origem direta/herdada dos runs quando já existia tipografia de estilo de tabela. Passei a registrar essa origem e o contexto de texto em todas as tabelas importadas. Assim, a troca posterior substitui os valores herdados, preservando Arial 10 pt quando explicitamente aplicado. A regressão verifica fonte, tamanho e desfazer.
+
+### UX-218 — faixa alternada começava na linha errada ao trocar estilo
+
+O Word mostrou faixas azuis nas linhas 1, 3 e 5 ao escolher Base condicional, embora Linha de Cabeçalho continuasse marcada: esse estilo não define região de cabeçalho. O resolvedor do editor excluía a primeira linha apenas pela flag, deslocando as faixas. Agora a exclusão da primeira/última linha depende também da existência da respectiva região de estilo. A comparação manual e a regressão de exportação/reabertura confirmam a sequência observada.
+
+### Evidências e validação
+
+- [Troca para Base condicional no Word](screenshots/ux-2026-12-02/word-galeria-tabela-base.png).
+- [Mesmo estilo no editor](screenshots/ux-2026-12-02/editor-galeria-tabela-base.png).
+- [Galeria acessível na faixa de uma linha](screenshots/ux-2026-12-02/editor-galeria-tabela-recolhida.png).
+
+**1.328 testes distintos passaram: 1.096 VM (`layout`, `office`, `ui` e `view/editor_view_test.dart`) e 232 Chrome nas três suítes do editor, executadas serialmente.** Foram acrescentados três testes VM e quatro Chrome. A análise de `lib`, `test` e `example/office_editor` não encontrou problemas. A verificação de ícones confirmou as 131 classes e assets. Logs: `/tmp/dq104_units.log`, `/tmp/dq104_browser.log`, `/tmp/dq104_focused.log`, `/tmp/dq104_chrome_focused.log` e `/tmp/dq104_analyze.log`.
+
+A amostra do Word foi fechada sem salvar. A faixa do navegador voltou ao modo clássico e a aba temporária foi fechada.
+
+### Pendências
+
+A galeria desta rodada oferece **os estilos já definidos no documento**. O catálogo completo de estilos predefinidos do Word, inclusive para documentos novos sem estilos de tabela, continua pendente; nesses documentos o grupo informa a ausência de estilos. Também continuam pendentes a resolução completa de cores de tema, edição/criação de definições de estilos de tabela, equivalência de todos os detalhes das miniaturas, migração de Deltas antigos sem metadados de herança e cópia entre contextos de estilos diferentes. A correção de faixas foi verificada para as linhas; a equivalência das combinações de faixas verticais ainda exige comparação própria. Não há declaração de paridade completa.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
