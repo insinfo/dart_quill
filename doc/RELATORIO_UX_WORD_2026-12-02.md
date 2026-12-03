@@ -1649,6 +1649,36 @@ A suspeita de rolagem incorreta depois de substituir todo o conteúdo não foi r
 
 Esta correção cobre as extremidades da raiz editável, não todos os atalhos de movimento do Word. Navegação por palavra/parágrafo, PageUp/PageDown, deslocamento entre linhas/páginas e seleção por teclado em tabelas ainda precisam de auditoria sistemática. O salto explícito ao fim conclui a paginação restante de forma síncrona; o custo em documentos muito grandes precisa de medição e eventual progresso/cancelamento, sem reduzir a navegação a uma página já carregada.
 
+## Rodada 55 — navegação e seleção por parágrafo (03/12/2026)
+
+### Comparação no Word nativo
+
+Criei documentos temporários no Word para Mac, sem modificar o documento que já estava aberto. Com três parágrafos, Cmd+↓ levou o cursor do primeiro ao segundo; Cmd+Shift+↓ selecionou o segundo parágrafo até o início do terceiro. No meio do segundo, Cmd+↑ voltou ao seu início, confirmado ao selecionar a primeira letra com Shift+→. Em outro documento temporário com tabela 2×2, dois Cmd+↓ partindo do parágrafo anterior chegaram à segunda célula, confirmando a ordem das células. Selecionar tudo e pressionar Cmd+↑ recolheu a seleção no início do documento. Os documentos temporários foram fechados sem salvar; o documento preexistente permaneceu intacto.
+
+A documentação oficial também lista Ctrl+↑/↓ no Windows, Cmd+↑/↓ no Mac e Shift para seleção: [atalhos do Word](https://support.microsoft.com/en-us/accessibility/word/keyboard-shortcuts-in-word).
+
+![Seleção de um parágrafo no Word nativo](screenshots/ux-2026-12-02/word-selecao-paragrafo.png)
+
+### UX-135 — movimento por parágrafo parado ou limitado à projeção: corrigido
+
+Antes da correção, Cmd+Home seguido de Cmd+↓ no editor mantinha o cursor no começo de “Estudo Técnico Preliminar”. O comando não tinha tratamento no modelo. Agora Ctrl/Cmd+↓ avança ao início do próximo bloco textual; na última posição, permanece no fim. Ctrl/Cmd+↑ vai ao início do parágrafo atual ou, se já estiver nele, ao início do anterior. Quebras visuais de linha/página e `hardBreak` não viram parágrafos adicionais. Parágrafos vazios e parágrafos dentro das células são percorridos na ordem estrutural.
+
+Com Shift, a âncora permanece fixa enquanto a extremidade da seleção se move. Sem Shift, uma seleção existente usa seu início para subir e seu fim para descer, independentemente do sentido em que foi criada. A navegação não altera conteúdo, marcas ou estrutura. Campos da ribbon continuam tratando seu próprio teclado; durante IME o comando não é disparado. Na caixa de texto, o destino pertence à raiz da caixa.
+
+Se o destino estiver além da paginação já composta, o editor continua a composição somente até alcançá-lo e permite que as fatias em segundo plano completem o restante. A página de destino é montada e o caret fica visível no canvas.
+
+### Experiência no navegador
+
+Depois da correção, Cmd+↓ saiu do título para o início do parágrafo introdutório. Cmd+Shift+↓ selecionou as duas linhas visuais desse parágrafo e Cmd+Shift+↑ reduziu a seleção até o mesmo ponto inicial. Em nova aba, Cmd+A seguido de Cmd+↑ recolheu a seleção no início do título, reproduzindo a observação do Word. As abas isoladas foram fechadas e o viewport foi restaurado.
+
+![Parágrafo com duas linhas selecionado no editor](screenshots/ux-2026-12-02/editor-selecao-paragrafo.png)
+
+### Validação e limites
+
+**814 testes passaram: 670 VM e 144 Chrome**, com execução serial no navegador. As três novas regressões cobrem subida/descida, seleção em ambos os sentidos e seleção total, parágrafo vazio, quebra manual de linha, múltiplos parágrafos em célula, travessia de tabela, última/primeira posição, composição parcial até o destino, caret visível, atalhos Mac dentro de caixa, IME e preservação da seleção ao operar o campo Fonte. Análise estática sem problemas. Logs: `/tmp/dq55_browser.log`, `/tmp/dq55_units.log`, `/tmp/dq55_analyze.log`.
+
+Permanecem sem certificação a navegação por palavras, a movimentação vertical simples entre páginas, PageUp/PageDown, seleções retangulares, campos complexos e todas as combinações de tabelas mescladas. A referência nativa desta rodada foi o Word para Mac; a variante Ctrl foi exercitada pelos testes Chrome, sem nova sessão nativa Windows.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

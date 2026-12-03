@@ -961,7 +961,7 @@ class OfficeEditorView {
       return;
     }
     syncSelectionFromDom();
-    if (_handleDocumentBoundaryKey(event)) {
+    if (_handleDocumentBoundaryKey(event) || _handleParagraphKey(event)) {
       event.preventDefault();
       return;
     }
@@ -1041,6 +1041,69 @@ class OfficeEditorView {
     if (end && _pageGraph.isPartial) {
       _paginationGeneration++;
       _pageGraph = _composer.composeContinue(_state.doc, _pageGraph);
+      _project();
+      onPaginationProgress?.call(
+          _pageGraph.pages.length, !_pageGraph.isPartial);
+    }
+    dispatch(_state.tr..setSelection(next));
+    focus();
+    _revealSelectionHead();
+    return true;
+  }
+
+  /// Word uses Ctrl+Up/Down (Cmd on macOS) for paragraph navigation,
+  /// including across visual line/page breaks and between table cells.
+  bool _handleParagraphKey(DomKeyboardEvent event) {
+    if ((!event.ctrlKey && !event.metaKey) ||
+        event.altKey ||
+        (event.key != 'ArrowUp' && event.key != 'ArrowDown')) return false;
+    final backward = event.key == 'ArrowUp';
+    final selection = _state.selection;
+    var head = !event.shiftKey && !selection.empty
+        ? (backward ? selection.fromRes : selection.toRes)
+        : selection.headRes;
+    int destination;
+    if (head.parent.isTextblock) {
+      if (backward && head.parentOffset > 0) {
+        destination = head.start();
+      } else {
+        final edge = backward ? head.before() : head.after();
+        final neighbor = Selection.findFrom(
+            _state.doc.resolve(edge), backward ? -1 : 1, true);
+        if (neighbor != null) {
+          head = neighbor.headRes;
+          destination = head.parent.isTextblock ? head.start() : head.pos;
+        } else {
+          destination = backward ? head.start() : head.end();
+        }
+      }
+    } else {
+      final neighbor = Selection.findFrom(head, backward ? -1 : 1, true);
+      if (neighbor == null) {
+        head = (backward
+                ? Selection.atStart(_state.doc)
+                : Selection.atEnd(_state.doc))
+            .headRes;
+        if (!head.parent.isTextblock) return true;
+        destination = head.pos;
+      } else {
+        head = neighbor.headRes;
+        destination = head.parent.isTextblock ? head.start() : head.pos;
+      }
+    }
+    final next = event.shiftKey
+        ? TextSelection.between(_state.doc.resolve(selection.anchor),
+            _state.doc.resolve(destination))
+        : TextSelection.create(_state.doc, destination);
+    // Compose only far enough to reach the destination. The scheduled
+    // background slices can continue from the updated graph afterwards.
+    var composed = false;
+    while (_pageGraph.isPartial && destination >= _pageGraph.resume!.offset) {
+      _pageGraph = _composer.composeContinue(_state.doc, _pageGraph,
+          maxPages: _pageGraph.pages.length + 1);
+      composed = true;
+    }
+    if (composed) {
       _project();
       onPaginationProgress?.call(
           _pageGraph.pages.length, !_pageGraph.isPartial);

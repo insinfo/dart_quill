@@ -694,6 +694,136 @@ void main() {
     expect(editor.state.doc.toJSON(), before);
   });
 
+  test('paragraph shortcuts cross cells and hard breaks without changing content', () {
+    mount(paragraphs: 1);
+    PMNode p(String text) => schema.node('paragraph', null, Fragment.from([schema.text(text)]));
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('paragraph', null, Fragment.from([schema.text('primeira linha'), schema.node('hardBreak'), schema.text('segunda linha')])),
+      schema.node('paragraph'),
+      schema.node('table', null, Fragment.from([
+        schema.node('tableRow', null, Fragment.from([
+          schema.node('tableCell', null, Fragment.from([p('um'), p('ainda um')])),
+          schema.node('tableCell', null, Fragment.from([p('dois')])),
+        ])),
+        schema.node('tableRow', null, Fragment.from([
+          schema.node('tableCell', null, Fragment.from([p('três')])),
+          schema.node('tableCell', null, Fragment.from([p('quatro')])),
+        ])),
+      ])),
+      p('depois'),
+    ])));
+    final before = editor.state.doc;
+    final starts = <int>[];
+    before.descendants((node, pos, parent, index) {
+      if (node.isTextblock) starts.add(pos + 1);
+      return !node.isTextblock;
+    });
+    void place(int pos) {
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, pos)));
+      editor.view.focus();
+    }
+    place(5);
+    expect(key('ArrowUp', ctrl: true).defaultPrevented, isTrue);
+    expect(editor.state.selection.head, starts.first);
+    for (final start in starts.skip(1)) {
+      expect(key('ArrowDown', ctrl: true).defaultPrevented, isTrue);
+      expect(editor.state.selection.head, start);
+    }
+    key('ArrowDown', ctrl: true);
+    expect(editor.state.selection.head, Selection.atEnd(before).head);
+    key('ArrowDown', ctrl: true);
+    expect(editor.state.selection.head, Selection.atEnd(before).head);
+    key('ArrowUp', ctrl: true);
+    expect(editor.state.selection.head, starts.last);
+    for (final start in starts.reversed.skip(1)) {
+      key('ArrowUp', ctrl: true);
+      expect(editor.state.selection.head, start);
+    }
+    key('ArrowUp', ctrl: true);
+    expect(editor.state.selection.head, starts.first);
+    place(starts[2] + 1);
+    final anchor = editor.state.selection.anchor;
+    key('ArrowDown', ctrl: true, shift: true);
+    expect(editor.state.selection.head, starts[3]);
+    expect(editor.state.selection.anchor, anchor);
+    key('ArrowUp', ctrl: true, shift: true);
+    expect(editor.state.selection.head, starts[2]);
+    expect(editor.state.selection.anchor, anchor);
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, starts[2] + 1, starts[4] + 1)));
+    key('ArrowUp', ctrl: true);
+    expect(editor.state.selection.head, starts[2]);
+    expect(editor.state.selection.empty, isTrue);
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, starts[4] + 1, starts[2] + 1)));
+    key('ArrowDown', ctrl: true);
+    expect(editor.state.selection.head, starts[5]);
+    editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+    key('ArrowUp', ctrl: true);
+    expect(editor.state.selection.head, starts.first);
+    expect(editor.state.selection.empty, isTrue);
+    editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+    key('ArrowDown', ctrl: true);
+    expect(editor.state.selection.head, Selection.atEnd(before).head);
+    expect(editor.state.selection.empty, isTrue);
+    expect(editor.state.doc.eq(before), isTrue);
+  });
+
+  test('paragraph navigation composes the next slice and reveals the destination', () {
+    mount(paragraphs: 350, progressive: const OfficeProgressivePagination(initialPages: 1, pagesPerSlice: 1));
+    nativeHost.style.height = '600px';
+    final starts = <int>[];
+    editor.state.doc.descendants((node, pos, parent, index) {
+      if (node.isTextblock) starts.add(pos + 1);
+      return !node.isTextblock;
+    });
+    final nextBlock = editor.pageGraph.resume!.blockIndex;
+    final initialPages = editor.pageGraph.pages.length;
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, starts[nextBlock - 1])));
+    editor.view.focus();
+    expect(key('ArrowDown', ctrl: true).defaultPrevented, isTrue);
+    expect(editor.state.selection.head, starts[nextBlock]);
+    expect(editor.pageGraph.pages.length, greaterThan(initialPages));
+    expect(editor.pageGraph.isPartial, isTrue);
+    final position = const OfficeDomPositionMap().domPositionFor(editor.view.host, editor.state.selection.head)!;
+    final bounds = adapter.getRangeBounds(position.node, position.offset, position.node, position.offset)!;
+    final canvas = nativeHost.querySelector('.dq-office-canvas')!.getBoundingClientRect();
+    expect((bounds['top'] as num).toDouble(), greaterThanOrEqualTo(canvas.top));
+    expect((bounds['bottom'] as num).toDouble(), lessThanOrEqualTo(canvas.bottom));
+  });
+
+  test('Mac paragraph shortcuts select inside text boxes and ignore IME and fields', () {
+    mount(paragraphs: 1);
+    insertTextBox(editor);
+    final view = editor.activeView;
+    view.dispatch(view.state.tr..insertText('primeiro'));
+    view.dispatch(view.state.tr..split(9));
+    view.dispatch(view.state.tr..insertText('segundo', 11));
+    view.dispatch(view.state.tr..setSelection(TextSelection.create(view.state.doc, 4)));
+    view.focus();
+    web.KeyboardEvent mac(String key, {bool shift = false, bool composing = false}) {
+      final e = web.KeyboardEvent('keydown', web.KeyboardEventInit(key: key,
+          metaKey: true, shiftKey: shift, isComposing: composing, bubbles: true, cancelable: true));
+      web.document.activeElement!.dispatchEvent(e);
+      return e;
+    }
+    expect(mac('ArrowDown', composing: true).defaultPrevented, isFalse);
+    expect(view.state.selection.head, 4);
+    expect(mac('ArrowDown', shift: true).defaultPrevented, isTrue);
+    expect(view.state.selection.anchor, 4);
+    expect(view.state.selection.head, 11);
+    expect(mac('ArrowUp', shift: true).defaultPrevented, isTrue);
+    expect(view.state.selection.anchor, 4);
+    expect(view.state.selection.head, 1);
+    expect(editor.textBoxSession.isActive, isTrue);
+    final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+    for (var i = 0; i < tabs.length; i++) {
+      final tab = tabs.item(i)! as web.HTMLElement;
+      if (tab.textContent == 'Página Inicial') tab.click();
+    }
+    (nativeHost.querySelector('input[aria-label="Fonte"]')! as web.HTMLElement).focus();
+    mac('ArrowDown'); // The font combobox may handle its own arrow key.
+    expect(view.state.selection.head, 1);
+  });
+
   test('document boundary shortcuts reveal the real tail and preserve selection anchor', () async {
     mount(paragraphs: 350, progressive: const OfficeProgressivePagination(initialPages: 1, pagesPerSlice: 1));
     nativeHost.style.height = '600px';
