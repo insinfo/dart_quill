@@ -2063,6 +2063,59 @@ void main() {
     expect(editor.state.doc.eq(original), isTrue);
   });
 
+  test('Table and column width preferences stay independent across dialog and DOCX', () async {
+    mount(paragraphs: 1);
+    final doc = importQuillDelta([
+      for (final width in [40, 160, 100]) {'insert': '\n', 'attributes': {'table-col': {'width': '$width'}}},
+      for (var c = 0; c < 3; c++) ...[
+        {'insert': 'X'},
+        {'insert': '\n', 'attributes': {'table-cell-block': 'c$c', 'table-cell': {'data-row': 'r0'}}},
+      ],
+    ], schema).doc;
+    editor.openDocument(doc);
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(doc, 4)));
+    editor.view.focus();
+    void layoutTab() {
+      final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+      for (var i = 0; i < tabs.length; i++) {
+        final tab = tabs.item(i)! as web.HTMLElement;
+        if (tab.textContent == 'Tabela Layout') tab.click();
+      }
+    }
+    void open() => (nativeHost.querySelector('[title="Propriedades da Tabela"]')! as web.HTMLElement).click();
+    void apply() => (nativeHost.querySelector('.dq-office-dialog-primary')! as web.HTMLElement).click();
+    layoutTab();
+    final original = editor.state.doc;
+    open();
+    field('tablePreferredWidthEnabled').click();
+    field('tablePreferredWidth').value = '12';
+    field('columnWidth').value = '3';
+    apply();
+    final changed = editor.state.doc;
+    final widths = officeTableColumnWidths(editor.view.pageGraph, 0, columns: 3);
+    expect(widths.reduce((a, b) => a + b), 6804);
+    expect(widths.first, closeTo(2067, 2));
+    open();
+    expect(field('tablePreferredWidth').value, '12');
+    expect(field('columnWidth').value, '3');
+    apply();
+    expect(editor.state.doc.eq(changed), isTrue);
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(original), isTrue);
+    key('y', ctrl: true);
+    final imported = PMNode.fromJSON(schema,
+        OfficeDocxCodec(schema: schema).import(await editor.exportDocxAsync()).snapshot.body);
+    editor.openDocument(imported);
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(imported, 4)));
+    editor.view.focus();
+    layoutTab();
+    open();
+    expect(field('tablePreferredWidth').value, '12');
+    expect(field('columnWidth').value, '3');
+    key('Escape');
+    expect(officeTableColumnWidths(editor.view.pageGraph, 0, columns: 3), widths);
+  });
+
   test('HTML minimum row grows with content while Word exact height stays fixed', () {
     mount(paragraphs: 1);
     editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));

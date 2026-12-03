@@ -9,10 +9,10 @@
 /// cada leitura está em `table_ops.applyTableProperties`.
 ///
 /// Os valores iniciais vêm da PROJEÇÃO (o `PageGraph` recém-composto) sempre
-/// que existe uma resolução em jogo — largura de coluna e margens internas —
-/// e do modelo quando o que importa é a DECLARAÇÃO (altura da linha, quebra,
-/// cabeçalho). É a mesma escolha de "Distribuir Linhas": mostrar um número
-/// que não é o da tela seria pior do que não mostrar nenhum.
+/// que existe uma resolução em jogo — margens internas ou coluna sem preferência —
+/// e do modelo para preferências declaradas de largura, altura da linha,
+/// quebra e cabeçalho. Preferência e largura renderizada podem divergir
+/// quando a largura total da tabela redimensiona a grade.
 library;
 
 import '../../layout/page_graph.dart';
@@ -60,9 +60,9 @@ void openTablePropertiesDialog(
 
   final columnWidths =
       officeTableColumnWidths(graph, map.tablePos, columns: map.columns);
-  final columnWidth = cell.column < columnWidths.length
-      ? columnWidths[cell.column]
-      : (box?.widthTwips ?? 0);
+  final projectedColumnWidth = cell.column < columnWidths.length
+      ? columnWidths[cell.column] : (box?.widthTwips ?? 0);
+  final columnWidth = _preferredColumnWidth(map, cell.column) ?? projectedColumnWidth;
 
   // A aba Linha mostra a PRIMEIRA linha da seleção; o OK aplica a todas
   // elas, como o Word faz com várias linhas selecionadas.
@@ -193,7 +193,7 @@ void openTablePropertiesDialog(
       min: '0',
       group: officeColumnTab,
       value: columnWidth > 0 ? _cm(columnWidth) : '',
-      hint: 'cm — grava a grade (w:tblGrid) e o w:tcW das células dela',
+      hint: 'cm — largura preferencial',
     ),
     OfficeDialogField(
       key: 'cellWidth',
@@ -405,3 +405,18 @@ String _cm(int twips) {
 
 String _decimal(double value) => value == value.roundToDouble()
     ? '${value.round()}' : value.toStringAsFixed(2);
+
+/// Word keeps the declared column preference even when the table's total width
+/// scales the displayed grid. Use the projection only when no preference exists.
+int? _preferredColumnWidth(OfficeTableMap map, int column) {
+  for (final cell in map.cells) {
+    if (cell.column != column || cell.columnSpan != 1) continue;
+    final word = cell.node.attrs['word'];
+    final width = word is Map ? word['width'] : null;
+    if (width is Map && width['type'] == 'dxa') {
+      final value = width['value'];
+      if (value is num && value > 0) return value.round();
+    }
+  }
+  return null;
+}

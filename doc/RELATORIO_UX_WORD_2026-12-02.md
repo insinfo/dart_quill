@@ -3528,6 +3528,42 @@ Oito testes de unidade verificam centímetros/porcentagem, tabelas na página/an
 
 A comparação manual cobriu uma tabela fixa com mesclas; as variantes aninhadas e AutoAjuste têm cobertura automatizada. Esta rodada não implementa disposição do texto ao redor da tabela nem posicionamento flutuante. Larguras maiores que a área disponível continuam sujeitas aos limites existentes do compositor; não foi feita uma auditoria desses casos extremos.
 
+## Rodada 119 — largura total e preferência de coluna na mesma confirmação
+
+### UX-245 — alterar tabela e coluna no mesmo diálogo perdia a largura total — corrigido
+
+Reproduzi no Word e no editor usando uma tabela de três colunas com grade inicial de 600, 2.400 e 1.500 twips. No mesmo diálogo, defini tabela de **12 cm** e preferência da primeira coluna de **3 cm**. O Word preservou `tblW=6804 dxa` e `tcW=1701 dxa` para a coluna, redistribuindo a grade para aproximadamente 2.067/2.915/1.822 twips. O editor aplicava a largura total e depois sobrescrevia a grade com 1.701/2.400/1.500: a largura efetiva ficava em cerca de **9,88 cm**, apesar da preferência total de 12 cm.
+
+A aplicação agora resolve a alteração de coluna antes de escalar a grade para a largura total. Uma preferência explícita de tabela não é sobrescrita pelo ajuste manual da coluna; o modo fixo/AutoAjuste é preservado. A mesma regra vale para largura percentual.
+
+### UX-246 — largura da tabela sobrescrevia preferências de células — corrigido
+
+A comparação mostrou que o Word mantém as preferências `tcW` independentes da grade renderizada. A implementação da rodada 118 reescrevia essas preferências ao aplicar a largura total. Isso também fazia o diálogo exibir a largura renderizada, em vez da preferência de coluna.
+
+A largura total agora preserva as preferências existentes das células. No Delta, as larguras implícitas são materializadas antes da mudança da grade para que a exportação mantenha o comportamento observado no Word. A aba Coluna apresenta a preferência declarada quando existe; usa a projeção quando ela não existe. Removi também do campo de coluna a descrição técnica de XML e deixei a indicação de largura preferencial.
+
+### Teste real e evidências
+
+No Word, apliquei 12 cm/3 cm e reabri as duas abas: ambas as preferências estavam preservadas. Reproduzi o erro no editor antes da correção, recarreguei a versão corrigida e repeti o fluxo. A grade passou a ocupar 12 cm; reabrir Coluna mostrou 3 cm. Exportei pelo botão DOCX e abri no Word: a distribuição correspondeu à referência, com 12 cm na aba Tabela e 3 cm na aba Coluna. Foram usadas somente amostras descartáveis; fechei a amostra e a aba de teste.
+
+![Preferência de coluna mantida no Word](screenshots/ux-2026-12-02/word-largura-combinada-coluna.png)
+
+![Editor antes: largura total menor que a solicitada](screenshots/ux-2026-12-02/editor-largura-combinada-antes.png)
+
+![Editor depois: grade ajustada à largura total](screenshots/ux-2026-12-02/editor-largura-combinada-depois.png)
+
+![Preferência de coluna preservada no editor](screenshots/ux-2026-12-02/editor-largura-combinada-coluna.png)
+
+![Resultado exportado aberto no Word](screenshots/ux-2026-12-02/word-largura-combinada-exportada.png)
+
+### Validação e limites
+
+Seis novos testes de unidade cobrem Delta e tabelas Word fixas/AutoAjuste, com preferência total absoluta/percentual. Verificam distribuição proporcional, preferências de células, preservação do modo, exportação/reimportação nas duas rotas DOCX e desfazer/refazer. A regressão Chrome reproduz as duas alterações na mesma confirmação, reabre o diálogo sem alterações, desfaz em uma operação e verifica as preferências após reimportar o DOCX. Os oito testes de largura da rodada 118 continuam passando.
+
+**1.410 testes distintos passaram: 1.158 VM e 252 Chrome**, com execução serial das suítes Chrome. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq119_units.log`, `/tmp/dq119_browser.log`, `/tmp/dq119_analyze.log`.
+
+A comparação manual desta rodada usou uma tabela simples de três colunas. Não amplia a cobertura manual para todos os conflitos entre preferências de células em linhas diferentes, mesclas complexas ou posicionamento flutuante. Esses casos continuam no backlog de equivalência com o Word.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
