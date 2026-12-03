@@ -674,8 +674,9 @@ const Map<String, dynamic> officeNoCellBorder = {'val': 'nil'};
 bool setCellBorders(
   EditorState state,
   void Function(Transaction) dispatch,
-  OfficeCellBorders which,
-) {
+  OfficeCellBorders which, {
+  Map<String, dynamic> border = officeVisibleCellBorder,
+}) {
   final scope = tableFormatScope(state);
   if (scope == null) return false;
   final cells = scope.cells;
@@ -704,30 +705,30 @@ bool setCellBorders(
     switch (which) {
       case OfficeCellBorders.all:
         for (final side in const ['top', 'bottom', 'left', 'right']) {
-          set(side, officeVisibleCellBorder);
+          set(side, Map<String, dynamic>.from(border));
         }
       case OfficeCellBorders.none:
         for (final side in const ['top', 'bottom', 'left', 'right']) {
           set(side, officeNoCellBorder);
         }
       case OfficeCellBorders.outside:
-        if (onTop) set('top', officeVisibleCellBorder);
-        if (onBottom) set('bottom', officeVisibleCellBorder);
-        if (onLeft) set('left', officeVisibleCellBorder);
-        if (onRight) set('right', officeVisibleCellBorder);
+        if (onTop) set('top', Map<String, dynamic>.from(border));
+        if (onBottom) set('bottom', Map<String, dynamic>.from(border));
+        if (onLeft) set('left', Map<String, dynamic>.from(border));
+        if (onRight) set('right', Map<String, dynamic>.from(border));
       case OfficeCellBorders.inside:
-        if (!onTop) set('top', officeVisibleCellBorder);
-        if (!onBottom) set('bottom', officeVisibleCellBorder);
-        if (!onLeft) set('left', officeVisibleCellBorder);
-        if (!onRight) set('right', officeVisibleCellBorder);
+        if (!onTop) set('top', Map<String, dynamic>.from(border));
+        if (!onBottom) set('bottom', Map<String, dynamic>.from(border));
+        if (!onLeft) set('left', Map<String, dynamic>.from(border));
+        if (!onRight) set('right', Map<String, dynamic>.from(border));
       case OfficeCellBorders.top:
-        if (onTop) set('top', officeVisibleCellBorder);
+        if (onTop) set('top', Map<String, dynamic>.from(border));
       case OfficeCellBorders.bottom:
-        if (onBottom) set('bottom', officeVisibleCellBorder);
+        if (onBottom) set('bottom', Map<String, dynamic>.from(border));
       case OfficeCellBorders.left:
-        if (onLeft) set('left', officeVisibleCellBorder);
+        if (onLeft) set('left', Map<String, dynamic>.from(border));
       case OfficeCellBorders.right:
-        if (onRight) set('right', officeVisibleCellBorder);
+        if (onRight) set('right', Map<String, dynamic>.from(border));
     }
     if (sides.isEmpty) continue;
 
@@ -742,6 +743,13 @@ bool setCellBorders(
     changed = true;
   }
   if (!changed) return false;
+  final selection = state.selection;
+  if (selection is CellSelection) {
+    // Attribute replacement maps the cell boundary as deleted, although no
+    // cell moved. Keep the rectangle for the following border command.
+    tr.setSelection(CellSelection.create(tr.doc, selection.anchorCellPos,
+        selection.headCellPos, selection.cellPositions));
+  }
   dispatch(tr);
   return true;
 }

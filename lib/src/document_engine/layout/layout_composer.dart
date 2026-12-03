@@ -4199,11 +4199,36 @@ extension _TableComposition on LayoutComposer {
 
     final contentFit = tableWord?['layout'] == 'autofit' &&
         _map(tableWord?['width'])?['type'] == 'auto';
+    final declaredWidths = contentFit ? null : _tableColumnWidths(
+        table, availableTwips, minimumColumns: columnCount);
+    final borderColumnCount = declaredWidths?.length ?? columnCount;
+    final tableBorders = _map(tableWord?['borders']);
+    final defaultBorder = tableBorders == null ? const TableBorder() : null;
+    for (final row in rowSpecs) {
+      for (final cell in row.cells) {
+        TableBorder? edge(String side, bool outer, String inside) =>
+            _resolvedCellBorder(cell.borderMap, side,
+                _border(tableBorders?[outer ? side : inside]) ?? defaultBorder);
+        cell.borders = TableCellBorders(
+          top: edge('top', row.rowIndex == 0, 'insideH'),
+          bottom: edge('bottom', row.rowIndex + cell.rowSpan >= rowSpecs.length, 'insideH'),
+          left: edge('left', cell.columnIndex == 0, 'insideV'),
+          right: edge('right', cell.columnIndex + cell.columnSpan >= borderColumnCount, 'insideV'),
+        );
+        // Compound borders extend into the content area on both sides of
+        // the grid line. Keep at least that half-extent clear for the text.
+        int inset(int margin, TableBorder? border) => border?.style == 'double'
+            ? math.max(margin, (border!.widthTwips + 1) ~/ 2) : margin;
+        cell.marginTopTwips = inset(cell.marginTopTwips, cell.borders.top);
+        cell.marginBottomTwips = inset(cell.marginBottomTwips, cell.borders.bottom);
+        cell.marginLeftTwips = inset(cell.marginLeftTwips, cell.borders.left);
+        cell.marginRightTwips = inset(cell.marginRightTwips, cell.borders.right);
+      }
+    }
+
     final columnWidths = contentFit
-        ? _contentTableWidths(
-            rowSpecs, columnCount, availableTwips, diagnostics)
-        : _tableColumnWidths(table, availableTwips,
-            minimumColumns: columnCount);
+        ? _contentTableWidths(rowSpecs, columnCount, availableTwips, diagnostics)
+        : declaredWidths!;
     final gridWidthTwips =
         columnWidths.fold<int>(0, (sum, width) => sum + width);
     final remainingWidthTwips = availableTwips - gridWidthTwips;
@@ -4222,8 +4247,6 @@ extension _TableComposition on LayoutComposer {
       columnX.add(columnX.last + width);
     }
 
-    final tableBorders = _map(tableWord?['borders']);
-    final defaultBorder = tableBorders == null ? const TableBorder() : null;
     final trailingBorderExtentTwips =
         _tableTrailingBorderExtents(rowSpecs, tableBorders);
     yield true;
@@ -4408,8 +4431,6 @@ extension _TableComposition on LayoutComposer {
           TableCellVerticalAlign.bottom => free,
           TableCellVerticalAlign.top => 0,
         };
-        final spanEndRow = end - 1;
-        final spanEndColumn = cell.columnIndex + cell.columnSpan;
         cells.add(TableCellBox(
           nodeId: officeNodeId(cell.node),
           docPos: cell.docPos,
@@ -4436,32 +4457,7 @@ extension _TableComposition on LayoutComposer {
           marginRightTwips: cell.marginRightTwips,
           marginBottomTwips: cell.marginBottomTwips,
           marginLeftTwips: cell.marginLeftTwips,
-          borders: TableCellBorders(
-            top: _resolvedCellBorder(
-                cell.borderMap,
-                'top',
-                row.rowIndex == 0
-                    ? _border(tableBorders?['top']) ?? defaultBorder
-                    : _border(tableBorders?['insideH']) ?? defaultBorder),
-            bottom: _resolvedCellBorder(
-                cell.borderMap,
-                'bottom',
-                spanEndRow == rowSpecs.length - 1
-                    ? _border(tableBorders?['bottom']) ?? defaultBorder
-                    : _border(tableBorders?['insideH']) ?? defaultBorder),
-            left: _resolvedCellBorder(
-                cell.borderMap,
-                'left',
-                cell.columnIndex == 0
-                    ? _border(tableBorders?['left']) ?? defaultBorder
-                    : _border(tableBorders?['insideV']) ?? defaultBorder),
-            right: _resolvedCellBorder(
-                cell.borderMap,
-                'right',
-                spanEndColumn >= columnWidths.length
-                    ? _border(tableBorders?['right']) ?? defaultBorder
-                    : _border(tableBorders?['insideV']) ?? defaultBorder),
-          ),
+          borders: cell.borders,
         ));
       }
       result.add(TableRowBox(
@@ -5131,7 +5127,9 @@ extension _TableComposition on LayoutComposer {
     };
     return TableBorder(
       style: style,
-      widthTwips: (size * 2.5).round(),
+      // Word's double border uses the declared weight for EACH stroke,
+      // plus an equal gap. CSS/PDF receive the total occupied thickness.
+      widthTwips: (size * 2.5 * (style == 'double' ? 3 : 1)).round(),
       color: _cssColor(border['color']) ?? '#000000',
     );
   }
@@ -5332,10 +5330,11 @@ class _TableCellSpec {
   final String? backgroundColor;
   final TableCellVerticalAlign verticalAlign;
   final Map? borderMap;
-  final int marginTopTwips;
-  final int marginRightTwips;
-  final int marginBottomTwips;
-  final int marginLeftTwips;
+  late TableCellBorders borders;
+  int marginTopTwips;
+  int marginRightTwips;
+  int marginBottomTwips;
+  int marginLeftTwips;
 
   int columnIndex = 0;
   int xTwips = 0;

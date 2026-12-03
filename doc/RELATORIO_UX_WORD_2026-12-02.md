@@ -2404,6 +2404,46 @@ Na comparação manual, a amostra convertida no navegador com três colunas e Au
 
 Continuam pendentes a comparação nativa de todos os separadores e sua detecção automática, preferências de locale, opções persistidas entre aberturas, seleção envolvendo listas/estruturas heterogêneas, caixas de texto e objetos flutuantes, bem como a paridade visual exata da disposição dos campos do diálogo. Os testes de tabela aninhada desta rodada validam o modelo; não certificam todas as combinações de mesclagem, seções e paginação no Word.
 
+## Rodada 81 — caneta de borda e desenho de linhas duplas (03/12/2026)
+
+### UX-190 — Design da Tabela não permitia escolher espessura, linha ou cor da borda
+
+O Word para Mac foi inspecionado com uma tabela de teste em `Documento17`. O menu Espessura da Caneta oferece **¼, ½, ¾, 1, 1 ½, 2 ¼, 3, 4 ½ e 6 pt**. Esses nove valores agora estão disponíveis na guia Design da Tabela. Foram adicionados Estilo de Caneta, com Sem borda, Simples, Pontilhado, Tracejado (intervalo grande) e Duplo, e Cor da Caneta, com Automático e a paleta de cores padrão do editor. Os menus mostram amostras e identificam a escolha atual.
+
+A configuração é compartilhada pela ribbon e pelos comandos de borda da barra flutuante da tabela. Escolher uma medida/cor/linha não modifica o documento; aplicar Todas, Externas, Internas ou uma aresta usa a configuração escolhida. Sem Bordas continua removendo as arestas, independentemente da caneta. Cada aplicação fica isolada no histórico. As propriedades são gravadas em `word.borders` e sobrevivem à exportação DOCX.
+
+**Diferença ainda aberta:** no Word, escolher a espessura também ativou Pincel de Borda. A implementação desta rodada prepara os comandos de aplicação explícita; ainda não implementa pintura por arrasto nem sua ativação automática. O menu nativo também contém outras linhas compostas, ondas e efeitos 3D. Essas variantes não foram adicionadas como controles sem renderização correspondente.
+
+![Word: nove espessuras de caneta](screenshots/ux-2026-12-02/word-bordas-espessuras.png)
+![Word: catálogo completo de tipos de linha](screenshots/ux-2026-12-02/word-bordas-estilos.png)
+![Editor: menu de espessuras](screenshots/ux-2026-12-02/bordas-espessuras.png)
+
+### UX-191 — aplicar borda perdia a seleção retangular de células
+
+A regressão foi reproduzida ao formatar uma linha inteira e depois pedir Sem Bordas: a primeira alteração de atributos fazia o mapeamento tratar a fronteira das células como removida, colapsando a seleção. O comando agora recompõe a mesma `CellSelection`, pois as células não mudam de posição. É possível aplicar, remover e desfazer bordas consecutivamente sobre as mesmas células. O teste de navegador também verifica a manutenção das quatro células selecionadas.
+
+### UX-192 — bordas duplas tinham peso e geometria diferentes no editor, Word e PDF
+
+A amostra com caneta dupla vermelha de **3 pt** foi exportada e aberta no Word. A comparação revelou que o editor interpretava a medida como a espessura total das duas linhas e do vão, enquanto o Word desenhava cada traço com o peso escolhido. O compositor agora fornece ao DOM/PDF o espaço total da borda dupla, preservando o valor original em oitavos de ponto no DOCX.
+
+A borda CSS também deslocava os descendentes posicionados da célula, fazendo o texto avançar sobre a borda direita quando a espessura aumentava. O DOM agora desenha as bordas numa camada decorativa, centrada nas divisas da grade, sem alterar a origem do conteúdo, a geometria semântica da célula ou a captura de eventos. O compositor garante espaço interno mínimo para as bordas duplas e usa esse espaço no AutoAjuste ao Conteúdo.
+
+No PDF havia dois problemas adicionais: quatro arestas iguais eram convertidas num único retângulo sólido, e o caminho de linhas duplas separadas não deixava o vão correto entre traços. A renderização agora usa dois contornos fechados para uma moldura dupla uniforme, ou dois traços separados para uma aresta isolada. A inspeção visual encontrou e corrigiu os cantos abertos que surgiram na primeira tentativa com traços independentes.
+
+![Editor: bordas duplas vermelhas após correção](screenshots/ux-2026-12-02/bordas-duplas-vermelhas.png)
+![Mesmo DOCX aberto no Word](screenshots/ux-2026-12-02/word-bordas-duplas-docx.png)
+![PDF final renderizado com Poppler — corpo da amostra DOCX](screenshots/ux-2026-12-02/bordas-duplas-pdf.png)
+
+### Validação e limites
+
+**1.196 testes passaram: 996 VM e 200 Chrome.** Análise estática sem problemas. Logs: `/tmp/dq81_units.log`, `/tmp/dq81_browser.log`, `/tmp/dq81_analyze.log`, `/tmp/dq81_focused.log` e `/tmp/dq81_pdf_focused.log`.
+
+Cinco regressões VM cobrem bordas personalizadas, preservação das células fora da seleção, isolamento dos valores da caneta, remoção, projeção e DOCX. Duas regressões PDF verificam traços separados, espessura, vão e contornos fechados. Quatro regressões Chrome cobrem os quatro estilos visíveis, os controles, cor, peso, seleção retangular, limites do texto dentro da célula, desfazer/refazer e exportação cooperativa. O teste antigo de DOM foi atualizado para verificar a camada decorativa centrada, sem eventos ou conteúdo acessível duplicado.
+
+O Word foi usado para inspecionar os menus e abrir o DOCX exportado com bordas vermelhas. O PDF também foi exportado pela interface; depois da correção final dos cantos, o corpo da mesma amostra DOCX foi renderizado novamente pelo motor PDF e inspecionado em PNG com Poppler. `Documento17` foi descartado, o DOCX foi fechado sem edição e todas as abas locais de teste foram encerradas. O documento recuperado do usuário permaneceu intacto.
+
+Ainda faltam a galeria e a cascata condicional dos estilos de tabela, as opções de cabeçalho/totais/primeira e última coluna/faixas, o pincel de borda, cores de tema e personalizadas e os demais tipos de linha do Word. A comparação desta rodada não certifica todas as regras de prioridade em arestas compartilhadas, tabelas mescladas, margens zero, alturas exatas, bordas diagonais ou espessuras subpixel. Também não certifica o desenho de cantos com combinações diferentes de linhas/cores em cada aresta. A guia Design da Tabela continua em desenvolvimento.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

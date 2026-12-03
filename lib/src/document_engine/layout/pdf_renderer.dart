@@ -538,7 +538,17 @@ class PageGraphPdfRenderer {
     final sides = [borders.top, borders.right, borders.bottom, borders.left];
     final first = sides.first;
     if (first != null && sides.every((border) => _sameBorder(border, first))) {
-      if (first.isVisible) {
+      if (first.isVisible && first.style == 'double') {
+        final stroke = _twipsToPt(first.widthTwips) / 3;
+        // Closed paths join all four corners, unlike independent strokes
+        // which left a gap where the outer lines should meet.
+        for (final sign in [-1, 1]) {
+          final inset = stroke * sign;
+          builder.strokeRect(x + inset, y + inset,
+              width - inset * 2, height - inset * 2,
+              color: first.color, widthPx: stroke);
+        }
+      } else if (first.isVisible) {
         builder.strokeRect(x, y, width, height,
             color: first.color,
             widthPx: _twipsToPt(first.widthTwips),
@@ -566,7 +576,7 @@ class PageGraphPdfRenderer {
     //
     // A repartição segue a regra do CSS: três faixas iguais (linha, vão,
     // linha), então cada traço fica com um terço da espessura declarada.
-    if (border.style == 'double' && width >= 1.5) {
+    if (border.style == 'double') {
       final stroke = width / 3;
       final offset = width / 3;
       // A perpendicular: numa aresta horizontal desloca em y, numa vertical
@@ -574,8 +584,8 @@ class PageGraphPdfRenderer {
       // uma aresta de comprimento zero) que calcular o vetor normal.
       final horizontal = (y1 - y2).abs() <= (x1 - x2).abs();
       for (final sign in const [-1.0, 1.0]) {
-        final dx = horizontal ? 0.0 : sign * offset / 2;
-        final dy = horizontal ? sign * offset / 2 : 0.0;
+        final dx = horizontal ? 0.0 : sign * offset;
+        final dy = horizontal ? sign * offset : 0.0;
         builder.strokeLine(x1 + dx, y1 + dy, x2 + dx, y2 + dy,
             color: border.color, widthPx: stroke);
       }

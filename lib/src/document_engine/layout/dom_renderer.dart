@@ -447,8 +447,26 @@ class PageGraphDomRenderer {
                 'width:${_n(_px(cell.widthTwips))}px;'
                 'height:${_n(_px(cell.heightTwips))}px;'
                 '$background'
-                '${_bordersCss(cell.borders)}'
                 'box-sizing:border-box;');
+        // Borders are centered on the grid lines, like the PDF renderer.
+        // A CSS border on the cell itself shifts its positioned descendants
+        // and makes thick/double borders push text outside the measured box.
+        final borderLayer = document.createElement('div');
+        borderLayer.classes.add('$officeCssPrefix-cell-borders');
+        borderLayer.setAttribute('aria-hidden', 'true');
+        borderLayer.setAttribute('contenteditable', 'false');
+        double half(TableBorder? border) =>
+            border == null || !border.isVisible ? 0 : _px(border.widthTwips) / 2;
+        final left = half(cell.borders.left);
+        final right = half(cell.borders.right);
+        final top = half(cell.borders.top);
+        final bottom = half(cell.borders.bottom);
+        borderLayer.setAttribute('style', 'position:absolute;pointer-events:none;'
+            'left:${_n(-left)}px;top:${_n(-top)}px;'
+            'width:${_n(_px(cell.widthTwips) + left + right)}px;'
+            'height:${_n(_px(cell.heightTwips) + top + bottom)}px;'
+            'box-sizing:border-box;${_bordersCss(cell.borders)}');
+        cellElement.append(borderLayer);
         for (final content in cell.fragments) {
           if (content is TableFragment) {
             cellElement.append(_renderTable(content,

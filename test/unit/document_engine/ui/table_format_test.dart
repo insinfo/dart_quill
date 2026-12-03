@@ -103,6 +103,38 @@ void main() {
   }
 
   group('bordas', () {
+    for (final style in ['single', 'dotted', 'dashed', 'double', 'nil']) {
+      test('custom border $style preserves unselected cells and survives DOCX', () {
+        final doc = grid3x3();
+        final pen = {'val': style, 'sizeEighths': 24, 'color': 'C00000'};
+        final after = run(rowSelected(doc, 1), (s, dispatch) =>
+            ops.setCellBorders(s, dispatch, ops.OfficeCellBorders.all, border: pen));
+        for (var column = 0; column < 3; column++) {
+          expect(bordersOf(after.doc, 1, column)!['top'], pen);
+        }
+        expect(bordersOf(after.doc, 0, 0), isNull);
+        final codec = OfficeDocxCodec(schema: schema);
+        final loaded = PMNode.fromJSON(schema,
+            codec.import(codec.exportDocument(after.doc)).snapshot.body);
+        final actual = bordersOf(loaded, 1, 1)!['top'] as Map;
+        expect(actual['val'], style);
+        if (style != 'nil') {
+          expect(actual['sizeEighths'], 24);
+          expect(actual['color'], 'C00000');
+        }
+        final graph = LayoutComposer().compose(after.doc);
+        final projected = graph.pages.first.fragments.whereType<TableFragment>().first.rows[1].cells[1].borders.top!;
+        expect(projected.style, style == 'nil' ? 'none' : style == 'single' ? 'solid' : style);
+        expect(projected.widthTwips, style == 'nil' ? 0 : style == 'double' ? 180 : 60);
+        if (style != 'nil') expect(projected.color.toUpperCase(), '#C00000');
+        pen['color'] = '00FF00';
+        expect(bordersOf(after.doc, 1, 1)!['top']['color'], 'C00000');
+        final removed = run(after, (s, dispatch) => ops.setCellBorders(
+            s, dispatch, ops.OfficeCellBorders.none, border: pen));
+        expect(bordersOf(removed.doc, 1, 1)!['top']['val'], 'nil');
+      });
+    }
+
     test('todas as bordas gravam as quatro arestas em word.borders', () {
       final doc = grid3x3();
       final after = run(

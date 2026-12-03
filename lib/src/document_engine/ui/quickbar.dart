@@ -30,6 +30,7 @@ import 'overlay.dart';
 import 'ribbon.dart';
 import 'ribbon_actions.dart' as actions;
 import 'table_ops.dart' as table_ops;
+import 'table_border_pen.dart';
 import 'tabs/home_tab.dart';
 import 'tabs/table_design_tab.dart';
 
@@ -261,8 +262,7 @@ class OfficeSelectionQuickbar {
           OfficeMenuEntry(
               label: label,
               icon: icon,
-              onSelect: () => run(() => table_ops.setCellBorders(
-                  state(), controller.dispatch, which))),
+              onSelect: () => officeTableBorderPen(controller).apply(which)),
       ],
       icon: 'border-all',
       extraClass: 'dq-office-qb-menu',

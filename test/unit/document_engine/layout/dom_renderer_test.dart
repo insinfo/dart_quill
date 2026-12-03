@@ -313,7 +313,13 @@ void main() {
       expect(rowElements, hasLength(3));
       final cells = childrenOf(rowElements.first);
       expect(cells, hasLength(2));
-      expect(cells.first.getAttribute('style'), contains('border:1px solid'));
+      expect(cells.first.getAttribute('style'), isNot(contains('border:')));
+      final decoration = childrenOf(cells.first).first;
+      expect(decoration.classes.contains('dq-office-cell-borders'), isTrue);
+      expect(decoration.getAttribute('style'), contains('border:1px solid'));
+      expect(decoration.getAttribute('style'), contains('left:-0.5px;top:-0.5px;'));
+      expect(decoration.getAttribute('style'), contains('pointer-events:none'));
+      expect(decoration.getAttribute('aria-hidden'), 'true');
       expect(textOf(cells.first), contains('A0'));
       expect(textOf(cells.last), contains('B0'));
     });

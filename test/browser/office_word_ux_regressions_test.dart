@@ -1087,6 +1087,84 @@ void main() {
   });
 
 
+  for (final (label, style) in [('Simples', 'solid'), ('Pontilhado', 'dotted'),
+      ('Tracejado (intervalo grande)', 'dashed'), ('Duplo', 'double')]) {
+    test('table border pen $label keeps rectangle and persists through undo and DOCX', () async {
+      mount(paragraphs: 1);
+      editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+      editor.view.focus();
+      final data = web.DataTransfer()..setData('text/html',
+          '<table border="1"><tr><td>Alfa</td><td>Beta</td></tr><tr><td>Gama</td><td>Delta</td></tr></table>');
+      web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste',
+          web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: data)));
+      final cells = <int>[];
+      editor.state.doc.descendants((node, pos, parent, index) {
+        if (node.type.name == 'tableCell') cells.add(pos);
+        return true;
+      });
+      editor.view.dispatch(editor.state.tr..setSelection(CellSelection.create(
+          editor.state.doc, cells.first, cells.last, cells)));
+      editor.view.focus();
+      final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+      for (var i = 0; i < tabs.length; i++) {
+        final tab = tabs.item(i)! as web.HTMLElement;
+        if (tab.textContent == 'Design da Tabela') tab.click();
+      }
+      final original = editor.state.doc;
+      void click(String selector) => (nativeHost.querySelector(selector)! as web.HTMLElement).click();
+      void choose(String title, String label) {
+        click('[title="$title"]');
+        click('[role="menuitem"][aria-label="$label"]');
+      }
+      choose('Estilo de Caneta', label);
+      choose('Espessura da Caneta', '3 pt');
+      choose('Cor da Caneta', '#C00000');
+      expect(editor.state.doc.eq(original), isTrue);
+      click('[title="Todas as bordas"]');
+      final result = editor.state.doc;
+      expect(editor.state.selection, isA<CellSelection>());
+      expect((editor.state.selection as CellSelection).cellPositions.length, 4);
+      final rendered = nativeHost.querySelector('[role="cell"]')!;
+      var css = web.window.getComputedStyle(rendered.querySelector('.dq-office-cell-borders')!);
+      expect(css.borderTopStyle, style);
+      expect(css.borderTopWidth, style == 'double' ? '12px' : '4px');
+      expect(css.borderTopColor, 'rgb(192, 0, 0)');
+      final cellRect = rendered.getBoundingClientRect();
+      final runRect = rendered.querySelector('.dq-office-run')!.getBoundingClientRect();
+      final halfBorder = style == 'double' ? 6 : 2;
+      expect(runRect.left, greaterThanOrEqualTo(cellRect.left + halfBorder - 0.1));
+      expect(runRect.right, lessThanOrEqualTo(cellRect.right - halfBorder + 0.1));
+
+      key('z', ctrl: true);
+      expect(editor.state.doc.eq(original), isTrue);
+      key('y', ctrl: true);
+      expect(editor.state.doc.eq(result), isTrue);
+      click('[title="Sem bordas"]');
+      final cleared = editor.state.doc;
+      cleared.descendants((node, pos, parent, index) {
+        if (node.type.name == 'tableCell') expect(node.attrs['word']['borders']['top']['val'], 'nil');
+        return true;
+      });
+      key('z', ctrl: true);
+      expect(editor.state.doc.eq(result), isTrue);
+      final loaded = PMNode.fromJSON(schema,
+          OfficeDocxCodec(schema: schema).import(await editor.exportDocxAsync()).snapshot.body);
+      loaded.descendants((node, pos, parent, index) {
+        if (node.type.name == 'tableCell') {
+          final border = node.attrs['word']['borders']['top'];
+          expect(border['sizeEighths'], 24);
+          expect(border['color'], 'C00000');
+          expect(border['val'], style == 'solid' ? 'single' : style);
+        }
+        return true;
+      });
+      // Tool settings survive undo/redo and changing the ribbon tab.
+      click('[title="Espessura da Caneta"]');
+      expect(nativeHost.querySelector('[role="menuitem"][aria-label="3 pt"]')!.classList.contains('dq-office-menu-item-checked'), isTrue);
+      key('Escape');
+    });
+  }
+
   for (final mode in ['textTabs', 'textParagraphs', 'textCommas', 'textOther']) {
     test('Convert Text to Table dialog $mode keeps styles, undo, widths and DOCX', () async {
       mount(paragraphs: 1);
