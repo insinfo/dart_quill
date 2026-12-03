@@ -20,36 +20,49 @@ import '../layout/page_graph.dart';
 ///
 /// Uma tabela longa aparece em VÁRIOS fragmentos (um por página); vale o
 /// primeiro que contém a posição, que é a página onde o cursor está.
-TableFragment? officeTableFragmentAt(PageGraph graph, int docPos) {
-  for (final page in graph.pages) {
-    for (final fragment in page.fragments) {
-      if (fragment is! TableFragment) continue;
-      if (docPos >= fragment.docFrom && docPos <= fragment.docTo) {
-        return fragment;
+Iterable<({TableFragment table, int left})> _tables(
+    Iterable<PageFragment> fragments,
+    [int left = 0]) sync* {
+  for (final fragment in fragments) {
+    if (fragment is! TableFragment) continue;
+    yield (table: fragment, left: left);
+    for (final row in fragment.rows) {
+      if (row.isRepeatedHeader) continue;
+      for (final cell in row.cells) {
+        if (cell.isMergeContinuation) continue;
+        yield* _tables(cell.tables, left + cell.xTwips + cell.marginLeftTwips);
       }
     }
   }
-  return null;
 }
 
-/// Todos os fragmentos da tabela cujo nó começa em [tablePos].
-///
-/// A largura de coluna é a mesma em todas as páginas, mas o fragmento da
-/// página onde o cursor está pode ser justamente o que só tem células
-/// mescladas; varrer todos dá a grade completa.
+TableFragment? officeTableFragmentAt(PageGraph graph, int docPos) {
+  TableFragment? found;
+  for (final page in graph.pages) {
+    for (final entry in _tables(page.fragments)) {
+      final fragment = entry.table;
+      if (docPos >= fragment.docFrom &&
+          docPos <= fragment.docTo &&
+          (found == null || fragment.docFrom > found.docFrom)) {
+        found = fragment;
+      }
+    }
+  }
+  return found;
+}
+
+/// Includes nested tables, retaining their cell-relative coordinates.
 List<TableFragment> officeTableFragments(PageGraph graph, int tablePos) => [
       for (final page in graph.pages)
-        for (final fragment in page.fragments)
-          if (fragment is TableFragment && fragment.docFrom == tablePos)
-            fragment,
+        for (final entry in _tables(page.fragments))
+          if (entry.table.docFrom == tablePos) entry.table,
     ];
 
 /// A caixa composta da célula cujo NÓ começa em [cellPos].
 TableCellBox? officeTableCellBox(PageGraph graph, int cellPos) {
   for (final page in graph.pages) {
-    for (final fragment in page.fragments) {
-      if (fragment is! TableFragment) continue;
-      for (final row in fragment.rows) {
+    for (final entry in _tables(page.fragments)) {
+      for (final row in entry.table.rows) {
         // Uma cópia de cabeçalho repetido projeta a MESMA célula de novo, com
         // a mesma posição de documento: responder com ela daria a geometria
         // da página errada.
@@ -145,17 +158,17 @@ List<int> officeTableColumnEdges(
 /// Não é sempre zero: `w:gridBefore`/`w:widthBefore` deslocam a primeira
 /// célula de linhas irregulares, e o compositor honra os dois.
 int officeTableLeftTwips(PageGraph graph, int tablePos) {
-  var left = 0;
-  var found = false;
-  for (final fragment in officeTableFragments(graph, tablePos)) {
-    for (final row in fragment.rows) {
-      for (final cell in row.cells) {
-        if (!found || cell.xTwips < left) {
-          left = cell.xTwips;
-          found = true;
+  int? left;
+  for (final page in graph.pages) {
+    for (final entry in _tables(page.fragments)) {
+      if (entry.table.docFrom != tablePos) continue;
+      for (final row in entry.table.rows) {
+        for (final cell in row.cells) {
+          final x = entry.left + cell.xTwips;
+          if (left == null || x < left) left = x;
         }
       }
     }
   }
-  return found ? left : 0;
+  return left ?? 0;
 }

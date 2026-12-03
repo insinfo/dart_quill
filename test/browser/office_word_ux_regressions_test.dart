@@ -695,6 +695,43 @@ void main() {
     expect(editor.state.doc.toJSON(), before);
   });
 
+  test('nested tables render, navigate and retain content in DOCX', () {
+    mount(paragraphs: 1);
+    editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+    editor.view.focus();
+    final data = web.DataTransfer()..setData('text/html',
+        '<table><tr><td><p>Antes</p><table><tr><td>Um</td><td>Dois</td></tr>'
+        '<tr><td>Três</td><td>Quatro</td></tr></table><p>Depois</p></td>'
+        '<td>Vizinha</td></tr></table>');
+    web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste',
+        web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: data)));
+    expect(nativeHost.querySelectorAll('[role="table"]').length, 2);
+    expect(nativeHost.querySelectorAll('[role="cell"]').length, 6);
+    var position = 0;
+    editor.state.doc.descendants((node, pos, parent, index) {
+      if (node.isText && node.text == 'Um') position = pos;
+      return true;
+    });
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, position)));
+    editor.view.focus();
+    expect(nativeHost.querySelectorAll('.dq-office-colmark').length, 2);
+    expect(nativeHost.querySelectorAll('.dq-office-rowmark').length, 2);
+    expect(officeWordStatistics(editor).lines, 7);
+    editor.view.dispatch(editor.state.tr..insertText('Novo '));
+    expect(nativeHost.textContent, contains('Novo Um'));
+    key('Tab');
+    expect(editor.state.selection.fromRes.parent.textContent, 'Dois');
+    selectTableRow(editor.state, editor.view.dispatch);
+    expect(officeWordStatistics(editor).words, 3);
+    expect(officeWordStatistics(editor).lines, 2);
+    final loaded = PMNode.fromJSON(schema,
+        OfficeDocxCodec(schema: schema).import(editor.exportDocx()).snapshot.body);
+    editor.openDocument(loaded);
+    expect(nativeHost.querySelectorAll('[role="table"]').length, 2);
+    expect(nativeHost.textContent, contains('Novo Um'));
+    expect(nativeHost.textContent, contains('Vizinha'));
+  });
+
   test('table paste clips excess rows and repeats non-divisible sources', () {
     mount(paragraphs: 1);
     editor.openDocument(schema.node('doc', null, Fragment.from([

@@ -318,12 +318,17 @@ class PageGraphDomRenderer {
     return element;
   }
 
-  DomElement _renderTable(TableFragment fragment, {int leftOffsetTwips = 0}) {
+  DomElement _renderTable(TableFragment fragment,
+      {int leftOffsetTwips = 0,
+      int topOffsetTwips = 0,
+      bool projectedCopy = false}) {
     final element = document.createElement('div');
     element.classes.add('$officeCssPrefix-table');
     element.setAttribute('role', 'table');
-    _nodeAnchor(
-        element, fragment.docPos, fragment.nodeId ?? fragment.sourceTableId);
+    if (!projectedCopy) {
+      _nodeAnchor(
+          element, fragment.docPos, fragment.nodeId ?? fragment.sourceTableId);
+    }
     _docRange(element, fragment.docFrom, fragment.docTo);
     _sourceIdentity(element, tableId: fragment.sourceTableId);
     var tableWidth = 0;
@@ -337,7 +342,7 @@ class PageGraphDomRenderer {
         'style',
         'position:absolute;'
             'left:${_n(_px(leftOffsetTwips))}px;'
-            'top:${_n(_px(fragment.yTwips))}px;'
+            'top:${_n(_px(fragment.yTwips + topOffsetTwips))}px;'
             'width:${_n(_px(tableWidth))}px;'
             'height:${_n(_px(fragment.heightTwips))}px;');
 
@@ -354,7 +359,7 @@ class PageGraphDomRenderer {
         rowId: row.sourceRowId,
         rowIndex: row.sourceRowIndex,
       );
-      if (!row.isRepeatedHeader) {
+      if (!(projectedCopy || row.isRepeatedHeader)) {
         _nodeAnchor(rowElement, row.docPos, row.nodeId ?? row.sourceRowId);
       } else {
         rowElement.classes.add('$officeCssPrefix-table-row-repeated-header');
@@ -399,7 +404,7 @@ class PageGraphDomRenderer {
           rowIndex: cell.sourceRowIndex,
           cellIndex: cell.sourceCellIndex,
         );
-        if (!row.isRepeatedHeader) {
+        if (!(projectedCopy || row.isRepeatedHeader)) {
           _nodeAnchor(
               cellElement, cell.docPos, cell.nodeId ?? cell.sourceCellId);
         }
@@ -444,12 +449,19 @@ class PageGraphDomRenderer {
                 '$background'
                 '${_bordersCss(cell.borders)}'
                 'box-sizing:border-box;');
-        for (final block in cell.blocks) {
-          cellElement.append(_renderBlock(block,
+        for (final content in cell.fragments) {
+          if (content is TableFragment) {
+            cellElement.append(_renderTable(content,
+                leftOffsetTwips: cell.marginLeftTwips,
+                topOffsetTwips: cell.contentOffsetTwips,
+                projectedCopy: projectedCopy || row.isRepeatedHeader));
+            continue;
+          }
+          cellElement.append(_renderBlock(content as BlockFragment,
               availableTwips: cell.widthTwips,
               withMarker: true,
               topOffsetTwips: cell.contentOffsetTwips,
-              projectedCopy: row.isRepeatedHeader));
+              projectedCopy: projectedCopy || row.isRepeatedHeader));
         }
         rowElement.append(cellElement);
       }

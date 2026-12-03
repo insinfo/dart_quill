@@ -2063,6 +2063,33 @@ Duas novas regressões VM cobrem origem maior e repetição parcial; a regressã
 
 Permanecem pendentes células mescladas, inserção de linhas com grade incompatível, repetição horizontal comparada manualmente, integração completa com dados de planilhas e equivalência do caret após todas as modalidades de colagem. O tratamento desta rodada não resolve a projeção/edição de tabelas aninhadas.
 
+## Rodada 69 — tabelas aninhadas visíveis e editáveis (03/12/2026)
+
+### UX-168 — tabela dentro de célula aparecia como caracteres substitutos
+
+A colagem já preservava o modelo da tabela interna, mas o compositor passava esse nó pelo quebrador de linhas de parágrafo. As células internas acabavam projetadas como objetos substitutos, sem grade editável. O `PageGraph` agora compõe tabelas recursivamente, usando a largura interna da célula, suas margens e o espaço ocupado pelos parágrafos anteriores e posteriores. DOM e PDF percorrem essa estrutura; as posições internas entram no mapa de páginas e acompanham os deslocamentos do documento. O parágrafo obrigatório após uma tabela não é mais eliminado visualmente pela regra de colapso de parágrafos finais vazios.
+
+No Word para macOS, colei uma tabela HTML externa de uma linha e duas colunas, com os parágrafos `Antes`/`Depois` e uma tabela interna 2×2 à esquerda, além de `Vizinha` à direita. O Word apresentou a hierarquia e sete palavras. Repeti o cenário no editor: as seis células apareceram, editei `Um` para `Um editado`, naveguei com Tab até `Dois` e verifiquei Cmd+Z/Cmd+Shift+Z. Selecionar e copiar a linha interna produziu `Um editado\tDois`, sem incluir `Antes`, `Depois` ou `Vizinha`.
+
+![Tabela aninhada no Word](screenshots/ux-2026-12-02/word-tabela-aninhada.png)
+![Tabela aninhada editável no editor](screenshots/ux-2026-12-02/tabela-aninhada-editavel.png)
+
+### UX-169 — régua e propriedades ignoravam a grade interna
+
+As consultas de geometria agora percorrem as tabelas internas e somam o deslocamento da célula externa ao posicionar as divisas horizontais. Os marcadores de altura usam as duas linhas internas. A largura inicial do arrasto da primeira coluna desconta a origem da tabela; antes, o deslocamento de uma tabela dentro da segunda célula externa seria incorporado à largura da coluna. Uma regressão específica verifica o arrasto de 800 para 1.100 twips, preservando a outra coluna e a grade externa.
+
+### UX-170 — estatísticas e PDF omitiam linhas da tabela interna
+
+A contagem de linhas e páginas da seleção agora percorre as tabelas internas. O diálogo mostrou sete linhas e sete parágrafos no cenário, e oito palavras após acrescentar `editado`. O teste Chrome confirma duas linhas ao selecionar a linha interna. A exportação DOCX, reimportada pelo codec e aberta novamente no editor, manteve duas tabelas e o texto editado. O teste PDF lê de volta os sete textos e compara os caminhos síncrono e assíncrono; não foi realizada inspeção visual do PDF nesta rodada.
+
+### Validação e limites
+
+**1.099 testes distintos passaram: 932 VM e 167 Chrome.** A execução ampla VM incluiu toda a pasta de layout (930 testes naquele momento); depois passaram as duas regressões adicionais de paginação e arrasto, junto das respectivas suítes focadas. Análise estática sem problemas. Logs: `/tmp/dq69_units.log`, `/tmp/dq69_nested.log`, `/tmp/dq69_ruler.log`, `/tmp/dq69_focus.log`, `/tmp/dq69_browser.log` e `/tmp/dq69_analyze.log`.
+
+A linha externa que contém tabela interna é mantida inteira na paginação, evitando perder o conteúdo durante a divisão de linhas. A regressão verifica sua transferência para a página seguinte e o mapeamento do texto interno nessa página. **Continua pendente dividir uma tabela aninhada longa entre páginas**, sobretudo quando uma única linha externa excede a área útil. Também permanecem pendentes equivalência de AutoAjuste ao conteúdo (o Word deixa o HTML sem largura mais estreito), redistribuição de larguras quando a grade interna já ocupa toda a célula e os demais cenários de mesclagem/colagem registrados nas rodadas anteriores. O arrasto manual confirmou alteração da coluna interna, mas a recomposição ainda reduz proporcionalmente a grade ao ultrapassar a largura disponível; não é declarada equivalência desse gesto com o Word.
+
+O documento temporário `Documento2` do Word foi descartado; `Documento1 - Recuperado` permaneceu intacto. A aba isolada de teste do navegador foi encerrada.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

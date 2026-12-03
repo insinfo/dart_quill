@@ -2294,6 +2294,7 @@ class LayoutComposer {
   ) {
     return cell.childCount > 1 &&
         blockIndex == cell.childCount - 1 &&
+        cell.child(blockIndex - 1).type.name != 'table' &&
         block.type.name == 'paragraph' &&
         block.childCount == 0 &&
         block.attrs['word'] is Map;
@@ -4120,6 +4121,27 @@ extension _TableComposition on LayoutComposer {
         int? previousAfterTwips;
         final cellListCounter = OfficeListCounter();
         cell.node.content.forEach((inner, innerOffset, innerIndex) {
+          if (inner.type.name == 'table') {
+            final nestedPos = cell.docPos + innerOffset + 1;
+            final nestedRows = _composeTableRows(inner, diagnostics,
+                tableDocPos: nestedPos,
+                availableTwips: innerWidth > 0 ? innerWidth : 1,
+                honorRenderedPageBreaks: honorRenderedPageBreaks);
+            final height =
+                nestedRows.fold<int>(0, (sum, row) => sum + row.heightTwips);
+            cell.tables.add(TableFragment(
+              nodeId: officeNodeId(inner),
+              sourceTableId: officeNodeId(inner),
+              docPos: nestedPos,
+              docPosEnd: nestedPos + inner.content.size,
+              rows: nestedRows,
+              yTwips: y,
+              heightTwips: height,
+            ));
+            y += height;
+            previousAfterTwips = null;
+            return;
+          }
           if (LayoutComposer._isZeroLayoutOpaqueBlock(inner)) {
             cell.blocks.add(BlockFragment(
               nodeId: officeNodeId(inner),
@@ -4279,6 +4301,7 @@ extension _TableComposition on LayoutComposer {
           xTwips: cell.xTwips,
           widthTwips: cell.widthTwips,
           blocks: cell.blocks,
+          tables: cell.tables,
           contentHeightTwips: cell.contentHeightTwips,
           heightTwips: cellHeight,
           columnIndex: cell.columnIndex,
@@ -4355,8 +4378,10 @@ extension _TableComposition on LayoutComposer {
         row.repeatHeader ||
         availableTwips <= 0 ||
         availableTwips >= row.heightTwips ||
-        row.cells
-            .any((cell) => cell.rowSpan != 1 || cell.isMergeContinuation)) {
+        row.cells.any((cell) =>
+            cell.rowSpan != 1 ||
+            cell.isMergeContinuation ||
+            cell.tables.isNotEmpty)) {
       return null;
     }
 
@@ -4982,7 +5007,12 @@ Iterable<PositionMapEntry> _tablePositionEntries(
           pageIndex: pageIndex,
         );
       }
-      for (final block in cell.blocks) {
+      for (final fragment in cell.fragments) {
+        if (fragment is TableFragment) {
+          yield* _tablePositionEntries(fragment.rows, pageIndex);
+          continue;
+        }
+        final block = fragment as BlockFragment;
         if (block.lines.isEmpty) {
           yield PositionMapEntry(
             docPosStart: block.docPos,
@@ -5098,6 +5128,7 @@ class _TableCellSpec {
   int widthTwips = 0;
   bool isMergeContinuation = false;
   final List<BlockFragment> blocks = [];
+  final List<TableFragment> tables = [];
   int contentHeightTwips = 0;
 }
 

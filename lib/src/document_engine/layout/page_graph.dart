@@ -750,6 +750,7 @@ class TableCellBox {
     required this.xTwips,
     required this.widthTwips,
     required this.blocks,
+    this.tables = const [],
     required this.contentHeightTwips,
     this.heightTwips = 0,
     this.columnIndex = 0,
@@ -789,6 +790,14 @@ class TableCellBox {
 
   /// Blocos internos (yTwips relativo ao TOPO da célula).
   final List<BlockFragment> blocks;
+
+  /// Nested tables use coordinates relative to the cell content area.
+  final List<TableFragment> tables;
+
+  /// Document order is also DOM order, including paragraphs after a table.
+  List<PageFragment> get fragments => <PageFragment>[...blocks, ...tables]
+    ..sort((a, b) => a.docPos.compareTo(b.docPos));
+
   final int contentHeightTwips;
 
   /// Altura visual, incluindo todas as linhas cobertas por [rowSpan].
@@ -828,6 +837,7 @@ class TableCellBox {
         xTwips: xTwips,
         widthTwips: widthTwips,
         blocks: [for (final block in blocks) block.shifted(docPosDelta)],
+        tables: [for (final table in tables) table.shifted(docPosDelta)],
         contentHeightTwips: contentHeightTwips,
         heightTwips: heightTwips,
         columnIndex: columnIndex,

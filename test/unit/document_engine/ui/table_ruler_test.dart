@@ -148,6 +148,36 @@ void main() {
   }
 
   group('marcadores de coluna na régua', () {
+    test('nested first-column drag excludes the containing cell offset', () {
+      final nested = schema.node('table', {'colWidths': [800, 1000]},
+          Fragment.from([schema.node('tableRow', null,
+              Fragment.from([cell('inner'), cell('other')]))]));
+      final doc = schema.node('doc', null, Fragment.from([
+        schema.node('table', {'colWidths': [3000, 4000]},
+            Fragment.from([schema.node('tableRow', null, Fragment.from([
+              cell('outside'),
+              schema.node('tableCell', null, Fragment.from([nested]))
+            ]))]))
+      ]));
+      final target = mount(doc);
+      var textPos = 0;
+      var tablePos = 0;
+      doc.descendants((node, pos, parent, index) {
+        if (node == nested) tablePos = pos;
+        if (node.isText && node.text == 'inner') textPos = pos;
+        return true;
+      });
+      target.dispatch(target.state.tr
+        ..setSelection(TextSelection.create(target.state.doc, textPos)));
+      expect(marks().length, 2);
+      expect(markEdges().first, 3860);
+      down(marks().first, x: 100);
+      up(x: 100 + _pxFor(300));
+      expect(target.state.doc.nodeAt(tablePos)!.attrs['colWidths'], [1100, 1000]);
+      expect(markEdges().first, 4160);
+      expect(target.state.doc.child(0).attrs['colWidths'], [3000, 4000]);
+    });
+
     test('fora de tabela a régua não mostra divisa nenhuma', () {
       mount(tableDoc(colWidths: [1500, 2500, 2000]));
       expect(marks(), isEmpty,

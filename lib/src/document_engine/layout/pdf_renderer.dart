@@ -160,6 +160,16 @@ class PageGraphPdfRenderer {
       }
     }
 
+    void collectTable(TableFragment table) {
+      for (final row in table.rows) {
+        for (final cell in row.cells) {
+          if (cell.isMergeContinuation) continue;
+          cell.blocks.forEach(collect);
+          cell.tables.forEach(collectTable);
+        }
+      }
+    }
+
     for (final page in graph.pages) {
       // As regiões contam para o subset: uma fonte usada só no timbre
       // precisa estar embutida, senão o cabeçalho sai em branco.
@@ -170,12 +180,7 @@ class PageGraphPdfRenderer {
           case BlockFragment():
             collect(fragment);
           case TableFragment():
-            for (final row in fragment.rows) {
-              for (final cell in row.cells) {
-                if (cell.isMergeContinuation) continue;
-                cell.blocks.forEach(collect);
-              }
-            }
+            collectTable(fragment);
         }
       }
     }
@@ -463,6 +468,12 @@ class PageGraphPdfRenderer {
           builder.fillRect(x, y, width, height, cell.backgroundColor!);
         }
         _renderCellBorders(builder, cell.borders, x, y, width, height);
+        for (final nested in cell.tables) {
+          _renderTable(
+              writer, images, xObjects, floatingTextBoxes, builder, nested,
+              contentX: x + _twipsToPt(cell.marginLeftTwips),
+              top: y + _twipsToPt(nested.yTwips + cell.contentOffsetTwips));
+        }
         for (final block in cell.blocks) {
           _renderBlock(
             writer,

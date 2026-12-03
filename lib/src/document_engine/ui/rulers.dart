@@ -570,7 +570,9 @@ class OfficeHorizontalRuler {
       marker.setAttribute('title', 'Mover a divisa da coluna ${i + 1}');
       marker.setAttribute('data-column', '$i');
       marker.setAttribute('data-edge-twips', '$edge');
-      final startWidth = i == 0 ? edges[0] : edges[i] - edges[i - 1];
+      final startWidth = edges[i] - (i == 0
+          ? officeTableLeftTwips(controller.activeView.pageGraph, map.tablePos)
+          : edges[i - 1]);
       marker.addEventListener('pointerdown', (event) {
         if (event is! DomMouseEvent || event.button != 0) return;
         event.preventDefault();

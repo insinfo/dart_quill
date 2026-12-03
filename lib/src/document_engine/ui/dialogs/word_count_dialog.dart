@@ -107,18 +107,24 @@ OfficeWordStatistics officeWordStatistics(OfficeWordController controller,
     }
   }
 
+  void countTable(TableFragment table, int pageIndex) {
+    for (final row in table.rows.where((row) => !row.isRepeatedHeader)) {
+      for (final cell in row.cells) {
+        if (cell.isMergeContinuation) continue;
+        for (final block in cell.blocks) {
+          countBlock(block, pageIndex);
+        }
+        for (final nested in cell.tables) {
+          countTable(nested, pageIndex);
+        }
+      }
+    }
+  }
+
   for (final page in view.pageGraph.pages) {
     for (final fragment in page.fragments) {
       if (fragment is BlockFragment) countBlock(fragment, page.index);
-      if (fragment is TableFragment) {
-        for (final row in fragment.rows.where((row) => !row.isRepeatedHeader)) {
-          for (final cell in row.cells) {
-            for (final block in cell.blocks) {
-              countBlock(block, page.index);
-            }
-          }
-        }
-      }
+      if (fragment is TableFragment) countTable(fragment, page.index);
     }
   }
   return OfficeWordStatistics(
