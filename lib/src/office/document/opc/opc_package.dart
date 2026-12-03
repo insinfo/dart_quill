@@ -18,17 +18,21 @@ class OpcPackage {
   final ContentTypes contentTypes;
 
   final Map<String, Relationships> _relsCache = {};
+  final String Function(String)? _xmlReadTransform;
+  final Map<String, String> _xmlReadCache = {};
 
-  OpcPackage._(this.archive, this.contentTypes);
+  OpcPackage._(this.archive, this.contentTypes, this._xmlReadTransform);
 
-  factory OpcPackage.decode(Uint8List bytes) {
+  factory OpcPackage.decode(Uint8List bytes,
+      {String Function(String)? xmlReadTransform}) {
     final archive = ZipArchive.decodeBytes(bytes);
     final contentTypesXml = archive.readString('[Content_Types].xml');
     if (contentTypesXml == null) {
       throw const FormatException(
           'Pacote OPC inválido: [Content_Types].xml ausente.');
     }
-    return OpcPackage._(archive, ContentTypes.parse(contentTypesXml));
+    return OpcPackage._(
+        archive, ContentTypes.parse(contentTypesXml), xmlReadTransform);
   }
 
   /// Nomes de todas as partes do pacote (inclui `[Content_Types].xml`).
@@ -39,8 +43,17 @@ class OpcPackage {
   Uint8List? partBytes(String partName) =>
       archive.readBytes(_normalize(partName));
 
-  String? partString(String partName) =>
-      archive.readString(_normalize(partName));
+  /// Optional XML read views do not modify the archive or byte passthrough.
+  String? partString(String partName) {
+    final name = _normalize(partName);
+    final transform = _xmlReadTransform;
+    if (transform == null || !name.endsWith('.xml')) {
+      return archive.readString(name);
+    }
+    if (_xmlReadCache.containsKey(name)) return _xmlReadCache[name];
+    final source = archive.readString(name);
+    return source == null ? null : _xmlReadCache[name] = transform(source);
+  }
 
   XmlDocument? partXml(String partName) {
     final xml = partString(partName);
@@ -55,6 +68,7 @@ class OpcPackage {
   void setPart(String partName, List<int> bytes) {
     final name = _normalize(partName);
     archive.setFile(name, bytes);
+    _xmlReadCache.remove(name);
     if (name == '[Content_Types].xml' || _isRelsPart(name)) {
       _relsCache.remove(name);
     }
@@ -66,6 +80,7 @@ class OpcPackage {
   bool removePart(String partName) {
     final name = _normalize(partName);
     _relsCache.remove(_relsPartNameFor(name));
+    _xmlReadCache.remove(name);
     return archive.removeFile(name);
   }
 

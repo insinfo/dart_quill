@@ -3690,6 +3690,42 @@ A comparação manual cobriu uma coluna de tabela simples em modo fixo. A distri
 
 Uma amostra reserializada por ElementTree passou a usar `ns0:body` e falhou na importação com `FormatException: document.xml sem <w:body>`. A amostra foi refeita preservando os prefixos originais para concluir o teste desta rodada. Ainda é necessário construir uma amostra mínima com namespace alternativo, confirmar sua validade no Word e localizar todas as consultas sensíveis ao prefixo. A reserialização inicial também pode afetar declarações usadas por `mc:Ignorable`; portanto, esta observação isolada não comprova compatibilidade do arquivo de teste com o Word.
 
+## Rodada 124 — importar DOCX com prefixos XML alternativos
+
+### UX-252 — arquivo aceito pelo Word era rejeitado pelo editor — corrigido para WordprocessingML Transitional
+
+Confirmei a descoberta da rodada anterior com uma amostra mínima que declara o namespace WordprocessingML usando `q`, sem dependência de declarações `mc:Ignorable` removidas por reserialização. O Word abriu o arquivo e exibiu duas linhas, com a primeira centralizada, azul e em negrito. O editor rejeitou os mesmos bytes com `FormatException: document.xml sem <w:body>`.
+
+O importador agora normaliza os nomes de WordprocessingML pelo URI do namespace, em uma visão de leitura do pacote. Prefixos alternativos (`q`, `ns0`) e namespace padrão são reconhecidos. Os aliases originais continuam declarados para valores opacos; colisões em que `w` identifica outro namespace são realocadas, incluindo as listas de prefixos de compatibilidade MCE. Texto, comentários e valores comuns de atributos não são substituídos como se fossem nomes XML.
+
+O arquivo original permanece separado dessa visão. Os testes verificam que a exportação sem edição conserva os bytes do pacote e que editar/exportar não perde a formatação nem modifica uma parte custom XML intocada. Documentos que já usam os prefixos canônicos passam sem reserialização pela normalização. O cache da visão é invalidado quando a parte é alterada ou removida pela API do pacote.
+
+### UX-253 — abertura do corpo com atributos ou corpo vazio era rejeitada — corrigido
+
+A extração do envelope exigia literalmente `<w:body>`. Agora aceita atributos, valores entre aspas contendo `>` e corpo vazio autocontido. Comentários e CDATA são ignorados ao localizar as tags, evitando confundir exemplos de marcação com o corpo real. As rotas síncrona e cooperativa compartilham a mesma regra.
+
+### Teste real e evidências
+
+Importei a amostra pela interface do editor, acrescentei `!` ao final da segunda linha e exportei pelo botão DOCX. Abri o resultado no Word: o texto editado, o negrito, a cor azul e a centralização permaneceram. Também reimportei a exportação no editor para conferir sua apresentação. Fechei as abas e as amostras descartáveis; o documento original do usuário permaneceu aberto e intocado.
+
+![Amostra com prefixo alternativo aceita pelo Word](screenshots/ux-2026-12-02/word-docx-prefixo-alternativo.png)
+
+![Texto editado e formatado no editor](screenshots/ux-2026-12-02/editor-docx-prefixo-alternativo.png)
+
+![Exportação editada aberta no Word](screenshots/ux-2026-12-02/word-docx-prefixo-exportado.png)
+
+### Validação e limites
+
+Cinco novas regressões VM verificam aliases, namespace padrão, atributos qualificados, estilos com alias próprio, importação síncrona/cooperativa, preservação sem edição, três rotas de exportação editada, partes opacas, colisões de prefixos e envelope do corpo. Duas regressões Chrome conferem cor/negrito computados no DOM, edição, exportação, reimportação e desfazer/refazer com alias e namespace padrão.
+
+**1.448 testes distintos passaram: 1.186 VM e 262 Chrome**, com execução serial das suítes Chrome. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq124_units.log`, `/tmp/dq124_browser.log`, `/tmp/dq124_analyze.log`.
+
+Esta rodada trata o URI Transitional de WordprocessingML. Prefixos alternativos de DrawingML, relacionamentos, partes OPC e o formato OOXML Strict ainda não foram generalizados nem auditados. A comparação manual usou texto e formatação simples; não comprova todas as extensões XML de terceiros. A normalização de uma parte com aliases ainda ocorre de forma síncrona antes do parse cooperativo, portanto documentos grandes com aliases precisam de avaliação de responsividade.
+
+### UX-254 — visibilidade do cursor após atalho de fim — observação pendente
+
+Durante o teste manual, após enviar ControlOrMeta+End à superfície editável, o texto recebeu a digitação, mas a captura mostrou a área branca inferior da página. Ao reabrir e clicar no texto, ele voltou a ficar visível. É necessário reproduzir esse fluxo isoladamente e comparar o atalho nativo no macOS; o resultado da importação/exportação foi confirmado separadamente.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

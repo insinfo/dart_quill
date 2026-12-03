@@ -6,6 +6,7 @@ import '../../ce_xml.dart';
 import '../../ce_zip.dart';
 
 import 'model.dart';
+import 'namespaces.dart';
 import 'numbering.dart';
 import 'styles.dart';
 
@@ -20,11 +21,11 @@ class DocxFile {
   /// Nome da parte principal (normalmente `word/document.xml`).
   final String mainPartName;
 
-  /// document.xml original até (e incluindo) `<w:body>` — re-emitido
-  /// byte a byte no save (D1).
+  /// Envelope até (e incluindo) a abertura de `w:body`. Prefixos alternativos
+  /// são normalizados apenas na visão de leitura; o pacote original é retido.
   final String documentBodyPrefix;
 
-  /// document.xml original a partir de `</w:body>`.
+  /// Envelope a partir de `</w:body>`, na mesma visão de leitura.
   final String documentBodySuffix;
 
   /// Headers/footers da seção única do corpus, por tipo (default/first/even).
@@ -215,7 +216,8 @@ class DocxReader {
   }
 
   DocxFile _read(Uint8List bytes) {
-    final package = _measure('opcDecodeUs', () => OpcPackage.decode(bytes));
+    final package = _measure('opcDecodeUs', () => OpcPackage.decode(bytes,
+        xmlReadTransform: normalizeWordprocessingNamespaces));
     final mainPart = package.mainDocumentPartName;
 
     final documentXml = package.partString(mainPart);
@@ -231,17 +233,7 @@ class DocxReader {
       throw const FormatException('document.xml sem <w:body>.');
     }
 
-    // Prefixo/sufixo do body para o writer (passthrough D1): tudo antes do
-    // conteúdo do body e tudo a partir de </w:body> são re-emitidos como no
-    // original. O corpus usa <w:body> sem atributos.
-    final bodyOpen = documentXml.indexOf('<w:body>');
-    final bodyClose = documentXml.lastIndexOf('</w:body>');
-    if (bodyOpen < 0 || bodyClose < 0) {
-      throw const FormatException(
-          'document.xml com <w:body> em formato não suportado.');
-    }
-    final bodyPrefix = documentXml.substring(0, bodyOpen + '<w:body>'.length);
-    final bodySuffix = documentXml.substring(bodyClose);
+    final (bodyPrefix, bodySuffix) = wordDocumentBodyEnvelope(documentXml);
 
     final section = _measure(
       'sectionParseUs',
@@ -329,7 +321,8 @@ class DocxReader {
   }
 
   Future<DocxFile> _readAsync(Uint8List bytes) async {
-    final package = _measure('opcDecodeUs', () => OpcPackage.decode(bytes));
+    final package = _measure('opcDecodeUs', () => OpcPackage.decode(bytes,
+        xmlReadTransform: normalizeWordprocessingNamespaces));
     await Future<void>.delayed(Duration.zero);
     final mainPart = package.mainDocumentPartName;
 
@@ -347,14 +340,7 @@ class DocxReader {
       throw const FormatException('document.xml sem <w:body>.');
     }
 
-    final bodyOpen = documentXml.indexOf('<w:body>');
-    final bodyClose = documentXml.lastIndexOf('</w:body>');
-    if (bodyOpen < 0 || bodyClose < 0) {
-      throw const FormatException(
-          'document.xml com <w:body> em formato não suportado.');
-    }
-    final bodyPrefix = documentXml.substring(0, bodyOpen + '<w:body>'.length);
-    final bodySuffix = documentXml.substring(bodyClose);
+    final (bodyPrefix, bodySuffix) = wordDocumentBodyEnvelope(documentXml);
 
     final section = _measure(
       'sectionParseUs',

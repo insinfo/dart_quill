@@ -23,6 +23,7 @@ import 'package:dart_quill/src/office/document/fonts/font_registry.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
 import '../support/conditional_table_fixture.dart';
+import '../support/docx_namespace_fixture.dart';
 import '../support/table_compatibility_fixture.dart';
 import '../support/test_helpers.dart' show tocContentControlFixture, paragraphIndentOverrideFixture;
 
@@ -556,6 +557,33 @@ void main() {
     expect(restored.getBoundingClientRect().width, greaterThan(0));
     expect(restored.value, '18');
   });
+
+  for (final defaultNamespace in [false, true]) {
+    test('DOCX namespace alias default=$defaultNamespace renders and exports edits', () async {
+      mount();
+      final codec = OfficeDocxCodec(schema: schema);
+      final bytes = docxNamespaceFixture('q', defaultNamespace: defaultNamespace);
+      final imported = await codec.importAsync(bytes, includePackageResources: false);
+      editor.openDocument(PMNode.fromJSON(schema, imported.snapshot.body),
+          sourceDocxBytes: bytes, sourceMap: imported.snapshot.sourceMap,
+          styleCatalog: imported.styleCatalog);
+      final run = nativeHost.querySelector('.dq-office-run')!;
+      expect(run.textContent, 'Prefixo alternativo');
+      final style = web.window.getComputedStyle(run);
+      expect(style.color, 'rgb(0, 112, 192)');
+      expect(int.parse(style.fontWeight), greaterThanOrEqualTo(600));
+      final original = editor.state.doc;
+      editor.view.dispatch(editor.state.tr..insertText('EDITADO ', 1));
+      final edited = editor.state.doc;
+      final saved = await editor.exportDocxAsync();
+      final reopened = await codec.importAsync(saved, includePackageResources: false);
+      expect(PMNode.fromJSON(schema, reopened.snapshot.body).textContent, edited.textContent);
+      editor.runCommand('undo');
+      expect(editor.state.doc.toJSON(), original.toJSON());
+      editor.runCommand('redo');
+      expect(editor.state.doc.toJSON(), edited.toJSON());
+    });
+  }
 
   test('estilo condicional de tabela repinta ao inserir linha e preserva DOCX', () async {
     mount();
