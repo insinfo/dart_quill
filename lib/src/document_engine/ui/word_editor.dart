@@ -82,6 +82,7 @@ import 'ribbon_actions.dart' as ribbon_actions;
 import 'rulers.dart';
 import 'status_bar.dart';
 import 'table_adorner.dart';
+import 'table_border_pen.dart';
 import 'text_box_session.dart';
 import '../office/text_box_identity.dart';
 import 'title_bar.dart';
@@ -1223,6 +1224,7 @@ class OfficeWordEditor implements OfficeWordController {
       _restoreRegionAfterPagination();
       _objectAdorner.refresh();
       _tableAdorner.refresh();
+      officeTableBorderPen(this).refresh();
       _hRuler?.positionMarkers();
       _positionVerticalRuler();
     });
@@ -1342,6 +1344,7 @@ class OfficeWordEditor implements OfficeWordController {
           _restoreRegionAfterPagination();
           _objectAdorner.refresh();
           _tableAdorner.refresh();
+          officeTableBorderPen(this).refresh();
           _hRuler?.positionMarkers();
           _positionVerticalRuler();
           officeFindPanel(this).refreshLayout();
@@ -1453,6 +1456,7 @@ class OfficeWordEditor implements OfficeWordController {
       _headerFooter.reposition();
       _textBox.reposition();
       _restoreRegionAfterPagination();
+      officeTableBorderPen(this).refresh();
       _hRuler?.positionMarkers();
       _positionVerticalRuler();
     }
@@ -1869,6 +1873,7 @@ class OfficeWordEditor implements OfficeWordController {
     _headerFooter.reposition();
     _textBox.reposition();
     _restoreRegionAfterPagination();
+    officeTableBorderPen(this).refresh();
     _hRuler?.positionMarkers();
     _positionVerticalRuler();
     officeFindPanel(this).refresh();
@@ -1899,6 +1904,7 @@ class OfficeWordEditor implements OfficeWordController {
     if (_disposed) return;
     ribbon_actions.stopHighlightPainter(this);
     ribbon_actions.stopFormatPainter(this, clear: true);
+    officeTableBorderPen(this).dispose();
     _disposed = true;
     for (final cancel in _resizeDisposers) {
       cancel();

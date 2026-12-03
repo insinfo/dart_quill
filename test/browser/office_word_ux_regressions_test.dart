@@ -1087,6 +1087,87 @@ void main() {
   });
 
 
+  for (final cancel in [false, true]) {
+    test('border painter drag shared edges, persistent mode and cancel=$cancel', () async {
+      mount(paragraphs: 1);
+      editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+      editor.view.focus();
+      final data = web.DataTransfer()..setData('text/html',
+          '<table border="1"><tr><td>Alfa</td><td>Beta</td></tr><tr><td>Gama</td><td>Delta</td></tr></table>');
+      web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste',
+          web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: data)));
+      final positions = <int>[];
+      editor.state.doc.descendants((node, pos, parent, index) {
+        if (node.type.name == 'tableCell') positions.add(pos);
+        return true;
+      });
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, positions.first + 2)));
+      editor.view.focus();
+      void click(String selector) => (nativeHost.querySelector(selector)! as web.HTMLElement).click();
+      final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+      for (var i = 0; i < tabs.length; i++) {
+        final tab = tabs.item(i)! as web.HTMLElement;
+        if (tab.textContent == 'Design da Tabela') tab.click();
+      }
+      final original = editor.state.doc;
+      click('[title="Espessura da Caneta"]');
+      click('[role="menuitem"][aria-label="3 pt"]');
+      expect(nativeHost.querySelector('[title="Pincel de Borda"]')!.getAttribute('aria-pressed'), 'true');
+      final first = nativeHost.querySelector('[data-doc-from="${positions.first}"][role="cell"]')!.getBoundingClientRect();
+      final last = nativeHost.querySelector('[data-doc-from="${positions[2]}"][role="cell"]')!.getBoundingClientRect();
+      void pointer(web.EventTarget target, String type, num y) {
+        target.dispatchEvent(web.PointerEvent(type, web.PointerEventInit(
+            bubbles: true, cancelable: true, button: 0,
+            clientX: first.right.round(), clientY: y.round())));
+      }
+      pointer(nativeHost.querySelector('.dq-office-border-painter')!, 'pointerdown', first.top + 4);
+      expect(nativeHost.querySelectorAll('.dq-office-border-preview').length, greaterThan(0));
+      pointer(web.document, 'pointermove', last.bottom - 4);
+      expect(editor.state.doc.eq(original), isTrue);
+      if (cancel) {
+        key('Escape');
+        pointer(web.document, 'pointerup', last.bottom - 4);
+        expect(editor.state.doc.eq(original), isTrue);
+        expect(nativeHost.querySelector('.dq-office-border-painter'), isNull);
+        expect(nativeHost.querySelector('.dq-office-border-preview'), isNull);
+        click('[title="Pincel de Borda"]');
+        pointer(nativeHost.querySelector('.dq-office-border-painter')!, 'pointerdown', first.top + 4);
+        pointer(web.document, 'pointercancel', last.bottom - 4);
+        expect(editor.state.doc.eq(original), isTrue);
+        expect(nativeHost.querySelector('.dq-office-border-preview'), isNull);
+        return;
+      }
+      pointer(web.document, 'pointerup', last.bottom - 4);
+      final painted = editor.state.doc;
+      expect(painted.eq(original), isFalse);
+      expect(painted.textContent, original.textContent);
+      for (var i = 0; i < positions.length; i++) {
+        final node = painted.nodeAt(positions[i])!;
+        final side = i.isEven ? 'right' : 'left';
+        expect(node.attrs['word']['borders'][side]['sizeEighths'], 24);
+        expect(node.attrs['word']['borders']['top'], (original.nodeAt(positions[i])!.attrs['word']?['borders'] as Map?)?['top']);
+      }
+      expect(nativeHost.querySelector('.dq-office-border-preview'), isNull);
+      expect(nativeHost.querySelector('[title="Pincel de Borda"]')!.getAttribute('aria-pressed'), 'true');
+      key('Escape');
+      expect(nativeHost.querySelector('.dq-office-border-painter'), isNull);
+      key('z', ctrl: true);
+      expect(editor.state.doc.eq(original), isTrue);
+      key('y', ctrl: true);
+      expect(editor.state.doc.eq(painted), isTrue);
+      final loaded = PMNode.fromJSON(schema, OfficeDocxCodec(schema: schema)
+          .import(await editor.exportDocxAsync()).snapshot.body);
+      final borders = <dynamic>[];
+      loaded.descendants((node, pos, parent, index) {
+        if (node.type.name == 'tableCell') borders.add(node.attrs['word']['borders']);
+        return true;
+      });
+      for (var i = 0; i < borders.length; i++) {
+        expect(borders[i][i.isEven ? 'right' : 'left']['sizeEighths'], 24);
+      }
+    });
+  }
+
   for (final (label, style) in [('Simples', 'solid'), ('Pontilhado', 'dotted'),
       ('Tracejado (intervalo grande)', 'dashed'), ('Duplo', 'double')]) {
     test('table border pen $label keeps rectangle and persists through undo and DOCX', () async {

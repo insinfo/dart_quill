@@ -2444,6 +2444,33 @@ O Word foi usado para inspecionar os menus e abrir o DOCX exportado com bordas v
 
 Ainda faltam a galeria e a cascata condicional dos estilos de tabela, as opções de cabeçalho/totais/primeira e última coluna/faixas, o pincel de borda, cores de tema e personalizadas e os demais tipos de linha do Word. A comparação desta rodada não certifica todas as regras de prioridade em arestas compartilhadas, tabelas mescladas, margens zero, alturas exatas, bordas diagonais ou espessuras subpixel. Também não certifica o desenho de cantos com combinações diferentes de linhas/cores em cada aresta. A guia Design da Tabela continua em desenvolvimento.
 
+## Rodada 82 — Pincel de Borda em tabelas
+
+### UX-193 — faltava pintar uma divisa pelo gesto de arrastar
+
+O Word para macOS foi inspecionado em um documento temporário (`Documento18`). Escolher a espessura ativou **Pincel de Borda**, com a instrução “Clique e arraste para aplicar formatação a bordas de tabela”. O modo permaneceu ligado depois do gesto e foi desligado por Esc. O histórico registrou “Bordas e sombreamento”. A captura dessa primeira amostra não permite certificar o desenho exato do traço nativo; a comparação visual conclusiva desta rodada é a abertura no Word do DOCX produzido pelo editor, abaixo.
+
+O editor agora oferece **Pincel de Borda** em Design da Tabela. Escolher estilo, espessura ou cor ativa a ferramenta. Clicar no botão alterna o modo e Esc o encerra. O foco volta ao documento ao ativar a ferramenta, permitindo que Esc funcione mesmo depois de fechar o menu da caneta.
+
+Ao pressionar uma divisa, uma prévia azul indica as arestas que serão pintadas. O arrasto percorre segmentos na mesma direção, dentro da mesma tabela. Soltar aplica a caneta de uma vez, com um evento de histórico por gesto. O modo continua ativo para a próxima borda. Esc durante o arrasto e `pointercancel` descartam a prévia sem editar o documento. A superfície de pintura intercepta o gesto antes dos manipuladores de seleção e redimensionamento; pintar não muda a grade nem substitui texto.
+
+As duas células que compartilham a divisa recebem a mesma borda. Isso também permite apagá-la com “Sem borda”, sem deixar prevalecer a borda antiga da célula vizinha. O algoritmo preserva as demais arestas, os atributos, as mesclagens e a seleção retangular. Tabelas aninhadas são resolvidas no próprio contexto, sem pintar as bordas da tabela externa. Os adornos acompanham as atualizações de layout, zoom e rolagem fora de um gesto ativo.
+
+![Word: ferramenta Pincel de Borda](screenshots/ux-2026-12-02/word-pincel-borda.png)
+![Editor: divisa vertical pintada de vermelho](screenshots/ux-2026-12-02/pincel-borda-vertical.png)
+![Editor: dois gestos, divisas vertical e horizontal](screenshots/ux-2026-12-02/pincel-borda-cruzamento.png)
+![DOCX exportado aberto no Word](screenshots/ux-2026-12-02/word-pincel-borda-docx.png)
+
+### Validação e limites
+
+**1.201 testes passaram: 999 VM e 202 Chrome.** Análise estática sem problemas. Verificação dos ícones: 129 classes e assets válidos. Logs: `/tmp/dq82_units.log`, `/tmp/dq82_browser.log`, `/tmp/dq82_analyze.log` e `/tmp/dq82_focused.log`.
+
+Três testes VM cobrem divisa de célula mesclada com múltiplos vizinhos, preservação de seleção, isolamento de tabela aninhada, remoção em ambos os lados e alvos inválidos. Dois testes Chrome cobrem ativação pela espessura, prévia, arrasto em duas linhas, permanência do modo, Esc, cancelamento de ponteiro, preservação do texto, desfazer/refazer e DOCX. As quatro regressões anteriores da caneta também passaram.
+
+No navegador, uma tabela 2×2 com Alfa/Beta/Gama/Delta recebeu uma borda vertical e uma horizontal vermelhas de 3 pt. Esc desligou o modo. Cmd+Z removeu apenas o segundo gesto e Cmd+Shift+Z o restaurou. O DOCX foi exportado pela interface e aberto no Word, que exibiu as duas divisas vermelhas e as quatro palavras. O arquivo foi fechado sem edição; o documento recuperado do usuário permaneceu intacto. A aba local temporária foi encerrada.
+
+Ainda pendentes: galeria e cascata condicional de estilos de tabela, opções de cabeçalho/totais/faixas, cores de tema e personalizadas e demais estilos de linha. Esta rodada não certifica pintura diagonal, interseções ambíguas nos cantos, pintura parcial de uma aresta de célula mesclada, tabelas que cruzam páginas, equivalência do cursor gráfico ao pincel nativo ou arrasto combinado com rolagem/zoom. O pincel usa cursor em cruz e pinta arestas completas das células atingidas. Esses limites permanecem no backlog de paridade com o Word.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

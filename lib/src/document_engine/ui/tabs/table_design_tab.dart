@@ -173,6 +173,7 @@ DomElement buildBorderPenControls(RibbonContext ctx) {
                   },
                   onSelect: () {
                     pen.style = entry.key;
+                    pen.setPainting(true);
                     refresh();
                   }),
           ]);
@@ -193,6 +194,7 @@ DomElement buildBorderPenControls(RibbonContext ctx) {
                   },
                   onSelect: () {
                     pen.sizeEighths = entry.key;
+                    pen.setPainting(true);
                     refresh();
                   }),
           ]);
@@ -218,11 +220,21 @@ DomElement buildBorderPenControls(RibbonContext ctx) {
                   },
                   onSelect: () {
                     pen.color = value;
+                    pen.setPainting(true);
                     refresh();
                   }),
           ]);
+  final painter = kit.button('Pincel de Borda', 'Pincel de Borda',
+      () => pen.setPainting(!pen.painting),
+      icon: 'copystyle', extraClass: 'dq-office-btn-labeled');
+  void refreshPainter() {
+    painter.setAttribute('aria-pressed', '${pen.painting}');
+    painter.classes.toggle('dq-office-btn-active', pen.painting);
+  }
+  ctx.registerRefresh(refreshPainter);
+  refreshPainter();
   return kit.group('Desenhar Bordas', [
-    kit.row([style]),
+    kit.row([style, painter]),
     kit.row([weight, color])
   ]);
 }
