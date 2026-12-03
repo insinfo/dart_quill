@@ -922,6 +922,8 @@ void _patchCellMargins(
 ///
 /// [projectedColumnWidths] tem o mesmo papel que em [setTableColumnWidth]:
 /// completar a grade das colunas que a tabela não declara.
+/// [columnWidthsTwips] aplica um lote indexado por coluna, preservando uma
+/// largura total preferencial já definida, como a navegação do diálogo Word.
 bool applyTableProperties(
   EditorState state,
   void Function(Transaction) dispatch, {
@@ -934,6 +936,7 @@ bool applyTableProperties(
   bool? rowCantSplit,
   bool? repeatHeaderRows,
   int? columnWidthTwips,
+  Map<int, int>? columnWidthsTwips,
   int? cellWidthTwips,
   String? cellVerticalAlign,
   Map<String, int>? cellMargins,
@@ -945,6 +948,17 @@ bool applyTableProperties(
   final map = scope.map;
   final patch = _TablePatch();
 
+  final columnChanges = <int, int>{
+    ...?columnWidthsTwips,
+    if (columnWidthTwips != null) scope.cells.first.column: columnWidthTwips,
+  };
+  final originalWord = map.table.attrs['word'];
+  final originalWidth = originalWord is Map ? originalWord['width'] : null;
+  final retainedWidth = columnWidthsTwips != null && columnChanges.isNotEmpty &&
+      originalWidth is Map && const ['dxa', 'pct'].contains(originalWidth['type']) &&
+      originalWidth['value'] is int && originalWidth['value'] > 0;
+  final preferredWidth = tablePreferredWidth ??
+      (retainedWidth ? Map<String, dynamic>.from(originalWidth) : null);
   List<int>? changedWidths;
 
   if (tableAlignment != null) {
@@ -961,17 +975,29 @@ bool applyTableProperties(
     _nested(word, 'cellMargins').addAll(_marginSides(tableCellMargins));
   }
 
-  if (columnWidthTwips != null) {
-    if (columnWidthTwips <= 0) return false;
-    final columnIndex = scope.cells.first.column;
-    if (columnIndex >= map.columns) return false;
+  if (columnChanges.isNotEmpty) {
+    if (columnChanges.entries.any((entry) => entry.key < 0 ||
+        entry.key >= map.columns || entry.value <= 0)) return false;
     final widths = _declaredColumnWidths(map, projectedColumnWidths);
-    widths[columnIndex] = columnWidthTwips;
+    if (columnWidthsTwips != null) {
+      // Properties edits target declared preferences; the rendered grid can
+      // already have been scaled by the table's independent total width.
+      for (final cell in map.cells) {
+        if (cell.columnSpan != 1) continue;
+        final word = cell.node.attrs['word'];
+        final width = word is Map ? word['width'] : null;
+        if (width is Map && width['type'] == 'dxa' &&
+            width['value'] is num && width['value'] > 0) {
+          widths[cell.column] = (width['value'] as num).round();
+        }
+      }
+    }
+    for (final entry in columnChanges.entries) widths[entry.key] = entry.value;
     changedWidths = widths;
     patch.attrsOf(map.tablePos, map.table)['colWidths'] = widths;
     final manual = _manualTableWidthAttrs(map.table, widths,
         availableTwips: availableTwips);
-    if (tablePreferredWidth == null && manual['word'] is Map) {
+    if (preferredWidth == null && manual['word'] is Map) {
       final word = manual['word'] as Map;
       patch.mapOf(map.tablePos, map.table, 'word').addAll({
         'layout': word['layout'], 'width': word['width'],
@@ -980,15 +1006,16 @@ bool applyTableProperties(
     // Só as células DAQUELA coluna: reescrever o `w:tcW` das outras
     // inventaria uma largura declarada onde a tabela não tinha nenhuma.
     for (final cell in map.cells) {
-      if (cell.columnSpan == 1 && cell.column == columnIndex) {
-        _patchCellWidth(patch, cell, columnWidthTwips);
+      final width = columnChanges[cell.column];
+      if (cell.columnSpan == 1 && width != null) {
+        _patchCellWidth(patch, cell, width);
       }
     }
   }
 
-  if (tablePreferredWidth != null) {
-    final type = tablePreferredWidth['type'];
-    final value = tablePreferredWidth['value'];
+  if (preferredWidth != null) {
+    final type = preferredWidth['type'];
+    final value = preferredWidth['value'];
     if (!const ['auto', 'dxa', 'pct'].contains(type) || value is! int ||
         (type != 'auto' && value <= 0)) return false;
     final current = changedWidths ?? (projectedColumnWidths.length == map.columns &&

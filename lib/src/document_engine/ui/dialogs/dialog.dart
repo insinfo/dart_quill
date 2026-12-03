@@ -53,7 +53,7 @@ class OfficeDialogField {
   final String? radioGroup;
   final bool disabled;
 
-  /// `text`, `number`, `select`, `check`, `radio` ou `statistic`.
+  /// `text`, `number`, `select`, `check`, `radio`, `statistic` ou `button`.
   final String kind;
 
   /// Valor inicial (para `check`, `'true'`/`'false'`).
@@ -80,6 +80,7 @@ class OfficeDialog {
     this.initialGroup,
     this.initialField,
     this.onFieldChanged,
+    this.onAction,
     this.closeOnly = false,
     this.validate,
   }) : _kit = OfficeDomKit(controller.adapter);
@@ -99,6 +100,12 @@ class OfficeDialog {
   /// Campo que recebe o foco quando o diálogo abre.
   final String? initialField;
   final void Function(String key)? onFieldChanged;
+  final void Function(String key)? onAction;
+
+  void focusField(String key) {
+    final input = _inputs[key];
+    if (input != null) controller.adapter.focus(input);
+  }
 
   String? fieldValue(String key) {
     final input = _inputs[key];
@@ -175,9 +182,7 @@ class OfficeDialog {
 
     final body = _kit.el('div', 'dq-office-dialog-body');
     if (groups.isEmpty) {
-      for (final field in fields) {
-        body.append(_buildField(field));
-      }
+      _appendFields(body, fields);
     } else {
       final active =
           groups.contains(initialGroup) ? initialGroup! : groups.first;
@@ -189,10 +194,7 @@ class OfficeDialog {
         if (group != active) {
           panel.setAttribute('style', 'display:none;');
         }
-        for (final field in fields) {
-          if (field.group != group) continue;
-          panel.append(_buildField(field));
-        }
+        _appendFields(panel, fields.where((field) => field.group == group));
         _panels[group] = panel;
         body.append(panel);
       }
@@ -344,7 +346,11 @@ class OfficeDialog {
         !event.metaKey &&
         !event.altKey) {
       event.preventDefault();
-      if (controller.adapter.hasFocus(_footerButtons.first)) {
+      final actions = fields.where((field) => field.kind == 'button' &&
+          controller.adapter.hasFocus(_inputs[field.key]!));
+      if (actions.isNotEmpty) {
+        onAction?.call(actions.first.key);
+      } else if (controller.adapter.hasFocus(_footerButtons.first)) {
         close();
       } else {
         _apply();
@@ -377,7 +383,33 @@ class OfficeDialog {
     onApply(values);
   }
 
+  void _appendFields(DomElement parent, Iterable<OfficeDialogField> fields) {
+    DomElement? actions;
+    for (final field in fields) {
+      if (field.kind == 'button') {
+        if (actions == null) {
+          actions = _kit.el('div', 'dq-office-dialog-actions');
+          parent.append(actions);
+        }
+        actions.append(_buildField(field));
+      } else {
+        actions = null;
+        parent.append(_buildField(field));
+      }
+    }
+  }
+
   DomElement _buildField(OfficeDialogField field) {
+    if (field.kind == 'button') {
+      final button = _kit.el('button', 'dq-office-dialog-button');
+      button.setAttribute('type', 'button');
+      button.setAttribute('data-field', field.key);
+      button.appendText(field.label);
+      if (field.disabled) button.setAttribute('disabled', '');
+      button.addEventListener('click', (_) => onAction?.call(field.key));
+      _inputs[field.key] = button;
+      return button;
+    }
     final wrap = _kit.el('label', 'dq-office-dialog-field');
     final caption = _kit.el('span', 'dq-office-dialog-label');
     caption.appendText(field.label);

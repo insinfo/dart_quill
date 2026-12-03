@@ -3564,6 +3564,42 @@ Seis novos testes de unidade cobrem Delta e tabelas Word fixas/AutoAjuste, com p
 
 A comparação manual desta rodada usou uma tabela simples de três colunas. Não amplia a cobertura manual para todos os conflitos entre preferências de células em linhas diferentes, mesclas complexas ou posicionamento flutuante. Esses casos continuam no backlog de equivalência com o Word.
 
+## Rodada 120 — navegar e editar várias colunas no diálogo
+
+### UX-247 — faltavam Coluna Anterior e Próxima Coluna — corrigido
+
+No Word, a aba Coluna permite percorrer as colunas sem fechar Propriedades. Confirmei que a navegação é circular: Anterior na primeira vai para a última; Próxima na última volta à primeira. O foco retorna ao campo de largura e os valores já digitados permanecem no diálogo.
+
+O editor agora oferece os dois botões e a indicação da coluna atual. As larguras ficam em rascunho por coluna e só são aplicadas na confirmação. Cancelar/Escape descarta o lote; um valor inválido, mesmo em uma coluna que deixou de estar visível, impede a confirmação e identifica a coluna. A seleção original é preservada e uma operação de desfazer restaura todas as larguras do lote.
+
+Os botões de ação internos passaram a ser suportados pela base dos diálogos, com Tab e Enter. Enter em Próxima Coluna aciona a navegação, sem confirmar o formulário inteiro. Os botões ficam lado a lado e podem quebrar a linha em janelas estreitas.
+
+### UX-248 — edição de preferências de coluna desconsiderava a largura total existente — corrigido
+
+Ao navegar no Word e definir preferências de 2/4/3 cm, a largura total existente de **12 cm** permaneceu. A grade resultante foi 1.512/3.024/2.268 twips; as preferências das células continuaram em 1.134/2.268/1.701 twips. O caminho do diálogo agora conserva essa preferência total ao aplicar um lote de colunas, absoluto ou percentual, e usa as preferências declaradas como base da distribuição. O redimensionamento manual pela régua mantém seu comportamento independente.
+
+### Teste real no navegador e no Word
+
+Usei a amostra descartável de três colunas com largura total de 12 cm. No Word, percorri as colunas, alterei 2/4/3 cm e confirmei a grade resultante no arquivo salvo. No editor, carreguei pelo diálogo uma cópia anterior da amostra, usei Anterior para voltar à terceira coluna e Próxima por Enter para retornar à primeira. Editei as três larguras, voltei à primeira e confirmei que o valor 2 permanecia antes de aplicar.
+
+A tabela resultante manteve os 12 cm. Exportei pelo botão DOCX, abri no Word e comparei a grade e a quebra de texto com a referência. Fechei o arquivo de teste e a aba temporária. Uma reinicialização da conexão desktop ocorreu durante a referência; conferi o estado real da janela e o XML salvo antes de continuar.
+
+![Navegação entre colunas no Word](screenshots/ux-2026-12-02/word-navegacao-colunas.png)
+
+![Coluna atual e valores preservados no editor](screenshots/ux-2026-12-02/editor-navegacao-colunas.png)
+
+![Lote aplicado no editor](screenshots/ux-2026-12-02/editor-varias-colunas-aplicadas.png)
+
+![DOCX com o lote aberto no Word](screenshots/ux-2026-12-02/word-varias-colunas-exportadas.png)
+
+### Validação e limites
+
+Nove testes de unidade cobrem lotes completos e colunas não adjacentes, modos fixo/AutoAjuste, largura total absoluta/percentual, alteração das duas linhas, preservação da seleção, duas rotas DOCX, desfazer/refazer e rejeição atômica de índices/larguras inválidos. Uma regressão Chrome cobre navegação circular, foco, Enter, cancelamento, confirmação sem alterações, validação de coluna oculta, aplicação, reabertura e exportação.
+
+**1.420 testes distintos passaram: 1.167 VM e 253 Chrome**, com execução serial das suítes Chrome. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq120_units.log`, `/tmp/dq120_browser.log`, `/tmp/dq120_analyze.log`.
+
+A indicação numérica identifica a coluna em edição. O realce visual temporário da coluna por trás do diálogo, as unidades percentuais por coluna e as regras para preferências divergentes entre células mescladas continuam pendentes de equivalência com o Word.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

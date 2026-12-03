@@ -63,6 +63,13 @@ void openTablePropertiesDialog(
   final projectedColumnWidth = cell.column < columnWidths.length
       ? columnWidths[cell.column] : (box?.widthTwips ?? 0);
   final columnWidth = _preferredColumnWidth(map, cell.column) ?? projectedColumnWidth;
+  var currentColumn = cell.column;
+  final initialColumnValues = <int, String>{
+    for (var column = 0; column < map.columns; column++)
+      column: _cm(_preferredColumnWidth(map, column) ??
+          (column < columnWidths.length ? columnWidths[column] : 0)),
+  };
+  final draftColumnValues = Map<int, String>.from(initialColumnValues);
 
   // A aba Linha mostra a PRIMEIRA linha da seleção; o OK aplica a todas
   // elas, como o Word faz com várias linhas selecionadas.
@@ -186,6 +193,13 @@ void openTablePropertiesDialog(
         value: ops.tableHeaderRowCount(map) > 0 ? 'true' : 'false',
       ),
     OfficeDialogField(
+      key: 'currentColumn',
+      label: 'Coluna',
+      kind: 'statistic',
+      group: officeColumnTab,
+      value: '${currentColumn + 1} de ${map.columns}',
+    ),
+    OfficeDialogField(
       key: 'columnWidth',
       label: 'Largura da coluna',
       kind: 'number',
@@ -194,6 +208,12 @@ void openTablePropertiesDialog(
       group: officeColumnTab,
       value: columnWidth > 0 ? _cm(columnWidth) : '',
       hint: 'cm — largura preferencial',
+    ),
+    const OfficeDialogField(
+      key: 'previousColumn', label: 'Coluna Anterior', kind: 'button', group: officeColumnTab,
+    ),
+    const OfficeDialogField(
+      key: 'nextColumn', label: 'Próxima Coluna', kind: 'button', group: officeColumnTab,
     ),
     OfficeDialogField(
       key: 'cellWidth',
@@ -241,7 +261,23 @@ void openTablePropertiesDialog(
     title: 'Propriedades da Tabela',
     initialGroup: initialGroup,
     fields: fields,
+    onAction: (key) {
+      if (key != 'previousColumn' && key != 'nextColumn') return;
+      draftColumnValues[currentColumn] = dialog.fieldValue('columnWidth') ?? '';
+      currentColumn = (currentColumn + (key == 'nextColumn' ? 1 : -1)) % map.columns;
+      dialog.setFieldValue('currentColumn', '${currentColumn + 1} de ${map.columns}');
+      dialog.setFieldValue('columnWidth', draftColumnValues[currentColumn]!);
+      dialog.focusField('columnWidth');
+    },
     validate: (values) {
+      draftColumnValues[currentColumn] = values['columnWidth'] ?? '';
+      for (final entry in draftColumnValues.entries) {
+        if (entry.value == initialColumnValues[entry.key]) continue;
+        final width = double.tryParse(entry.value.replaceAll(',', '.'));
+        if (width == null || !width.isFinite || width <= 0) {
+          return 'Informe uma largura maior que zero para a coluna ${entry.key + 1}.';
+        }
+      }
       if (values['tablePreferredWidthEnabled'] != 'true') return null;
       final width = double.tryParse(
           (values['tablePreferredWidth'] ?? '').replaceAll(',', '.'));
@@ -343,7 +379,12 @@ void openTablePropertiesDialog(
         // não alcança a primeira linha e não há cabeçalho a decidir.
         repeatHeaderRows:
             changed('repeatHeader') ? values['repeatHeader'] == 'true' : null,
-        columnWidthTwips: changed('columnWidth') ? twips('columnWidth') : null,
+        columnWidthsTwips: {
+          for (final entry in draftColumnValues.entries)
+            if (double.tryParse(entry.value.replaceAll(',', '.')) !=
+                double.tryParse(initialColumnValues[entry.key]!.replaceAll(',', '.')))
+              entry.key: (double.parse(entry.value.replaceAll(',', '.')) * 567).round(),
+        },
         cellWidthTwips: changed('cellWidth') ? twips('cellWidth') : null,
         cellVerticalAlign: !changed('cellVerticalAlign')
             ? null

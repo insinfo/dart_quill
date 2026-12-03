@@ -2116,6 +2116,94 @@ void main() {
     expect(officeTableColumnWidths(editor.view.pageGraph, 0, columns: 3), widths);
   });
 
+  test('Table Properties navigates columns circularly without applying drafts', () async {
+    mount(paragraphs: 1);
+    final doc = schema.node('doc', null, Fragment.from([
+      schema.node('table', {'colWidths': [2268, 2268, 2268], 'word': {
+        'layout': 'fixed', 'width': {'type': 'dxa', 'value': 6804},
+      }}, Fragment.from([schema.node('tableRow', null, Fragment.from([
+        for (var c = 0; c < 3; c++) schema.node('tableCell', {'word': {
+          'width': {'type': 'dxa', 'value': 1500},
+        }}, Fragment.from([schema.node('paragraph', null, Fragment.from([schema.text('X')]))])),
+      ]))])),
+    ]));
+    editor.openDocument(doc);
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(doc, 4)));
+    editor.view.focus();
+    final originalSelection = editor.state.selection.toJSON();
+    final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+    for (var i = 0; i < tabs.length; i++) {
+      final tab = tabs.item(i)! as web.HTMLElement;
+      if (tab.textContent == 'Tabela Layout') tab.click();
+    }
+    void open() {
+      (nativeHost.querySelector('[title="Propriedades da Tabela"]')! as web.HTMLElement).click();
+      final tabs = nativeHost.querySelectorAll('.dq-office-dialog-tab');
+      for (var i = 0; i < tabs.length; i++) {
+        final tab = tabs.item(i)! as web.HTMLElement;
+        if (tab.textContent == 'Coluna') tab.click();
+      }
+    }
+    web.HTMLElement action(String name) => nativeHost.querySelector('[data-field="$name"]')! as web.HTMLElement;
+    String current() => nativeHost.querySelector('[data-field="currentColumn"]')!.textContent!;
+    void apply() => (nativeHost.querySelector('.dq-office-dialog-primary')! as web.HTMLElement).click();
+    final original = editor.state.doc;
+    open();
+    action('previousColumn').click();
+    expect(current(), '3 de 3');
+    expect(web.document.activeElement, field('columnWidth'));
+    field('columnWidth').value = '3';
+    action('nextColumn').focus();
+    key('Enter');
+    expect(current(), '1 de 3');
+    expect(web.document.activeElement, field('columnWidth'));
+    expect(editor.state.doc.eq(original), isTrue);
+    field('columnWidth').value = '2';
+    action('nextColumn').click();
+    field('columnWidth').value = '4';
+    action('previousColumn').click();
+    expect(field('columnWidth').value, '2');
+    key('Escape');
+    expect(editor.state.doc.eq(original), isTrue);
+    expect(editor.state.selection.toJSON(), originalSelection);
+    open();
+    apply();
+    expect(editor.state.doc.eq(original), isTrue);
+    open();
+    field('columnWidth').value = '0';
+    action('nextColumn').click();
+    apply();
+    expect(nativeHost.querySelector('[role="alert"]')!.textContent, contains('coluna 1'));
+    expect(editor.state.doc.eq(original), isTrue);
+    action('previousColumn').click();
+    field('columnWidth').value = '2';
+    action('nextColumn').click();
+    field('columnWidth').value = '4';
+    action('nextColumn').click();
+    field('columnWidth').value = '3';
+    apply();
+    expect(officeTableColumnWidths(editor.view.pageGraph, 0, columns: 3), [1512, 3024, 2268]);
+    expect(editor.state.selection.toJSON(), originalSelection);
+    final changed = editor.state.doc;
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(original), isTrue);
+    key('y', ctrl: true);
+    expect(editor.state.doc.eq(changed), isTrue);
+    open();
+    expect(field('columnWidth').value, '2');
+    action('nextColumn').click();
+    expect(field('columnWidth').value, '4');
+    action('nextColumn').click();
+    expect(field('columnWidth').value, '3');
+    key('Escape');
+    final loaded = PMNode.fromJSON(schema,
+        OfficeDocxCodec(schema: schema).import(await editor.exportDocxAsync()).snapshot.body);
+    expect(loaded.child(0).attrs['word']['width']['value'], 6804);
+    for (var c = 0; c < 3; c++) {
+      expect(loaded.child(0).child(0).child(c).attrs['word']['width']['value'], [1134, 2268, 1701][c]);
+    }
+  });
+
   test('HTML minimum row grows with content while Word exact height stays fixed', () {
     mount(paragraphs: 1);
     editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
