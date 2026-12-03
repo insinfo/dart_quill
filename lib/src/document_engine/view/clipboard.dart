@@ -338,8 +338,13 @@ class OfficeClipboard {
       }
       buffer.write('</colgroup>');
     }
-    for (final row in _tableGrid(table)) {
-      buffer.write('<tr>');
+    for (final (r, row) in _tableGrid(table).indexed) {
+      final rowWord = _properties(table.child(r), 'word');
+      final height = rowWord['heightTwips'];
+      final rowStyle = height is num && height.isFinite && height > 0
+          ? ' style="height:${height / 20}pt${rowWord['heightRule'] == 'exact' ? ';mso-height-rule:exactly' : ''}"'
+          : '';
+      buffer.write('<tr$rowStyle>');
       for (final entry in row) {
         final node = entry.node;
         final props = _properties(node, 'cell');
@@ -405,6 +410,16 @@ class OfficeClipboard {
         };
   }
 
+  // CSS row height is a minimum; Word's mso-height-rule:exactly opts into
+  // clipping. A non-spanning cell's preferred height also constrains its row.
+  static double? _htmlHeightPoints(h.Element element) {
+    final css = _declarations(element.attributes['style']);
+    final raw = css['height'] ?? element.attributes['height'] ?? '';
+    final points = _htmlPoints(raw.replaceFirst(
+        RegExp(r'\s*!important\s*$', caseSensitive: false), ''));
+    return points != null && (points * 20).isFinite ? points : null;
+  }
+
   PMNode? _parseTable(h.Element table, Schema schema, List<Mark> marks,
       String? inheritedAlign) {
     if (schema.nodes['table'] == null) return null;
@@ -436,6 +451,10 @@ class OfficeClipboard {
     final pending = <int, ({int until, int columns, Map<String, dynamic> word})>{};
     for (var r = 0; r < sourceRows.length; r++) {
       final row = sourceRows[r];
+      var heightPoints = _htmlHeightPoints(row);
+      final exactHeight = _declarations(row.attributes['style'])['mso-height-rule']
+          ?.replaceFirst(RegExp(r'\s*!important\s*$', caseSensitive: false), '')
+          .trim().toLowerCase() == 'exactly';
       final cells = <PMNode>[];
       var column = 0;
       void continuations() {
@@ -463,6 +482,12 @@ class OfficeClipboard {
             (rowGroupEnds[r] < 0 ? sourceRows.length : rowGroupEnds[r]) - r;
         final span =
             (rawRows == '0' ? remaining : _span(rawRows)).clamp(1, remaining);
+        if (span == 1 && !exactHeight) {
+          final cellHeight = _htmlHeightPoints(cell);
+          if (cellHeight != null && (heightPoints == null || cellHeight > heightPoints)) {
+            heightPoints = cellHeight;
+          }
+        }
         final blocks = <PMNode>[];
         final inherited = _marksFor(cell.localName!, cell, schema, rowMarks);
         _collectBlocks(
@@ -515,7 +540,10 @@ class OfficeClipboard {
       }
       continuations();
       if (cells.isNotEmpty)
-        rows.add(schema.node('tableRow', null, Fragment.from(cells)));
+        rows.add(schema.node('tableRow', heightPoints == null ? null : {
+          'word': {'heightTwips': (heightPoints * 20).round(),
+            'heightRule': exactHeight ? 'exact' : 'atLeast'},
+        }, Fragment.from(cells)));
     }
     if (rows.isEmpty) return null;
     final widths = <int>[];

@@ -2540,6 +2540,27 @@ A rodada não certifica alinhamento em texto vertical, tabelas com direção RTL
 
 **Falha adicional observada, ainda pendente:** colar HTML com `<tr style="height:100px">` não preservou a altura da linha; o editor mostrou altura mínima de conteúdo. Para o teste de alinhamento, a altura foi definida pelo campo Altura do próprio editor. Essa perda na importação HTML precisa de uma correção própria.
 
+## Rodada 85 — alturas das linhas na colagem e cópia HTML
+
+### UX-197 — colar tabelas HTML descartava a altura das linhas
+
+A falha registrada na rodada 84 foi reproduzida com uma tabela de duas linhas: `<tr style="height:100px">` e `<tr style="height:40pt">`. O Word para macOS preservou as alturas; o importador HTML do editor criava as linhas sem esses atributos, reduzindo ambas à altura do conteúdo. A cópia para HTML também omitia as medidas.
+
+A importação agora converte alturas positivas em px, pt, cm, mm, polegadas e números sem unidade para twips. A declaração CSS prevalece sobre o atributo HTML `height`; `!important` é aceito. Altura CSS comum vira altura mínima, permitindo crescimento conforme o conteúdo. A extensão do Word `mso-height-rule:exactly` preserva altura exata. Uma célula sem rowspan pode aumentar a altura mínima da sua linha. A cópia HTML emite a altura em pontos e a regra exata, quando presente, mesmo sem os metadados internos do editor.
+
+![Word: colagem com linhas de alturas diferentes](screenshots/ux-2026-12-02/word-colagem-altura-html.png)
+![Editor: alturas preservadas após colar](screenshots/ux-2026-12-02/colagem-altura-html.png)
+
+No teste manual do navegador, Cmd+Z restaurou o documento anterior; Cmd+Shift+Z restaurou a tabela com as duas alturas. A aba temporária foi encerrada. A comparação no Word usou `Documento22`, descartado ao concluir; o documento recuperado do usuário permaneceu intacto.
+
+### Validação e limites
+
+**1.225 testes passaram: 1.018 VM e 207 Chrome.** Análise estática sem problemas. Logs: `/tmp/dq85_units.log`, `/tmp/dq85_browser.log` e `/tmp/dq85_analyze.log`.
+
+Nove novos testes VM cobrem unidades, precedência CSS, altura de célula, valores inválidos, regra exata, tabelas aninhadas e rowspan. Duas regressões Chrome verificam a altura real no DOM, crescimento da altura mínima, manutenção da altura exata com conteúdo maior, desfazer/refazer, cópia sem metadados privados e exportação/reimportação DOCX. A validação DOCX desta rodada foi automatizada; não houve nova abertura manual do arquivo exportado.
+
+A altura de uma célula com rowspan ainda não é distribuída entre as várias linhas. Alturas percentuais e regras CSS externas não são resolvidas pelo importador. A amostra também evidenciou uma pendência separada: sem alinhamento vertical explícito, o Word centralizou o texto nas células HTML, enquanto o editor o alinhou ao topo. Esta rodada corrige as medidas, sem certificar paridade integral da colagem HTML.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

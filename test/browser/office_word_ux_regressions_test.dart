@@ -1087,6 +1087,62 @@ void main() {
   });
 
 
+  test('HTML row heights survive visible paste, external copy, undo and DOCX', () async {
+    mount(paragraphs: 1);
+    final original = editor.state.doc;
+    editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+    editor.view.focus();
+    void paste(String html) {
+      final data = web.DataTransfer()..setData('text/html', html);
+      web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste',
+          web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: data)));
+    }
+    paste('<table style="width:400px"><tr style="height:100px"><td>Alfa</td><td>Beta</td></tr>'
+        '<tr style="height:40pt"><td>Gama</td><td>Delta</td></tr></table>');
+    final result = editor.state.doc;
+    final rows = nativeHost.querySelectorAll('.dq-office-table-row');
+    expect((rows.item(0)! as web.Element).getBoundingClientRect().height, closeTo(100, 1));
+    expect((rows.item(1)! as web.Element).getBoundingClientRect().height, closeTo(40 * 4 / 3, 1));
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(original), isTrue);
+    key('y', ctrl: true);
+    expect(editor.state.doc.eq(result), isTrue);
+    editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+    editor.view.focus();
+    final copied = web.DataTransfer();
+    web.document.activeElement!.dispatchEvent(web.ClipboardEvent('copy',
+        web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: copied)));
+    final external = copied.getData('text/html').replaceFirst(RegExp(r' data-dq-office-slice="[^"]*"'), '');
+    expect(external, matches(r'height:75(?:\.0)?pt'));
+    expect(external, matches(r'height:40(?:\.0)?pt'));
+    paste(external);
+    final doc = editor.state.doc;
+    expect(doc.child(0).child(0).attrs['word']['heightTwips'], 1500);
+    expect(doc.child(0).child(1).attrs['word']['heightTwips'], 800);
+    final loaded = PMNode.fromJSON(schema, OfficeDocxCodec(schema: schema)
+        .import(await editor.exportDocxAsync()).snapshot.body);
+    expect(loaded.child(0).child(0).attrs['word']['heightTwips'], 1500);
+    expect(loaded.child(0).child(1).attrs['word']['heightTwips'], 800);
+    expect(loaded.textContent, result.textContent);
+  });
+
+  test('HTML minimum row grows with content while Word exact height stays fixed', () {
+    mount(paragraphs: 1);
+    editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+    editor.view.focus();
+    final data = web.DataTransfer()..setData('text/html',
+        '<table><tr style="height:15pt"><td>A<br>B<br>C</td></tr>'
+        '<tr style="height:15pt;mso-height-rule:exactly"><td>D<br>E<br>F</td></tr></table>');
+    web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste',
+        web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: data)));
+    final rows = nativeHost.querySelectorAll('.dq-office-table-row');
+    expect((rows.item(0)! as web.Element).getBoundingClientRect().height, greaterThan(40));
+    expect((rows.item(1)! as web.Element).getBoundingClientRect().height, closeTo(20, 1));
+    expect(editor.state.doc.child(0).child(0).attrs['word']['heightRule'], 'atLeast');
+    expect(editor.state.doc.child(0).child(1).attrs['word']['heightRule'], 'exact');
+    expect(editor.state.doc.textContent, contains('F'));
+  });
+
   test('nine cell positions project both axes and undo together', () async {
     mount(paragraphs: 1);
     final p = schema.node('paragraph', {'style': {'align': 'justify'}},

@@ -246,6 +246,60 @@ void main() {
       expect(table.child(0).child(0).firstChild!.attrs['align'], isNull);
     });
 
+    for (final (value, twips) in [
+      ('100px', 1500), ('40pt', 800), ('2.54cm', 1440),
+      ('25.4mm', 1440), ('1in', 1440), ('100', 1500),
+      ('100px !important', 1500),
+    ]) {
+      test('row height $value survives external HTML and DOCX', () {
+        final slice = parse('<table><tr height="10" style="height:$value"><td>A</td><td>B</td></tr></table>');
+        final row = slice.content.firstChild!.child(0);
+        expect(row.attrs['word']['heightTwips'], twips);
+        expect(row.attrs['word']['heightRule'], 'atLeast');
+        final again = parse(external(slice));
+        expect(again.content.firstChild!.child(0).attrs['word']['heightTwips'], twips);
+        final codec = OfficeDocxCodec(schema: schema);
+        final loaded = PMNode.fromJSON(schema, codec.import(codec.exportDocument(
+            schema.node('doc', null, slice.content))).snapshot.body);
+        expect(loaded.child(0).child(0).attrs['word']['heightTwips'], twips);
+        expect(loaded.child(0).child(0).attrs['word']['heightRule'], 'atLeast');
+      });
+    }
+
+    test('row height honors HTML attributes, cell minimums, exact Word rule and invalid values', () {
+      final slice = parse('<table><tr height="80"><td>A</td></tr>'
+          '<tr style="height:20px"><td height="100">B</td></tr>'
+          '<tr style="height:20pt;mso-height-rule:exactly"><td height="100">C</td></tr>'
+          '<tr height="100" style="height:auto"><td>D</td></tr>'
+          '<tr style="height:50%"><td>E</td></tr>'
+          '<tr style="height:-20px"><td>F</td></tr></table>');
+      final table = slice.content.firstChild!;
+      expect(table.child(0).attrs['word']['heightTwips'], 1200);
+      expect(table.child(1).attrs['word']['heightTwips'], 1500);
+      expect(table.child(2).attrs['word'], {'heightTwips': 400, 'heightRule': 'exact'});
+      for (var i = 3; i < 6; i++) expect(table.child(i).attrs['word'], isNull);
+      expect(external(slice), contains('mso-height-rule:exactly'));
+      expect(parse(external(slice)).content.firstChild!.child(2).attrs['word'],
+          {'heightTwips': 400, 'heightRule': 'exact'});
+    });
+
+    test('nested and merged table rows retain their own heights through external HTML', () {
+      final slice = parse('<table><tr style="height:60pt"><td rowspan="2" height="200">A</td>'
+          '<td><table><tr style="height:30pt"><td>Inner</td></tr></table></td></tr>'
+          '<tr height="100"><td>B</td></tr></table>');
+      final table = slice.content.firstChild!;
+      expect(table.child(0).attrs['word']['heightTwips'], 1200,
+          reason: 'a spanning cell must not impose its whole height on one row');
+      expect(table.child(1).attrs['word']['heightTwips'], 1500);
+      final again = parse(external(slice)).content.firstChild!;
+      expect(again.child(0).attrs['word']['heightTwips'], 1200);
+      expect(again.child(1).attrs['word']['heightTwips'], 1500);
+      final inner = again.child(0).child(1).child(0);
+      expect(inner.type.name, 'table');
+      expect(inner.child(0).attrs['word']['heightTwips'], 600);
+      expect(again.textContent, table.textContent);
+    });
+
     test('unsized HTML tables retain content autofit through external HTML and DOCX', () {
       final slice = parse('<table><tr><td>A</td><td>Longer content</td></tr></table>');
       final table = slice.content.firstChild!;
