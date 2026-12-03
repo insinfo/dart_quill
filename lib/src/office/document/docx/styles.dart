@@ -31,6 +31,8 @@ class WpStyle {
   /// Cell formatting from a table style, separate from direct tcPr.
   final WpTableCellProperties? cellProperties;
   final Map<String, WpTableCellProperties> conditionalCells;
+  final Map<String, WpParagraphProperties> conditionalParagraphs;
+  final Map<String, WpRunProperties> conditionalRuns;
   final int? rowBandSize;
   final int? columnBandSize;
 
@@ -48,6 +50,8 @@ class WpStyle {
     this.tableProperties,
     this.cellProperties,
     this.conditionalCells = const {},
+    this.conditionalParagraphs = const {},
+    this.conditionalRuns = const {},
     this.rowBandSize,
     this.columnBandSize,
   });
@@ -121,6 +125,20 @@ class WpStyleSheet {
                 region.firstChild('w:tcPr') != null)
               region.getAttribute('w:type')!:
                   WpTableCellProperties.fromXml(region.firstChild('w:tcPr'))!,
+        },
+        conditionalParagraphs: {
+          for (final region in styleEl.childrenNamed('w:tblStylePr'))
+            if (region.getAttribute('w:type') != null &&
+                region.firstChild('w:pPr') != null)
+              region.getAttribute('w:type')!:
+                  WpParagraphProperties.fromXml(region.firstChild('w:pPr'))!,
+        },
+        conditionalRuns: {
+          for (final region in styleEl.childrenNamed('w:tblStylePr'))
+            if (region.getAttribute('w:type') != null &&
+                region.firstChild('w:rPr') != null)
+              region.getAttribute('w:type')!:
+                  WpRunProperties.fromXml(region.firstChild('w:rPr'))!,
         },
         rowBandSize: int.tryParse(styleEl
                 .firstChild('w:tblPr')

@@ -2932,6 +2932,32 @@ A regressão falhou antes da correção: as células selecionadas continuavam az
 
 A galeria de estilos de tabela, a cascata de texto dos estilos e as demais pendências registradas continuam abertas; esta rodada corrige especificamente a remoção de sombreamento.
 
+## Rodada 99 — tipografia dos estilos de tabela importados
+
+### UX-211 — fonte e alinhamento do estilo da tabela eram ignorados
+
+A comparação usou o mesmo DOCX no Word para macOS e no editor: base Courier New 14 pt, itálico vermelho e alinhamento à direita; cabeçalho Courier New 18 pt, negrito azul e centralizado. A segunda célula do cabeçalho tem uma exceção direta em Arial 10 pt sem negrito. Antes da correção, o importador só considerava `tcPr` dos estilos condicionais; `pPr` e `rPr` não participavam da apresentação.
+
+O importador agora lê as propriedades de parágrafo e de texto, inclusive regiões sem `tcPr`, e resolve a cadeia `basedOn` e as regiões condicionais na grade importada. A ordem é padrões do documento, estilo da tabela, estilo de parágrafo, estilo de caractere e formatação direta. A amostra confirma que as exceções continuam prevalecendo. Recuos e espaçamentos são combinados por campo; `firstLine` explícito substitui `hanging`, inclusive quando vale zero. As regras foram confrontadas com a documentação Microsoft sobre [hierarquia dos estilos](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/f20aa1bd-46a8-4833-bf1c-ee47082e12ba) e [precedência das regiões condicionais](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/2ac331d4-cf1e-4fa0-8bca-6da74411e284).
+
+### Edição, controles e salvamento
+
+A projeção editável guarda os valores diretos originais e a apresentação herdada. Na exportação, alterações de texto não gravam toda a aparência como formatação direta: `styles.xml` permanece intacto e o parágrafo continua dependente do estilo da tabela. Alterar negrito, tamanho ou alinhamento produz a substituição direta correspondente. Ao copiar um parágrafo para fora da tabela, ou exportar sem o pacote que contém o estilo original, a aparência é materializada para evitar a perda da fonte.
+
+No navegador, conferi a fonte Courier New e o tamanho 18 nos controles da Página Inicial, digitei `!` no primeiro cabeçalho e exportei. Reabri esse resultado no Word: texto alterado, fonte, negrito, cores e alinhamento preservados. Fechei a amostra e a aba de teste; o documento original aberto no Word não foi editado.
+
+- [Referência no Word](screenshots/ux-2026-12-02/word-texto-estilo-tabela.png).
+- [Tabela importada no editor](screenshots/ux-2026-12-02/editor-texto-estilo-tabela.png).
+- [Resultado editado e exportado, reaberto no Word](screenshots/ux-2026-12-02/word-texto-estilo-tabela-exportado.png).
+
+### Validação e limite desta etapa
+
+A regressão inicial falhou por ausência do alinhamento central (`/tmp/dq99_before.log`). Cinco testes VM cobrem a cascata, exceções diretas, estilos de parágrafo/caractere, regiões somente textuais, recuos, importação síncrona/assíncrona, edição parcial, exportação sem achatar a herança e cópia para fora da tabela. O novo teste Chrome verifica os estilos computados do texto, a fonte na faixa, remoção do negrito, desfazer/refazer e reabertura.
+
+**1.274 testes distintos passaram: 1.054 VM e 220 Chrome.** A suíte Chrome completa passou antes do refinamento para cópia externa; depois dele, os 1.054 testes VM e a nova regressão Chrome passaram novamente. Análise estática de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq99_units.log`, `/tmp/dq99_browser.log`, `/tmp/dq99_chrome_focused.log` e `/tmp/dq99_analyze.log`.
+
+A tipografia é resolvida **na importação**. Ainda falta atualizar essa projeção durante alterações estruturais que mudem a região da célula, como inserir uma linha antes do cabeçalho, e durante troca do estilo/opções da tabela. Cores e bordas já têm atualização dinâmica pela rodada 97; a tipografia ainda não. Copiar entre tabelas de estilos diferentes também exige tratar o contexto de destino. A galeria e suas opções não estão concluídas; essa pendência continua bloqueando a declaração de paridade com o Word.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

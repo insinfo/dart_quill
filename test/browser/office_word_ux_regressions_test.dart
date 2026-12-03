@@ -593,6 +593,42 @@ void main() {
     expect(colours(), after);
   });
 
+  test('texto herdado da tabela aparece na faixa, aceita negrito e salva', () async {
+    mount();
+    final codec = OfficeDocxCodec(schema: schema);
+    final bytes = conditionalTableTextFixture();
+    final snapshot = codec.import(bytes).snapshot;
+    editor.openDocument(PMNode.fromJSON(schema, snapshot.body),
+        sourceDocxBytes: bytes, sourceMap: snapshot.sourceMap);
+    web.CSSStyleDeclaration firstStyle() => web.window.getComputedStyle(
+        nativeHost.querySelector('.dq-office-table-cell .dq-office-run')!);
+    expect(firstStyle().fontFamily, contains('Courier New'));
+    expect(firstStyle().fontSize, '24px');
+    expect(firstStyle().fontWeight, '700');
+    expect(firstStyle().color, 'rgb(0, 32, 96)');
+    final doc = editor.state.doc;
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(doc, 4, 9)));
+    final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+    for (var i = 0; i < tabs.length; i++) {
+      final tab = tabs.item(i)! as web.HTMLElement;
+      if (tab.textContent == 'Página Inicial') tab.click();
+    }
+    expect((nativeHost.querySelector('[aria-label="Fonte"]')! as web.HTMLInputElement).value, 'Courier New');
+    (nativeHost.querySelector('button[title="Negrito (Ctrl+B)"]')! as web.HTMLElement).click();
+    expect(firstStyle().fontWeight, '400');
+    editor.runCommand('undo');
+    expect(firstStyle().fontWeight, '700');
+    editor.runCommand('redo');
+    expect(firstStyle().fontWeight, '400');
+    final saved = await editor.exportDocxAsync();
+    final reopened = codec.import(saved).snapshot;
+    editor.openDocument(PMNode.fromJSON(schema, reopened.body),
+        sourceDocxBytes: saved, sourceMap: reopened.sourceMap);
+    expect(firstStyle().fontWeight, '400');
+    expect(firstStyle().fontFamily, contains('Courier New'));
+    expect(firstStyle().fontSize, '24px');
+  });
+
   test('sumário SDT importado projeta entradas e atualiza pelo diálogo', () async {
     mount();
     final codec = OfficeDocxCodec(schema: schema);

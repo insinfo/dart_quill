@@ -2616,7 +2616,14 @@ class OfficeDocxCodec {
     return buffer.toString();
   }
 
-  WpBlock _nodeToBlock(PMNode node, {WpBlock? base}) {
+  bool _hasTableTextStyle(PMNode table) {
+    final styles = _activeFile?.styles;
+    final styleId = _asMap(table.attrs['word'])?['styleId'] as String? ??
+        styles?.defaultOf('table')?.id;
+    return styles?[styleId]?.type == 'table';
+  }
+
+  WpBlock _nodeToBlock(PMNode node, {WpBlock? base, bool preserveTableInheritance = false}) {
     switch (node.type.name) {
       case 'table':
         return _nodeToTable(
@@ -2636,6 +2643,7 @@ class OfficeDocxCodec {
         return _nodeToParagraph(
           node,
           base: base is WpParagraph ? base : null,
+          preserveTableInheritance: preserveTableInheritance,
         );
     }
   }
@@ -2643,8 +2651,16 @@ class OfficeDocxCodec {
   // Presentation defaults are also consumed by LayoutComposer when a run
   // has no explicit marks. Materialize only differences from the Word style
   // cascade, so an ordinary text edit does not freeze inherited typography.
-  WpRunProperties? _presentationRunOverrides(PMNode node) {
+  static Map<String, dynamic>? _directTablePresentation(PMNode node) {
     final raw = _asMap(node.attrs['style']);
+    final baseline = _asMap(_asMap(node.attrs['word'])?['tableParagraphBaseline']);
+    if (raw == null || baseline == null) return raw;
+    return {for (final entry in raw.entries)
+      if (jsonEncode(entry.value) != jsonEncode(baseline[entry.key])) entry.key: entry.value};
+  }
+
+  WpRunProperties? _presentationRunOverrides(PMNode node, {bool preserveTableInheritance = false}) {
+    final raw = preserveTableInheritance ? _directTablePresentation(node) : _asMap(node.attrs['style']);
     if (raw == null) return null;
     final styles = _activeFile?.styles;
     final word = _asMap(node.attrs['word']);
@@ -2689,9 +2705,9 @@ class OfficeDocxCodec {
   /// serializá-lo a partir do modelo. As propriedades Word importadas ficam
   /// em `attrs.word`; assim uma correção de texto não achata numeração,
   /// alinhamento, espaçamento, tabulações ou bordas do parágrafo.
-  WpParagraph _nodeToParagraph(PMNode node, {WpParagraph? base}) {
+  WpParagraph _nodeToParagraph(PMNode node, {WpParagraph? base, bool preserveTableInheritance = false}) {
     final inlines = <WpInline>[];
-    final presentation = _presentationRunOverrides(node);
+    final presentation = _presentationRunOverrides(node, preserveTableInheritance: preserveTableInheritance);
     final baseTextRuns = base?.allRuns
             .where((run) => run.content.any((content) => content is WpText))
             .toList(growable: false) ??
@@ -2708,7 +2724,7 @@ class OfficeDocxCodec {
                 ? baseTextRuns.first
                 : null;
         textRunIndex++;
-        final directProperties = _runPropertiesFromMarks(child.marks);
+        final directProperties = preserveTableInheritance ? _runPropertiesFromMarks(child.marks) : _rawRunPropertiesFromMarks(child.marks);
         final runProperties = presentation == null
             ? directProperties
             : presentation.mergedWith(directProperties ?? const WpRunProperties());
@@ -2788,7 +2804,7 @@ class OfficeDocxCodec {
     final level = node.attrs['level'];
     var properties = _paragraphPropertiesFromJson(node.attrs['word']);
     properties = _paragraphPropertiesWithPresentation(
-        properties, node.attrs['style'], node.attrs['align']);
+        properties, preserveTableInheritance ? _directTablePresentation(node) : node.attrs['style'], node.attrs['align']);
     properties =
         _withPreservedParagraphProperties(properties, base?.properties);
     if (presentation != null) {
@@ -3138,7 +3154,8 @@ class OfficeDocxCodec {
             // os demais: bookmarks, rsids e extensões continuam no XML cru.
             cellBlocks.add(baseBlock);
           } else {
-            cellBlocks.add(_nodeToBlock(block, base: baseBlock));
+            cellBlocks.add(_nodeToBlock(block, base: baseBlock, preserveTableInheritance:
+                _hasTableTextStyle(node)));
           }
         }
         cells.add(WpTableCell(
@@ -3242,7 +3259,8 @@ class OfficeDocxCodec {
               clock: clock,
             ));
           } else {
-            cellBlocks.add(_nodeToBlock(block, base: baseBlock));
+            cellBlocks.add(_nodeToBlock(block, base: baseBlock, preserveTableInheritance:
+                _hasTableTextStyle(node)));
           }
         }
         cells.add(WpTableCell(
@@ -3271,6 +3289,35 @@ class OfficeDocxCodec {
   }
 
   WpRunProperties? _runPropertiesFromMarks(List<Mark> marks) {
+    final current = _rawRunPropertiesFromMarks(marks);
+    for (final mark in marks) {
+      final attrs = mark.type.name == 'opaqueAttrs' ? _asMap(mark.attrs['attrs']) : null;
+      final baseline = _asMap(attrs?['tableRunBaseline']);
+      if (baseline == null) continue;
+      final source = _asMap(attrs?['tableRunSource']) ?? <String, dynamic>{};
+      final raw = _runPropertiesToJson(current) ?? <String, dynamic>{};
+      final direct = <String, dynamic>{...source};
+      for (final key in {...raw.keys, ...baseline.keys}) {
+        if (jsonEncode(raw[key]) == jsonEncode(baseline[key])) continue;
+        direct[key] = raw[key];
+        // Removing a visible inherited flag means explicitly turning it off.
+        if (raw[key] == null && baseline[key] != null) {
+          direct[key] = switch (key) {
+            'bold' || 'italic' || 'strike' || 'caps' || 'smallCaps' => false,
+            'underline' || 'highlight' => 'none',
+            'color' => 'auto',
+            'vertAlign' => 'baseline',
+            'shading' => {'val': 'clear', 'fill': 'auto'},
+            _ => null,
+          };
+        }
+      }
+      return _runPropertiesFromJson(direct);
+    }
+    return current;
+  }
+
+  WpRunProperties? _rawRunPropertiesFromMarks(List<Mark> marks) {
     bool? bold, italic, strike;
     String? underline, font, color, highlight, vertAlign;
     String? styleId, fontEastAsia;
@@ -4303,10 +4350,10 @@ class OfficeDocxCodec {
   /// representá-lo — e nesse caso ele continua vivo nas partes opacas.
   PMNode? _blockToNode(
       WpBlock block, OfficeCompatibilityReport report, String nodeId,
-      {required String fromPart}) {
+      {required String fromPart, Map? tableText}) {
     switch (block) {
       case WpParagraph():
-        return _paragraphToNode(block, nodeId, report, fromPart);
+        return _paragraphToNode(block, nodeId, report, fromPart, tableText: tableText);
       case WpTable():
         return _tableToNode(block, report, nodeId, fromPart);
       case WpPreservedBlock():
@@ -4320,6 +4367,7 @@ class OfficeDocxCodec {
 
   PMNode _tableToNode(WpTable table, OfficeCompatibilityReport report,
       String nodeId, String fromPart) {
+    final textContexts = _tableTextContexts(table);
     final rows = <PMNode>[];
     for (var r = 0; r < table.rows.length; r++) {
       final sourceRow = table.rows[r];
@@ -4333,6 +4381,7 @@ class OfficeDocxCodec {
             report,
             '$nodeId-r$r-c$c-b$b',
             fromPart: fromPart,
+            tableText: textContexts[r][c],
           );
           if (converted != null) {
             blocks.add(_cellBlockWithSource(converted, b));
@@ -4363,6 +4412,7 @@ class OfficeDocxCodec {
     String fromPart,
     _CooperativeImportClock clock,
   ) async {
+    final textContexts = _tableTextContexts(table);
     final rows = <PMNode>[];
     for (var r = 0; r < table.rows.length; r++) {
       if (clock.expired) await clock.yieldNow();
@@ -4391,6 +4441,7 @@ class OfficeDocxCodec {
               report,
               childId,
               fromPart: fromPart,
+              tableText: textContexts[r][c],
             );
           }
           if (converted != null) {
@@ -4552,6 +4603,59 @@ class OfficeDocxCodec {
     return result;
   }
 
+  /// Resolve import-time text defaults on the logical grid, including spans.
+  /// Keep them separate from direct pPr/rPr so saving text does not freeze them.
+  List<List<Map?>> _tableTextContexts(WpTable table) {
+    final data = _tableStylePresentation(table);
+    final style = data == null
+        ? null
+        : OfficeTableStyle(data, table.properties?.tableLookXml);
+    final starts = <List<int>>[];
+    var columns = table.gridColumnsTwips.length;
+    for (final row in table.rows) {
+      var column = row.properties?.gridBefore ?? 0;
+      final rowStarts = <int>[];
+      for (final cell in row.cells) {
+        rowStarts.add(column);
+        column += (cell.properties?.gridSpan ?? 1).clamp(1, 10000);
+      }
+      starts.add(rowStarts);
+      column += row.properties?.gridAfter ?? 0;
+      if (column > columns) columns = column;
+    }
+    final result = <List<Map?>>[];
+    for (var r = 0; r < table.rows.length; r++) {
+      final row = <Map?>[];
+      for (var c = 0; c < table.rows[r].cells.length; c++) {
+        if (style == null) {
+          row.add(null);
+          continue;
+        }
+        final cell = table.rows[r].cells[c];
+        final column = starts[r][c];
+        final span = (cell.properties?.gridSpan ?? 1).clamp(1, 10000);
+        var end = r + 1;
+        if (cell.properties?.vMerge == 'restart') {
+          while (end < table.rows.length) {
+            final next = starts[end].indexOf(column);
+            if (next < 0) break;
+            final nextProperties = table.rows[end].cells[next].properties;
+            if (nextProperties?.vMerge != 'continue' ||
+                (nextProperties?.gridSpan ?? 1) != span) break;
+            end++;
+          }
+        }
+        final resolved = style.cell(
+            row: r, rowEnd: end, rows: table.rows.length,
+            column: column, columnEnd: column + span, columns: columns);
+        row.add(resolved['paragraph'] is Map || resolved['run'] is Map
+            ? resolved : null);
+      }
+      result.add(row);
+    }
+    return result;
+  }
+
   Map<String, dynamic>? _tableStylePresentation(WpTable table) {
     final styles = _styles;
     if (styles == null) return null;
@@ -4568,6 +4672,16 @@ class OfficeDocxCodec {
           tableProperties, _tablePropertiesToJson(style.tableProperties));
       cellProperties = mergeTableStyleProperties(
           cellProperties, _tableCellPropertiesToJson(style.cellProperties));
+      cellProperties = mergeTableStyleProperties(cellProperties, {
+        'paragraph': _paragraphPropertiesToJson(style.paragraphProperties),
+        'run': _runPropertiesToJson(style.runProperties),
+      });
+      for (final key in {...style.conditionalParagraphs.keys, ...style.conditionalRuns.keys}) {
+        regions[key] = mergeTableStyleProperties(regions[key] as Map?, {
+          'paragraph': _paragraphPropertiesToJson(style.conditionalParagraphs[key]),
+          'run': _runPropertiesToJson(style.conditionalRuns[key]),
+        });
+      }
       for (final region in style.conditionalCells.entries) {
         regions[region.key] = mergeTableStyleProperties(
             regions[region.key] as Map?, _tableCellPropertiesToJson(region.value));
@@ -4614,15 +4728,15 @@ class OfficeDocxCodec {
   /// O resultado é só APRESENTAÇÃO: a definição original continua intacta
   /// nas partes preservadas, então salvar não substitui o estilo pelo
   /// achatado.
-  Map<String, dynamic>? _resolvePresentation(WpParagraph paragraph) {
+  Map<String, dynamic>? _resolvePresentation(WpParagraph paragraph, {Map? tableText}) {
     final styles = _styles;
     final effectiveStyleId =
         paragraph.properties?.styleId ?? styles?.defaultOf('paragraph')?.id;
-    final pPr = _effectiveParagraphProperties(paragraph.properties);
+    final pPr = _effectiveParagraphProperties(paragraph.properties, tableBase: _paragraphPropertiesFromJson(tableText?['paragraph']));
     final settings = _activeFile?.settings;
     final autoHyphenation =
         settings?.autoHyphenation == true && pPr?.suppressAutoHyphens != true;
-    var rPr = _paragraphRunProperties(effectiveStyleId);
+    var rPr = _paragraphRunProperties(effectiveStyleId, tableBase: _runPropertiesFromJson(tableText?['run']));
     // With no visible run, Word derives the blank line box from the paragraph
     // mark (`pPr/rPr`). Ignoring it made the 5 pt/10 pt spacer paragraphs in
     // the production TR/ETP fall back to Normal 12 pt and shifted the first
@@ -4683,10 +4797,11 @@ class OfficeDocxCodec {
   }
 
   WpParagraphProperties? _effectiveParagraphProperties(
-      WpParagraphProperties? direct) {
+      WpParagraphProperties? direct, {WpParagraphProperties? tableBase}) {
     final styles = _styles;
     if (styles == null) return direct;
     WpParagraphProperties? result = styles.docDefaultsParagraph;
+    if (tableBase != null) result = result == null ? tableBase : result.mergedWith(tableBase);
     final styleId = direct?.styleId ?? styles.defaultOf('paragraph')?.id;
     for (final style in _styleChain(styleId, styles)) {
       final value = style.paragraphProperties;
@@ -4700,10 +4815,11 @@ class OfficeDocxCodec {
     return result;
   }
 
-  WpRunProperties? _paragraphRunProperties(String? paragraphStyleId) {
+  WpRunProperties? _paragraphRunProperties(String? paragraphStyleId, {WpRunProperties? tableBase}) {
     final styles = _styles;
     if (styles == null) return null;
     WpRunProperties? result = styles.docDefaultsRun;
+    if (tableBase != null) result = result == null ? tableBase : result.mergedWith(tableBase);
     for (final style in _styleChain(paragraphStyleId, styles)) {
       final value = style.runProperties;
       if (value != null)
@@ -4757,7 +4873,7 @@ class OfficeDocxCodec {
       };
 
   PMNode _paragraphToNode(WpParagraph paragraph, String nodeId,
-      OfficeCompatibilityReport report, String fromPart) {
+      OfficeCompatibilityReport report, String fromPart, {Map? tableText}) {
     final inline = <PMNode>[];
     // Ausência de w:pStyle significa o estilo de parágrafo marcado como
     // w:default="1" (normalmente `Normal`), não apenas docDefaults. A
@@ -4766,6 +4882,7 @@ class OfficeDocxCodec {
     // docDefaults (Times no ETP real).
     final baseRun = _paragraphRunProperties(
       paragraph.properties?.styleId ?? _styles?.defaultOf('paragraph')?.id,
+      tableBase: _runPropertiesFromJson(tableText?['run']),
     );
     final fieldStack = <_FieldProjectionState>[];
     var textBoxIndex = 0;
@@ -4812,8 +4929,19 @@ class OfficeDocxCodec {
         '<w:instrText xml:space="preserve">${XmlEscape.text(value.text)}</w:instrText>';
 
     void appendRun(WpRun run, {String? link}) {
-      final marks =
-          _marksOf(run.properties, paragraphBase: baseRun, link: link);
+      var marks = _marksOf(run.properties, paragraphBase: baseRun, link: link);
+      if (tableText != null) {
+        final attrs = <String, dynamic>{};
+        for (final mark in marks) {
+          if (mark.type.name == 'opaqueAttrs' && mark.attrs['attrs'] is Map) {
+            attrs.addAll(Map<String, dynamic>.from(mark.attrs['attrs'] as Map));
+          }
+        }
+        attrs['tableRunSource'] = _runPropertiesToJson(run.properties) ?? <String, dynamic>{};
+        attrs['tableRunBaseline'] = _runPropertiesToJson(_rawRunPropertiesFromMarks(marks)) ?? <String, dynamic>{};
+        marks = [for (final mark in marks) if (mark.type.name != 'opaqueAttrs') mark,
+          schema.marks['opaqueAttrs']!.create({'attrs': attrs})];
+      }
       for (final content in run.content) {
         switch (content) {
           case WpText text:
@@ -5068,13 +5196,13 @@ class OfficeDocxCodec {
       }
     }
     final effectiveParagraph =
-        _effectiveParagraphProperties(paragraph.properties);
+        _effectiveParagraphProperties(paragraph.properties, tableBase: _paragraphPropertiesFromJson(tableText?['paragraph']));
     final outline = effectiveParagraph?.outlineLvl;
     final level = _headingLevelOf(paragraph.properties?.styleId) ??
         (outline != null && outline >= 0 && outline < 6 ? outline + 1 : null);
     final listNumPr = effectiveParagraph?.numPr;
     final listKind = _listKindOf(listNumPr);
-    final presentation = _resolvePresentation(paragraph);
+    final presentation = _resolvePresentation(paragraph, tableText: tableText);
     // O rótulo é PROJEÇÃO: vai para `style.marker`, não para o texto. Se
     // virasse texto, editar o parágrafo o corromperia e salvar gravaria o
     // número literal por cima da numeração automática do Word.
@@ -5109,7 +5237,10 @@ class OfficeDocxCodec {
             officeIdAttribute: nodeId,
             'level': level,
             'style': resolved.isEmpty ? null : resolved,
-            'word': _paragraphWordToJson(paragraph),
+            'word': tableText == null ? _paragraphWordToJson(paragraph) : {
+              ...?_paragraphWordToJson(paragraph),
+              'tableParagraphBaseline': resolved,
+            },
           },
           Fragment.from(inline));
     }
@@ -5121,7 +5252,10 @@ class OfficeDocxCodec {
             'kind': listKind,
             'indent': listNumPr?.ilvl,
             'style': resolved.isEmpty ? null : resolved,
-            'word': _paragraphWordToJson(paragraph),
+            'word': tableText == null ? _paragraphWordToJson(paragraph) : {
+              ...?_paragraphWordToJson(paragraph),
+              'tableParagraphBaseline': resolved,
+            },
           },
           Fragment.from(inline));
     }
@@ -5130,7 +5264,10 @@ class OfficeDocxCodec {
         {
           officeIdAttribute: nodeId,
           'style': resolved.isEmpty ? null : resolved,
-          'word': _paragraphWordToJson(paragraph),
+          'word': tableText == null ? _paragraphWordToJson(paragraph) : {
+              ...?_paragraphWordToJson(paragraph),
+              'tableParagraphBaseline': resolved,
+            },
         },
         Fragment.from(inline));
   }

@@ -1,17 +1,36 @@
 import '../../office/ce_xml.dart';
 
 /// Merge property sets without promoting inherited values to direct formatting.
-/// Borders and margins cascade per side; shading is one complete property.
+/// Borders/margins cascade per side; paragraph/run properties per field.
+/// Shading remains one complete property.
 Map<String, dynamic> mergeTableStyleProperties(Map? base, Map? overlay) {
   final result = <String, dynamic>{...?base?.cast<String, dynamic>()};
   if (overlay == null) return result;
   for (final entry in overlay.entries) {
     if (entry.value == null) continue;
     final key = entry.key as String;
-    if ((key == 'borders' || key == 'margins' || key == 'cellMargins') &&
+    if (const {
+          'borders',
+          'margins',
+          'cellMargins',
+          'paragraph',
+          'run',
+          'spacing',
+          'indent'
+        }.contains(key) &&
         entry.value is Map) {
-      result[key] = mergeTableStyleProperties(
+      final merged = mergeTableStyleProperties(
           result[key] is Map ? result[key] as Map : null, entry.value as Map);
+      // First-line and hanging indentation are alternative encodings.
+      if (key == 'indent') {
+        final value = entry.value as Map;
+        if (value['hangingTwips'] != null) {
+          merged.remove('firstLineTwips');
+        } else if (value['firstLineTwips'] != null) {
+          merged.remove('hangingTwips');
+        }
+      }
+      result[key] = merged;
     } else {
       result[key] = entry.value;
     }
@@ -19,7 +38,7 @@ Map<String, dynamic> mergeTableStyleProperties(Map? base, Map? overlay) {
   return result;
 }
 
-/// Layout-only table style data. The DOCX package retains the actual styles.
+/// Table style presentation data. The DOCX package retains the actual styles.
 /// Regions are resolved against the current grid, not the imported row numbers,
 /// so inserting a row or changing tblLook does not freeze its old appearance.
 class OfficeTableStyle {

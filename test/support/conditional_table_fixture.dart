@@ -62,3 +62,23 @@ Uint8List conditionalTableFixture({String look = '04A0', int bandSize = 1}) {
 </w:style></w:styles>''')));
   return archive.encode();
 }
+
+/// Typography inherited from the table with one direct run exception.
+Uint8List conditionalTableTextFixture() {
+  final zip = ZipArchive.decodeBytes(conditionalTableFixture());
+  var styles = zip.readString('word/styles.xml')!;
+  styles = styles.replaceFirst('<w:tcPr><w:shd w:val="clear" w:fill="FFFFFF"/>',
+      '<w:pPr><w:jc w:val="right"/></w:pPr><w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/><w:sz w:val="28"/><w:i/><w:color w:val="9C0006"/></w:rPr><w:tcPr><w:shd w:val="clear" w:fill="FFFFFF"/>');
+  styles = styles.replaceFirst('<w:tblStylePr w:type="firstRow">',
+      '<w:tblStylePr w:type="firstRow"><w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:b/><w:i w:val="0"/><w:sz w:val="36"/><w:color w:val="002060"/></w:rPr>');
+  zip.setFile('word/styles.xml', utf8.encode(styles));
+  zip.setFile(
+      'word/document.xml',
+      utf8.encode(zip
+          .readString('word/document.xml')!
+          .replaceFirst(
+              '<w:t>Linha 1, coluna 2</w:t>', '<w:t>Exceção direta</w:t>')
+          .replaceFirst('<w:r><w:t>Exceção direta',
+              '<w:r><w:rPr><w:b w:val="0"/><w:sz w:val="20"/><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/></w:rPr><w:t>Exceção direta')));
+  return zip.encode();
+}
