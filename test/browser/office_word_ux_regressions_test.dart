@@ -966,13 +966,6 @@ void main() {
           ? '<table width="600"><tr><td>$html</td><td>Vizinha</td></tr></table>' : html);
       web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste',
           web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: data)));
-      var coloredPosition = 0;
-      editor.state.doc.descendants((node, pos, parent, index) {
-        if (node.isText && node.text == 'Gama') coloredPosition = pos;
-        return true;
-      });
-      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, coloredPosition)));
-      setCellShading(editor.state, editor.view.dispatch, '#ffff00');
       // Exercise imported row/cell provenance, not just fresh model nodes.
       editor.openDocument(PMNode.fromJSON(schema,
           OfficeDocxCodec(schema: schema).import(editor.exportDocx()).snapshot.body));
@@ -1019,6 +1012,58 @@ void main() {
       expect(lower.attrs['colWidths'], upper.attrs['colWidths']);
       expect(lower.child(0).child(0).child(0).child(0).marks.any((m) => m.type.name == 'bold'), isTrue);
       expect((lower.child(0).child(0).attrs['cell'] as Map)['background'].toString().toLowerCase(), '#ffff00');
+    });
+  }
+
+  for (final nested in [false, true]) {
+    test('HTML ${nested ? 'nested' : 'body'} cell shading and combined merges survive DOCX and editing', () async {
+      mount(paragraphs: 1);
+      final table = '<table width="450"><tr>'
+          '<td colspan="2" rowspan="2" style="background-color: yellow; vertical-align: bottom">Mesclada</td>'
+          '<td style="background-color: rgb(20,100,200); vertical-align: middle">Azul</td></tr>'
+          '<tr><td style="background-color:#00ff00; vertical-align:top">Verde</td></tr></table>';
+      editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+      editor.view.focus();
+      final data = web.DataTransfer()..setData('text/html', nested
+          ? '<table width="600"><tr><td>$table</td><td>Vizinha</td></tr></table>' : table);
+      web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste', web.ClipboardEventInit(
+          bubbles: true, cancelable: true, clipboardData: data)));
+      web.Element cell(String text) {
+        final nodes = nativeHost.querySelectorAll('[role="cell"]');
+        return [for (var i = 0; i < nodes.length; i++) nodes.item(i)! as web.Element]
+            .singleWhere((n) => n.textContent == text);
+      }
+      List<double> check() {
+        final a = cell('Mesclada'), b = cell('Azul'), c = cell('Verde');
+        expect(web.window.getComputedStyle(a).backgroundColor, 'rgb(255, 255, 0)');
+        expect(web.window.getComputedStyle(b).backgroundColor, 'rgb(20, 100, 200)');
+        expect(web.window.getComputedStyle(c).backgroundColor, 'rgb(0, 255, 0)');
+        final ar = a.getBoundingClientRect(), br = b.getBoundingClientRect(), cr = c.getBoundingClientRect();
+        expect(ar.height, closeTo(br.height + cr.height, 1));
+        expect(ar.width, closeTo(br.width * 2, 1));
+        expect(br.left, closeTo(cr.left, 1));
+        return [ar.width, ar.height, br.width, br.height, cr.width, cr.height];
+      }
+      final before = check();
+      final saved = editor.exportDocx();
+      editor.openDocument(PMNode.fromJSON(schema, OfficeDocxCodec(schema: schema).import(saved).snapshot.body));
+      final after = check();
+      for (var i = 0; i < before.length; i++) expect(after[i], closeTo(before[i], 1));
+      var position = 0;
+      editor.state.doc.descendants((node, pos, parent, index) {
+        if (node.isText && node.text == 'Azul') position = pos;
+        return true;
+      });
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, position)));
+      editor.view.focus();
+      web.document.activeElement!.dispatchEvent(web.InputEvent('beforeinput', web.InputEventInit(
+          bubbles: true, cancelable: true, inputType: 'insertText', data: 'Novo ')));
+      expect(cell('Novo Azul'), isNotNull);
+      key('z', ctrl: true);
+      check();
+      final again = await editor.exportDocxAsync();
+      editor.openDocument(PMNode.fromJSON(schema, OfficeDocxCodec(schema: schema).import(again).snapshot.body));
+      check();
     });
   }
 

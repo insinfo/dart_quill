@@ -7,6 +7,8 @@
 @TestOn('vm')
 library;
 
+import 'dart:typed_data';
+
 import 'package:test/test.dart';
 import 'package:dart_quill/src/document_engine/history/history.dart' as history;
 
@@ -129,6 +131,64 @@ void main() {
     const merged = '<table><tr><th colspan="2">Cabeçalho</th></tr>'
         '<tr><td rowspan="2">Grupo</td><td>Primeiro</td></tr>'
         '<tr><td>Segundo</td></tr></table>';
+
+    test('CSS fills normalize to RGB without invalid OOXML color values', () {
+      for (final entry in {
+        'yellow': 'FFFF00', '#fc0': 'FFCC00', '#123aef': '123AEF',
+        'rgb(100%, 0%, 50%)': 'FF0080', 'RGB(20, 100, 200)': '1464C8',
+        'rgba(20,100,200,1)': '1464C8', 'rebeccapurple': '663399',
+      }.entries) {
+        final cell = parse('<table><tr><td style="background-color:${entry.key}">A</td></tr></table>')
+            .content.child(0).child(0).child(0);
+        expect((cell.attrs['word'] as Map)['shading']['fill'], entry.value,
+            reason: entry.key);
+      }
+      for (final value in ['transparent', 'rgba(1,2,3,0)', 'invalidcolor']) {
+        final cell = parse('<table><tr><td style="background-color:$value">A</td></tr></table>')
+            .content.child(0).child(0).child(0);
+        expect(cell.attrs['word'], isNull, reason: value);
+      }
+    });
+
+    test('shading, grid spans and vertical alignment survive DOCX export', () async {
+      final slice = parse('<table width="400"><tr>'
+          '<td colspan="2" rowspan="2" style="background-color: yellow; vertical-align: bottom">Mesclada</td>'
+          '<td style="background-color: rgb(20, 100, 200); vertical-align: middle">Azul</td></tr>'
+          '<tr><td bgcolor="#0f0" valign="top">Verde</td></tr></table>');
+      final doc = schema.node('doc', null, slice.content);
+      final codec = OfficeDocxCodec(schema: schema);
+      void verify(List<int> bytes) {
+        final restored = PMNode.fromJSON(schema,
+            codec.import(Uint8List.fromList(bytes)).snapshot.body);
+        final table = restored.child(0);
+        final tableWord = table.attrs['word'] as Map;
+        expect(tableWord['layout'], 'fixed');
+        expect(tableWord['width'], {'type': 'dxa', 'value': 6000});
+        expect(tableWord['borders']['insideV']['val'], 'single');
+        expect(tableWord['borders']['top']['sizeEighths'], 6);
+        expect(table.child(0).child(0).attrs['word']['width']['value'], 4000);
+        expect(table.child(0).child(1).attrs['word']['width']['value'], 2000);
+        final a = table.child(0).child(0).attrs['word'] as Map;
+        final b = table.child(0).child(1).attrs['word'] as Map;
+        final c = table.child(1).child(1).attrs['word'] as Map;
+        expect(a['gridSpan'], 2);
+        expect(a['vMerge'], 'restart');
+        expect(a['vAlign'], 'bottom');
+        expect((a['shading'] as Map)['fill'].toString().toUpperCase(), 'FFFF00');
+        expect((b['shading'] as Map)['fill'].toString().toUpperCase(), '1464C8');
+        expect(b['vAlign'], 'center');
+        expect((c['shading'] as Map)['fill'].toString().toUpperCase(), '00FF00');
+        expect(c['vAlign'], 'top');
+        final continued = table.child(1).child(0).attrs['word'] as Map;
+        expect(continued['gridSpan'], 2);
+        expect(continued['vMerge'], 'continue');
+        expect(restored.textContent, doc.textContent);
+      }
+      verify(codec.exportDocument(doc));
+      final base = codec.exportDocument(docOf([paragraph('original')]));
+      final source = codec.import(base).snapshot;
+      verify(await codec.exportEditedFromDocxAsync(base, source.sourceMap, doc));
+    });
 
     test('células, cabeçalhos e mesclagens sobrevivem sem metadados privados', () {
       final slice = parse(merged);

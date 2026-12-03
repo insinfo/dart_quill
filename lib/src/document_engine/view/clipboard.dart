@@ -20,6 +20,7 @@ import 'dart:convert';
 import 'package:html/dom.dart' as h;
 import 'package:html/parser.dart' as html_parser;
 
+import '../../converters/html/from_html/parser/internal/raw_css_colors.dart';
 import '../model/index.dart';
 import '../office/text_box_identity.dart';
 import '../office/run_formatting.dart';
@@ -423,7 +424,7 @@ class OfficeClipboard {
       }
     }
     final rows = <PMNode>[];
-    final pending = <int, ({int until, int columns})>{};
+    final pending = <int, ({int until, int columns, Map<String, dynamic> word})>{};
     for (var r = 0; r < sourceRows.length; r++) {
       final row = sourceRows[r];
       final cells = <PMNode>[];
@@ -435,7 +436,7 @@ class OfficeClipboard {
               'tableCell',
               {
                 'cell': {'colspan': merge.columns},
-                'word': {'vMerge': 'continue'}
+                'word': {...merge.word, 'vMerge': 'continue'}
               },
               Fragment.from([schema.node('paragraph')])));
           column += merge.columns;
@@ -477,7 +478,15 @@ class OfficeClipboard {
         }
         final background =
             _color(css['background-color'] ?? cell.attributes['bgcolor']);
-        final align = css['vertical-align'] ?? cell.attributes['valign'];
+        final align = (css['vertical-align'] ?? cell.attributes['valign'])?.toLowerCase();
+        final vertical = align == 'middle' ? 'center' : align;
+        final fill = _wordCellFill(background);
+        final word = <String, dynamic>{
+          if (columns > 1) 'gridSpan': columns,
+          if (span > 1) 'vMerge': 'restart',
+          if (fill != null) 'shading': {'val': 'clear', 'color': 'auto', 'fill': fill},
+          if (const ['top', 'center', 'bottom'].contains(vertical)) 'vAlign': vertical,
+        };
         cells.add(schema.node(
             'tableCell',
             {
@@ -489,10 +498,10 @@ class OfficeClipboard {
                 if (align != null)
                   'verticalAlign': align == 'middle' ? 'center' : align,
               },
-              if (span > 1) 'word': {'vMerge': 'restart'},
+              if (word.isNotEmpty) 'word': word,
             },
             Fragment.from(blocks)));
-        if (span > 1) pending[column] = (until: r + span, columns: columns);
+        if (span > 1) pending[column] = (until: r + span, columns: columns, word: word);
         column += columns;
       }
       continuations();
@@ -585,9 +594,38 @@ class OfficeClipboard {
         validWidths = true;
       }
     }
+    final hasGrid = validWidths && widths.isNotEmpty;
+    if (hasGrid) {
+      for (var r = 0; r < rows.length; r++) {
+        var column = 0;
+        final cells = <PMNode>[];
+        for (final cell in rows[r].children) {
+          final span = _span(_properties(cell, 'cell')['colspan']);
+          final end = (column + span).clamp(0, widths.length);
+          final width = widths.sublist(column.clamp(0, widths.length), end)
+              .fold<int>(0, (sum, value) => sum + value);
+          cells.add(cell.type.create({...cell.attrs,
+            'word': {..._properties(cell, 'word'),
+              if (width > 0) 'width': {'type': 'dxa', 'value': width}},
+          }, cell.content, cell.marks));
+          column += span;
+        }
+        rows[r] = rows[r].copy(Fragment.from(cells));
+      }
+    }
+    final border = table.attributes['border'] == '0' ? 'nil' : 'single';
     return schema.node(
         'table',
         {
+          'word': {
+            if (hasGrid) 'layout': 'fixed',
+            if (hasGrid) 'width': {'type': 'dxa',
+              'value': widths.fold<int>(0, (sum, value) => sum + value)},
+            'cellMargins': {for (final side in ['top', 'left', 'bottom', 'right'])
+              side: {'type': 'dxa', 'value': 60}},
+            'borders': {for (final side in ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'])
+              side: {'val': border, 'sizeEighths': 6, 'color': '000000'}},
+          },
           'anchor': {'border': table.attributes['border'] ?? '1'},
           if (validWidths && widths.isNotEmpty) 'colWidths': widths,
         },
@@ -830,9 +868,37 @@ class OfficeClipboard {
         if (_points(size) != null) 'font-size:${_points(size)}pt',
       ];
 
+  /// OOXML shading requires six RGB hex digits, not a CSS color token.
+  /// Transparent colors remain in the presentation map; Word's cell shading
+  /// has no alpha channel, so do not silently turn transparency into opaque ink.
+  static String? _wordCellFill(String? value) {
+    if (value == null) return null;
+    var color = value.trim().toLowerCase();
+    color = colorNameToHexMap[color] ?? color;
+    if (RegExp(r'^#[0-9a-f]{3}$').hasMatch(color)) {
+      return color.substring(1).split('').map((c) => '$c$c').join().toUpperCase();
+    }
+    if (RegExp(r'^#[0-9a-f]{6}$').hasMatch(color)) {
+      return color.substring(1).toUpperCase();
+    }
+    final match = RegExp(r'^rgba?\(([^)]+)\)$').firstMatch(color);
+    if (match == null) return null;
+    final values = match[1]!.split(',').map((s) => s.trim()).toList();
+    if (values.length != 3 && values.length != 4) return null;
+    if (values.length == 4 && double.tryParse(values[3]) != 1) return null;
+    final channels = <int>[];
+    for (final value in values.take(3)) {
+      final percent = value.endsWith('%');
+      final number = double.tryParse(percent ? value.substring(0, value.length - 1) : value);
+      if (number == null || !number.isFinite) return null;
+      channels.add((percent ? number * 255 / 100 : number).clamp(0, 255).round());
+    }
+    return channels.map((c) => c.toRadixString(16).padLeft(2, '0')).join().toUpperCase();
+  }
+
   static String? _color(dynamic value) {
     final text = '$value'.trim();
-    return RegExp(r'^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+|rgba?\([\d.,%\s]+\))$')
+    return RegExp(r'^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+|rgba?\([\d.,%\s]+\))$', caseSensitive: false)
             .hasMatch(text)
         ? text
         : null;

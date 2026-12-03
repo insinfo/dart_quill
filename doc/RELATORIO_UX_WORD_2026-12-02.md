@@ -2242,9 +2242,36 @@ Os documentos temporários `Documento7` e `Documento8` foram descartados no Word
 
 ### UX-183 — pendência encontrada: sombreamento de célula colada de HTML
 
-A fixture com `<td style="background-color: yellow">` perdeu o sombreamento na primeira exportação/reimportação DOCX, antes de executar Dividir Tabela. O importador HTML grava `cell.backgroundColor`, mas esse caminho não preenche `word.shading`, usado pelo codec. A correção deste caso permanece pendente. Para testar a preservação pela divisão sem mascarar essa diferença, a regressão aplica o sombreamento pelo comando do editor antes da primeira exportação e confirma sua preservação na segunda.
+A fixture com `<td style="background-color: yellow">` perdeu o sombreamento na primeira exportação/reimportação DOCX, antes de executar Dividir Tabela. O importador HTML grava `cell.backgroundColor`, mas esse caminho não preenche `word.shading`, usado pelo codec. Esta pendência foi corrigida na rodada 75, abaixo. Na rodada 74, para testar a preservação pela divisão sem mascarar essa diferença, a regressão aplica o sombreamento pelo comando do editor antes da primeira exportação e confirma sua preservação na segunda.
 
 Ainda não foram validados todos os estilos condicionais de tabela, extensões OOXML desconhecidas, cabeçalhos repetidos ou exportação das combinações de mesclagens divididas. O teste das mesclagens nesta rodada cobre a operação no modelo e a comparação visual com o Word; não certifica todas essas combinações no DOCX. Atalho específico de Dividir Tabela não foi adicionado sem confirmação na plataforma.
+
+## Rodada 75 — formatação de tabelas coladas e abertura no Word (03/12/2026)
+
+### UX-183 — corrigida a perda de sombreamento no DOCX
+
+O importador HTML agora grava o sombreamento tanto na apresentação da célula quanto nas propriedades OOXML usadas na exportação. Cores opacas por nome CSS, hexadecimal curto/completo e `rgb()` são normalizadas para RGB hexadecimal de seis dígitos. Também são preservados `colspan`/`gridSpan` e alinhamento vertical explícito. As continuações de uma mesclagem vertical recebem a largura horizontal e as propriedades da célula de origem.
+
+A regressão de Dividir Tabela da rodada 74 deixou de aplicar sombreamento pelo comando do editor antes da primeira exportação: agora usa diretamente o HTML colado e continua passando. Uma fixture nova combina mesclagem de duas colunas e duas linhas, fundo amarelo e alinhamento inferior, célula azul com alinhamento central e célula verde com alinhamento superior.
+
+### UX-184 — Word encolhia a tabela exportada e não mostrava suas bordas
+
+O primeiro arquivo desta rodada reabria corretamente no nosso editor, mas ao abri-lo no **Microsoft Word** a tabela de 500 px ficava estreita e sem bordas. A grade `tblGrid` sozinha não fixava a largura no Word. O importador agora grava largura da tabela, layout fixo quando a grade está resolvida, larguras preferenciais das células incluindo mesclagens, margens internas e bordas correspondentes à apresentação já usada pelo editor.
+
+A segunda exportação foi aberta novamente no Word e mostrou a largura esperada, bordas, mesclagens e as três cores. O mesmo arquivo foi reaberto no editor. Essa comparação detectou uma diferença que o ciclo apenas dentro do próprio editor não revelava.
+
+![Referência: HTML colado no Word](screenshots/ux-2026-12-02/word-tabela-html-formatada.png)
+![Antes: DOCX perdia largura e bordas no Word](screenshots/ux-2026-12-02/word-html-docx-largura-antes.png)
+![Depois: arquivo exportado aberto no Word](screenshots/ux-2026-12-02/word-html-docx-formatado.png)
+![Depois: mesmo arquivo reaberto no editor](screenshots/ux-2026-12-02/tabela-html-docx-formatada.png)
+
+### Validação e limites
+
+**1.136 testes passaram: 957 VM e 179 Chrome.** Análise estática sem problemas. Logs finais: `/tmp/dq75_units.log`, `/tmp/dq75_browser.log` e `/tmp/dq75_analyze.log`.
+
+A rodada acrescenta dois testes VM e dois testes Chrome. Os testes verificam cores normalizadas, gridSpan/vMerge, alinhamento, largura, bordas, exportação síncrona e cooperativa, tabelas simples e aninhadas, geometria antes/depois de reabrir, edição, desfazer e segunda exportação. A validação manual usou colagem, Exportar DOCX e Abrir DOCX pela interface, além da abertura dos arquivos gerados no Word. O documento temporário `Documento9` foi descartado; os arquivos de teste abertos no Word foram fechados sem edição; abas de teste encerradas.
+
+Cores com transparência parcial, HSL, cores herdadas da linha/tabela, estilos de borda CSS complexos e a totalidade das regras de dimensionamento HTML ainda precisam de comparação e implementação. Valores transparentes não são convertidos silenciosamente em preenchimento opaco. A apresentação conserva seu valor CSS, mas não há equivalência de transparência de célula certificada no DOCX. Também foi observada uma diferença no atributo legado `bgcolor="#0f0"`: o Word não aplicou essa cor na colagem, enquanto o editor aceita a notação curta; a comparação visual principal usa `style="background-color:#00ff00"`.
 
 ## Validação automatizada
 
