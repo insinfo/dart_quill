@@ -87,6 +87,9 @@ class OfficeTableMap {
     final occupied = <int, Set<int>>{};
     var rowOffset = 0;
     var rowIndex = 0;
+    var declaredColumns = table.attrs['colWidths'] is List
+        ? (table.attrs['colWidths'] as List).length
+        : 0;
 
     for (var r = 0; r < table.childCount; r++) {
       final row = table.child(r);
@@ -95,7 +98,10 @@ class OfficeTableMap {
         continue;
       }
       var cellOffset = 0;
-      var column = 0;
+      final rowWord = row.attrs['word'];
+      final before = rowWord is Map ? rowWord['gridBefore'] : null;
+      final after = rowWord is Map ? rowWord['gridAfter'] : null;
+      var column = before is num && before > 0 ? before.toInt() : 0;
       for (var c = 0; c < row.childCount; c++) {
         final cell = row.child(c);
         // Pula colunas que um rowspan de cima já ocupa.
@@ -126,11 +132,14 @@ class OfficeTableMap {
         column += columnSpan;
         cellOffset += cell.nodeSize;
       }
+      final rowColumns =
+          column + (after is num && after > 0 ? after.toInt() : 0);
+      if (rowColumns > declaredColumns) declaredColumns = rowColumns;
       rowOffset += row.nodeSize;
       rowIndex++;
     }
 
-    var columns = 0;
+    var columns = declaredColumns;
     for (final cell in cells) {
       if (cell.columnEnd > columns) columns = cell.columnEnd;
     }

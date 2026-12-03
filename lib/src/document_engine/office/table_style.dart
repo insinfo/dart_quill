@@ -49,6 +49,14 @@ class OfficeTableStyle {
 
   Map? get table => data['table'] is Map ? data['table'] as Map : null;
 
+  bool get hasTextFormatting {
+    bool hasText(Object? value) =>
+        value is Map && (value['paragraph'] is Map || value['run'] is Map);
+    return hasText(data['cell']) ||
+        (data['regions'] is Map &&
+            (data['regions'] as Map).values.any(hasText));
+  }
+
   static Map<String, bool> _readLook(String? xml) {
     final flags = <String, bool>{};
     XmlElement? el;

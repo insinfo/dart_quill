@@ -43,6 +43,7 @@ import '../office/style_catalog.dart';
 import 'ribbon_actions.dart' show retargetCatalogStyles;
 import '../view/editor_view.dart';
 import '../view/extension.dart';
+import 'table_text_style.dart';
 import 'controller.dart';
 
 /// Qual região vale para UMA página, e de onde ela veio.
@@ -569,7 +570,7 @@ class OfficeHeaderFooterSession {
         ? cached
         : EditorState.create(EditorStateConfig(
             doc: doc,
-            plugins: OfficeExtensionSet(extensions).plugins,
+            plugins: [...OfficeExtensionSet(extensions).plugins, officeTableTextStylePlugin()],
           ));
     _mountedDoc = state.doc;
     final regionSetup = _regionSetup();

@@ -629,6 +629,73 @@ void main() {
     expect(firstStyle().fontSize, '24px');
   });
 
+  test('inserir linha atualiza tipografia herdada, digitação e histórico', () async {
+    mount();
+    final codec = OfficeDocxCodec(schema: schema);
+    final bytes = conditionalTableTextFixture();
+    final snapshot = codec.import(bytes).snapshot;
+    editor.openDocument(PMNode.fromJSON(schema, snapshot.body),
+        sourceDocxBytes: bytes, sourceMap: snapshot.sourceMap);
+    web.CSSStyleDeclaration runStyle(int cell) => web.window.getComputedStyle(
+        (nativeHost.querySelectorAll('.dq-office-table-cell').item(cell)! as web.Element)
+            .querySelector('.dq-office-run')!);
+    void insertAbove() {
+      final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+      for (var i = 0; i < tabs.length; i++) {
+        final tab = tabs.item(i)! as web.HTMLElement;
+        if (tab.textContent == 'Tabela Layout') tab.click();
+      }
+      (nativeHost.querySelector('button[title="Inserir linha acima"]')! as web.HTMLElement).click();
+    }
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 4)));
+    expect(runStyle(0).fontSize, '24px');
+    insertAbove();
+    expect(runStyle(3).fontSize, '18.67px');
+    expect(runStyle(3).fontWeight, '400');
+    expect(runStyle(3).fontStyle, 'italic');
+    expect(runStyle(3).color, 'rgb(156, 0, 6)');
+    expect(runStyle(4).fontFamily, contains('Arial'));
+    expect(runStyle(4).fontSize, '13.33px');
+    editor.runCommand('undo');
+    expect(runStyle(0).fontSize, '24px');
+    editor.runCommand('redo');
+    expect(runStyle(3).fontSize, '18.67px');
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 4))..insertText('Novo'));
+    expect(runStyle(0).fontSize, '24px');
+    insertAbove();
+    expect(runStyle(3).fontSize, '18.67px');
+    final saved = await editor.exportDocxAsync();
+    final reopened = codec.import(saved).snapshot;
+    editor.openDocument(PMNode.fromJSON(schema, reopened.body),
+        sourceDocxBytes: saved, sourceMap: reopened.sourceMap);
+    expect(runStyle(3).fontSize, '18.67px');
+    expect(runStyle(3).color, 'rgb(156, 0, 6)');
+    expect(nativeHost.textContent, contains('Novo'));
+  });
+
+  for (final box in [false, true]) {
+    test('tipografia condicional acompanha inserção no ${box ? 'texto da caixa' : 'cabeçalho'}', () {
+      mount(paragraphs:1);
+      final codec = OfficeDocxCodec(schema: schema);
+      final content = PMNode.fromJSON(schema, codec.import(conditionalTableTextFixture()).snapshot.body);
+      if (box) {
+        insertTextBox(editor);
+      } else {
+        editor.headerFooter.enter(header:true, pageIndex:0);
+      }
+      final view = editor.activeView;
+      view.dispatch(view.state.tr..replaceWith(0, view.state.doc.content.size, content.content));
+      view.dispatch(view.state.tr..setSelection(TextSelection.create(view.state.doc, 4)));
+      tableInsertRow(view.state, view.dispatch, schema, above:true);
+      final p = view.state.doc.firstChild!.child(1).firstChild!.firstChild!;
+      expect(p.firstChild!.marks.firstWhere((m) => m.type.name == 'size').attrs['value'], '14pt');
+      final surface = nativeHost.querySelector(box ? '.dq-office-tb-surface' : '.dq-office-hf-surface')!;
+      final cell = surface.querySelectorAll('.dq-office-table-cell').item(3)! as web.Element;
+      expect(web.window.getComputedStyle(cell.querySelector('.dq-office-run')!).fontSize, '18.67px');
+      expect(editor.state.doc.textContent, contains('alfa beta'));
+    });
+  }
+
   test('sumário SDT importado projeta entradas e atualiza pelo diálogo', () async {
     mount();
     final codec = OfficeDocxCodec(schema: schema);

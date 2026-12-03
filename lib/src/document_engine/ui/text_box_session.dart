@@ -33,6 +33,7 @@ import 'ribbon_actions.dart' show retargetCatalogStyles, stopHighlightPainter, s
 import '../state/index.dart';
 import '../view/editor_view.dart';
 import '../view/extension.dart';
+import 'table_text_style.dart';
 import 'controller.dart';
 
 /// A caixa que está sendo editada: onde ela mora no modelo e o que ela era
@@ -401,7 +402,7 @@ class OfficeTextBoxSession {
           ? cached
           : EditorState.create(EditorStateConfig(
               doc: doc,
-              plugins: OfficeExtensionSet(extensions).plugins,
+              plugins: [...OfficeExtensionSet(extensions).plugins, officeTableTextStylePlugin()],
             )),
       adapter: controller.adapter,
       extensions: extensions,

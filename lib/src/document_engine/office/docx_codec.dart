@@ -2664,6 +2664,8 @@ class OfficeDocxCodec {
     if (raw == null) return null;
     final styles = _activeFile?.styles;
     final word = _asMap(node.attrs['word']);
+    final persisted = preserveTableInheritance
+        ? _runPropertiesFromJson(word?['tableBlockRunOverrides']) : null;
     final styleId = word?['styleId'] as String? ??
         (node.type.name == 'heading'
             ? 'Heading${node.attrs['level']}'
@@ -2693,12 +2695,13 @@ class OfficeDocxCodec {
     final boldOverride =
         bold != null && bold != (inherited?.bold ?? false) ? bold : null;
     if (fontOverride == null && sizeOverride == null && boldOverride == null)
-      return null;
-    return WpRunProperties(
+      return persisted;
+    final changed = WpRunProperties(
         fontAscii: fontOverride,
         fontHAnsi: fontOverride,
         sizeHalfPoints: sizeOverride,
         bold: boldOverride);
+    return persisted == null ? changed : persisted.mergedWith(changed);
   }
 
   /// Nó textual editado vira parágrafo Word SEM `sourceXml`, para o writer
@@ -4627,7 +4630,7 @@ class OfficeDocxCodec {
     for (var r = 0; r < table.rows.length; r++) {
       final row = <Map?>[];
       for (var c = 0; c < table.rows[r].cells.length; c++) {
-        if (style == null) {
+        if (style == null || !style.hasTextFormatting) {
           row.add(null);
           continue;
         }
@@ -4648,8 +4651,7 @@ class OfficeDocxCodec {
         final resolved = style.cell(
             row: r, rowEnd: end, rows: table.rows.length,
             column: column, columnEnd: column + span, columns: columns);
-        row.add(resolved['paragraph'] is Map || resolved['run'] is Map
-            ? resolved : null);
+        row.add(resolved);
       }
       result.add(row);
     }
@@ -4698,11 +4700,43 @@ class OfficeDocxCodec {
     };
   }
 
+  Map<String, dynamic>? _tableTextStyleContext(WpTable table) {
+    final styles = _styles;
+    if (styles == null) return null;
+    final ids = <String>{};
+    void include(String? id) {
+      for (final style in styles.chainOf(id)) ids.add(style.id);
+    }
+    include(styles.defaultOf('paragraph')?.id);
+    for (final row in table.rows) {
+      for (final cell in row.cells) {
+        for (final block in cell.blocks) {
+          if (block is! WpParagraph) continue;
+          include(block.properties?.styleId);
+          for (final run in block.allRuns) include(run.properties?.styleId);
+        }
+      }
+    }
+    return {
+      'defaultsRun': _runPropertiesToJson(styles.docDefaultsRun),
+      'defaultsParagraph': _paragraphPropertiesToJson(styles.docDefaultsParagraph),
+      'defaultParagraphStyleId': styles.defaultOf('paragraph')?.id,
+      'styles': {for (final id in ids) id: {
+        'type': styles[id]!.type,
+        'basedOn': styles[id]!.basedOn,
+        'isDefault': styles[id]!.isDefault,
+        'paragraph': _paragraphPropertiesToJson(styles[id]!.paragraphProperties),
+        'run': _runPropertiesToJson(styles[id]!.runProperties),
+      }},
+    };
+  }
+
   PMNode _tableFromRows(WpTable table, List<PMNode> rows, String nodeId) {
     final stylePresentation = _tableStylePresentation(table);
     final tableWord = <String, dynamic>{
       ...?_tablePropertiesToJson(table.properties),
       if (stylePresentation != null) 'stylePresentation': stylePresentation,
+      if (stylePresentation != null) 'textStyleContext': _tableTextStyleContext(table),
       if (table.childOrder.isNotEmpty)
         'childOrder': _tableChildOrderToJson(table.childOrder),
     };
@@ -4931,16 +4965,7 @@ class OfficeDocxCodec {
     void appendRun(WpRun run, {String? link}) {
       var marks = _marksOf(run.properties, paragraphBase: baseRun, link: link);
       if (tableText != null) {
-        final attrs = <String, dynamic>{};
-        for (final mark in marks) {
-          if (mark.type.name == 'opaqueAttrs' && mark.attrs['attrs'] is Map) {
-            attrs.addAll(Map<String, dynamic>.from(mark.attrs['attrs'] as Map));
-          }
-        }
-        attrs['tableRunSource'] = _runPropertiesToJson(run.properties) ?? <String, dynamic>{};
-        attrs['tableRunBaseline'] = _runPropertiesToJson(_rawRunPropertiesFromMarks(marks)) ?? <String, dynamic>{};
-        marks = [for (final mark in marks) if (mark.type.name != 'opaqueAttrs') mark,
-          schema.marks['opaqueAttrs']!.create({'attrs': attrs})];
+        marks = _withTableRunProvenance(marks, run.properties);
       }
       for (final content in run.content) {
         switch (content) {
@@ -5240,6 +5265,8 @@ class OfficeDocxCodec {
             'word': tableText == null ? _paragraphWordToJson(paragraph) : {
               ...?_paragraphWordToJson(paragraph),
               'tableParagraphBaseline': resolved,
+              'tableTextRegion': tableTextRegion(tableText),
+              'tableParagraphStyleId': paragraph.properties?.styleId ?? _styles?.defaultOf('paragraph')?.id,
             },
           },
           Fragment.from(inline));
@@ -5255,6 +5282,8 @@ class OfficeDocxCodec {
             'word': tableText == null ? _paragraphWordToJson(paragraph) : {
               ...?_paragraphWordToJson(paragraph),
               'tableParagraphBaseline': resolved,
+              'tableTextRegion': tableTextRegion(tableText),
+              'tableParagraphStyleId': paragraph.properties?.styleId ?? _styles?.defaultOf('paragraph')?.id,
             },
           },
           Fragment.from(inline));
@@ -5267,6 +5296,8 @@ class OfficeDocxCodec {
           'word': tableText == null ? _paragraphWordToJson(paragraph) : {
               ...?_paragraphWordToJson(paragraph),
               'tableParagraphBaseline': resolved,
+              'tableTextRegion': tableTextRegion(tableText),
+              'tableParagraphStyleId': paragraph.properties?.styleId ?? _styles?.defaultOf('paragraph')?.id,
             },
         },
         Fragment.from(inline));
@@ -5388,6 +5419,129 @@ class OfficeDocxCodec {
     }
     return marks;
   }
+
+  List<Mark> _withTableRunProvenance(List<Mark> marks, WpRunProperties? direct) {
+    final attrs = <String, dynamic>{};
+    for (final mark in marks) {
+      if (mark.type.name == 'opaqueAttrs' && mark.attrs['attrs'] is Map) {
+        attrs.addAll(Map<String, dynamic>.from(mark.attrs['attrs'] as Map));
+      }
+    }
+    attrs['tableRunSource'] = _runPropertiesToJson(direct) ?? <String, dynamic>{};
+    attrs['tableRunBaseline'] =
+        _runPropertiesToJson(_rawRunPropertiesFromMarks(marks)) ?? <String, dynamic>{};
+    return [
+      for (final mark in marks) if (mark.type.name != 'opaqueAttrs') mark,
+      schema.marks['opaqueAttrs']!.create({'attrs': attrs}),
+    ];
+  }
+
+  Map? _projectionStyleContext;
+  WpStyleSheet? _projectionStyles;
+
+  /// Refresh inherited typography without replacing text, atoms or identities.
+  /// The caller supplies the current logical cell region and the table's small
+  /// style context. Direct edits are recovered from their previous baseline.
+  PMNode reprojectTableParagraph(PMNode node, Map region, Map styleContext) {
+    if (!identical(_projectionStyleContext, styleContext) ||
+        !identical(_projectionStyles, _styles)) {
+      _projectionStyleContext = styleContext;
+      final definitions = _asMap(styleContext['styles']) ?? const {};
+      _styles = WpStyleSheet(
+        docDefaultsRun: _runPropertiesFromJson(styleContext['defaultsRun']),
+        docDefaultsParagraph: _paragraphPropertiesFromJson(styleContext['defaultsParagraph']),
+        byId: {for (final entry in definitions.entries)
+          entry.key: WpStyle(
+            id: entry.key,
+            type: '${(entry.value as Map)['type']}',
+            basedOn: (entry.value as Map)['basedOn'] as String?,
+            isDefault: (entry.value as Map)['isDefault'] == true,
+            paragraphProperties: _paragraphPropertiesFromJson((entry.value as Map)['paragraph']),
+            runProperties: _runPropertiesFromJson((entry.value as Map)['run']),
+          )},
+      );
+      _projectionStyles = _styles;
+    }
+    final oldWord = _asMap(node.attrs['word']) ?? <String, dynamic>{};
+    final directStyle = _directTablePresentation(node) ?? <String, dynamic>{};
+    final pPr = _paragraphPropertiesWithPresentation(
+        _paragraphPropertiesFromJson(oldWord), directStyle, node.attrs['align']);
+    final paragraphStyleId = pPr?.styleId ?? _styles?.defaultOf('paragraph')?.id;
+    final baseRun = _paragraphRunProperties(paragraphStyleId,
+        tableBase: _runPropertiesFromJson(region['run']));
+    final blockRun = _presentationRunOverrides(node, preserveTableInheritance: true);
+    final runBase = blockRun == null ? baseRun
+        : baseRun == null ? blockRun : baseRun.mergedWith(blockRun);
+    const projectedMarks = {
+      'bold', 'italic', 'strike', 'underline', 'font', 'size', 'letterSpacing',
+      'color', 'background', 'script', 'opaqueAttrs',
+    };
+    const projectedOpaque = {
+      'wordBold', 'wordItalic', 'wordStrike', 'wordUnderline', 'wordStyleId',
+      'wordCaps', 'wordSmallCaps', 'wordHighlight', 'wordFontEastAsia', 'wordBoldCs',
+      'tableRunSource', 'tableRunBaseline',
+    };
+    final children = <PMNode>[];
+    node.content.forEach((child, offset, index) {
+      if (!child.isText) {
+        children.add(child);
+        return;
+      }
+      final direct = _runPropertiesFromMarks(child.marks);
+      final extra = <String, dynamic>{};
+      for (final mark in child.marks) {
+        if (mark.type.name == 'opaqueAttrs') {
+          final data = _asMap(mark.attrs['attrs']);
+          if (data != null) extra.addAll({for (final entry in data.entries)
+            if (!projectedOpaque.contains(entry.key)) entry.key: entry.value});
+        }
+      }
+      var marks = _marksOf(direct, paragraphBase: runBase);
+      final opaque = marks.where((mark) => mark.type.name == 'opaqueAttrs').firstOrNull;
+      extra.addAll(_asMap(opaque?.attrs['attrs']) ?? const {});
+      marks = [
+        for (final mark in child.marks) if (!projectedMarks.contains(mark.type.name)) mark,
+        for (final mark in marks) if (mark.type.name != 'opaqueAttrs') mark,
+        if (extra.isNotEmpty) schema.marks['opaqueAttrs']!.create({'attrs': extra}),
+      ];
+      children.add(child.mark(_withTableRunProvenance(marks, direct)));
+    });
+    final paragraph = WpParagraph(properties: pPr,
+        inlines: node.textContent.isEmpty ? [] : [WpRun(content: [WpText('x')])]);
+    final resolved = _resolvePresentation(paragraph, tableText: region) ?? <String, dynamic>{};
+    final prior = _asMap(node.attrs['style']) ?? const {};
+    final baseline = _asMap(oldWord['tableParagraphBaseline']) ?? const {};
+    final presentation = <String, dynamic>{
+      // Keep markers, section boundaries and other non-typographic projection.
+      for (final entry in prior.entries)
+        if (!baseline.containsKey(entry.key)) entry.key: entry.value,
+      for (final key in ['marker', 'markerSuffix', 'renderedPageBreakBefore', 'sectionBreak'])
+        if (prior.containsKey(key)) key: prior[key],
+      ...resolved,
+      if (blockRun?.fontAscii != null) 'family': blockRun!.fontAscii,
+      if (blockRun?.sizeHalfPoints != null) 'sizePt': blockRun!.sizeHalfPoints! / 2.0,
+      if (blockRun?.bold != null) 'bold': blockRun!.bold,
+      ...directStyle,
+    };
+    return node.type.create({
+      ...node.attrs,
+      'style': presentation,
+      'word': {
+        ...oldWord,
+        ...?_paragraphPropertiesToJson(pPr),
+        'tableParagraphBaseline': presentation,
+        if (blockRun != null) 'tableBlockRunOverrides': _runPropertiesToJson(blockRun),
+        'tableTextRegion': tableTextRegion(region),
+        'tableParagraphStyleId': paragraphStyleId,
+      },
+    }, Fragment.from(children), node.marks);
+  }
+
+  /// Only typography affects the editable text projection, not cell shading.
+  static Map<String, dynamic> tableTextRegion(Map region) => {
+    if (region['paragraph'] is Map) 'paragraph': region['paragraph'],
+    if (region['run'] is Map) 'run': region['run'],
+  };
 
   /// First field-code command, without substring heuristics. PAGE and
   /// NUMPAGES are dynamic; PAGEREF must remain a distinct command.

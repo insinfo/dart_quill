@@ -63,6 +63,7 @@ import '../state/index.dart';
 import '../history/history.dart' show closeHistory;
 import '../history/history.dart' as history;
 import 'style_history.dart';
+import 'table_text_style.dart';
 import 'page_settings_history.dart';
 import 'document_history.dart';
 import '../view/editor_view.dart';
@@ -1081,6 +1082,7 @@ class OfficeWordEditor implements OfficeWordController {
       plugins: [
         ...OfficeExtensionSet(_extensions).plugins,
         officePageSettingsPlugin(_pageSettings),
+        officeTableTextStylePlugin(),
         if (_styleCatalog != null) officeStyleHistoryPlugin(_styleCatalog!),
       ],
     )));
@@ -1310,6 +1312,7 @@ class OfficeWordEditor implements OfficeWordController {
       plugins: [
         ...OfficeExtensionSet(_extensions).plugins,
         officePageSettingsPlugin(_pageSettings),
+        officeTableTextStylePlugin(),
         if (_styleCatalog != null) officeStyleHistoryPlugin(_styleCatalog!),
       ],
     )));

@@ -2958,6 +2958,31 @@ A regressão inicial falhou por ausência do alinhamento central (`/tmp/dq99_bef
 
 A tipografia é resolvida **na importação**. Ainda falta atualizar essa projeção durante alterações estruturais que mudem a região da célula, como inserir uma linha antes do cabeçalho, e durante troca do estilo/opções da tabela. Cores e bordas já têm atualização dinâmica pela rodada 97; a tipografia ainda não. Copiar entre tabelas de estilos diferentes também exige tratar o contexto de destino. A galeria e suas opções não estão concluídas; essa pendência continua bloqueando a declaração de paridade com o Word.
 
+## Rodada 100 — tipografia acompanha alterações estruturais da tabela
+
+### UX-212 — antiga linha de cabeçalho mantinha a fonte ao virar linha de dados
+
+Comparei a inserção de uma linha acima do cabeçalho no Word para macOS e no editor, usando o DOCX da rodada 99. No Word, a antiga primeira linha passa a usar Courier New 14 pt, itálico vermelho e alinhamento à direita; a exceção Arial 10 pt permanece. O editor agora recalcula a região da célula e reproduz essa mudança. A linha nova recebe a tipografia do cabeçalho. Digitei `Novo` nessa linha e inseri outra acima: o texto digitado também passou ao estilo de dados, sem ficar preso à formatação anterior.
+
+A atualização funciona no corpo, no cabeçalho/rodapé e durante a edição de caixas de texto. As propriedades diretas são recuperadas da apresentação anterior antes da troca de região. Links, objetos inline e posições de seleção são preservados; a atualização participa da mesma operação de desfazer. A exportação mantém a herança do estilo, sem gravar fonte, tamanho e alinhamento herdados como exceções diretas em cada trecho.
+
+A grade lógica agora considera colunas omitidas no início e no fim das linhas. A resolução de texto também considera células mescladas verticalmente que alcançam a última linha. Isso evita aplicar estilos de primeira/última coluna ou última linha ao lugar errado.
+
+- [Inserção de linha no Word](screenshots/ux-2026-12-02/word-tabela-tipografia-inserir-linha.png).
+- [Mesma operação no editor](screenshots/ux-2026-12-02/editor-tabela-tipografia-inserir-linha.png).
+
+### Validação
+
+Seis testes VM novos cobrem inserção e exclusão de cabeçalho, texto digitado em linha nova, exceções diretas, links, imagem inline, seleção de células, desfazer/refazer, colunas omitidas, mesclagem vertical e exportação/reabertura. Três testes Chrome novos verificam a atualização visual no corpo, no cabeçalho e na caixa de texto. Nos dois últimos, a primeira execução encontrou apenas uma expectativa numérica inadequada (`14.0pt` no VM versus `14pt` em JavaScript); a expectativa foi corrigida e o tamanho computado também foi verificado.
+
+**1.283 testes distintos passaram: 1.060 VM (`layout`, `office`, `ui`) e 223 Chrome nas três suítes do editor, executadas serialmente.** Análise estática de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq100_units.log`, `/tmp/dq100_browser.log`, `/tmp/dq100_regions.log` e `/tmp/dq100_analyze.log`.
+
+### Pendências observadas
+
+A galeria de estilos e suas opções continuam incompletas. Alterar globalmente definições de estilos de parágrafo/caractere e copiar conteúdo entre tabelas com contextos diferentes ainda exigem atualizar o contexto de destino; esta rodada não conclui esses fluxos. Documentos Delta antigos sem os metadados de herança também não ganham esse contexto retroativamente.
+
+Na comparação visual, a altura da linha vazia inserida ainda difere do Word. A causa precisa ser confirmada com as propriedades da linha; não foi tratada como resolvida nesta rodada. A seleção após inserir acima também permanece na linha original no editor, enquanto na amostra do Word foi para a linha nova. Essas diferenças permanecem registradas para a próxima correção. O documento original aberto no Word não foi alterado; somente a amostra temporária foi usada e descartada. A aba de teste foi fechada.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
