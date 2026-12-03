@@ -120,6 +120,7 @@ const icons = <String>[
   'select-tool',
   'setmarkers',
   'strikeout',
+  'sort-ascending',
   'subscript',
   'superscript',
   'symbol',

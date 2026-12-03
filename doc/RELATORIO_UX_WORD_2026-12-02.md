@@ -3970,6 +3970,38 @@ Logs: `/tmp/dq134_units.log`, `/tmp/dq134_outline_view.log`, `/tmp/dq134_browser
 
 A comparação manual desta rodada cobre um estilo personalizado baseado em Normal. Combinações de estilos personalizados com herança profunda, listas multinível e regiões secundárias ainda precisam de comparação dedicada no Word. Notas de rodapé/fim e demais comandos ausentes de Referências continuam pendentes.
 
+## Rodada 135 — Classificar na Página Inicial
+
+### UX-266 — comando Classificar ausente — implementado para parágrafos
+
+Comparei o comando no Word para macOS usando dois documentos temporários. O diálogo **Classificar Texto** apresenta Classificar por, Tipo, Crescente/Decrescente, duas chaves secundárias, opções de cabeçalho e Opções de Classificação. A classificação sem seleção alcançou os parágrafos do documento. O Word detectou automaticamente Número e Data a partir dos exemplos e produziu estas ordens:
+
+- Texto: `10`, `2`, `abacate`, `Árvore`, `Banana`.
+- Número: `texto`, `-4`, `1,5`, `2`, `10` — entradas sem número precederam os números na ordem crescente.
+- Data: `10/02/2026`, `03/12/2026`, `02/01/2027`.
+
+O comando foi acrescentado ao grupo Parágrafo, antes de Mostrar Tudo, com o ícone A/Z e seta já existente na biblioteca (`sort-ascending`). O pacote público passou a ter 133 classes, sem modificar a fonte ou os outros desenhos.
+
+### Comportamento implementado
+
+O diálogo permite texto, número e data, ordem crescente/decrescente, primeira linha de cabeçalho preservada e até três chaves quando os parágrafos contêm campos separados. Opções permite tabulação, vírgula ou um caractere personalizado, diferenciação de maiúsculas/minúsculas e idiomas Português (Brasil) e Inglês (Estados Unidos). Chaves secundárias ficam desabilitadas na classificação por parágrafos inteiros, como na referência observada. Números respeitam os separadores locais; datas numéricas e ISO são validadas pelo calendário. No navegador, a comparação textual usa `Intl.Collator`, incluindo acentos e diferenciação de caixa. A implementação VM dos testes usa uma comparação determinística; não se afirma equivalência universal de colação fora do navegador.
+
+A operação move os nós completos, preservando texto, marcas e atributos de parágrafo. Uma seleção limita a operação aos seus parágrafos; terminar no início do próximo parágrafo não o inclui. Sem seleção, considera a raiz ativa. Desfazer/refazer trata a classificação como uma única ação. Cancelar ou Escape não modifica o documento; cancelar Opções volta ao diálogo principal com as escolhas anteriores. O componente de diálogo recebeu um retorno de cancelamento opcional para esse fluxo, mantendo o padrão dos outros diálogos.
+
+### Testes manuais e regressões
+
+No navegador, substituí o documento temporário pelo mesmo exemplo alfabético do Word, classifiquei por Enter e conferi a ordem resultante. Cmd+Z restaurou a ordem original. Em 420 px, o comando continuou acessível pelo grupo Parágrafo recolhido, e os diálogos principal e de opções ficaram inteiramente utilizáveis. Escape voltou de Opções para Classificar Texto e depois fechou o diálogo. O tamanho do navegador foi restaurado e a aba de teste fechada. Os documentos temporários do Word foram salvos como evidência local e fechados, restaurando o documento original.
+
+![Classificar Texto no editor](screenshots/ux-2026-12-02/editor-classificar-texto.png)
+
+![Classificar em 420 px](screenshots/ux-2026-12-02/editor-classificar-420.png)
+
+Cinco testes VM cobrem números, datas, ordenação estável por três chaves, cabeçalho, alcance da seleção e detecção de tipo. Sete regressões Chrome cobrem os três resultados observados no Word, atributos e marcas, desfazer/refazer, DOCX, cancelamento aninhado, chave secundária numérica, cabeçalho, seleção parcial e recusa de achatamento de tabelas. As suítes completas de escritório/UI/layout/view e as três suítes Chrome passaram: **1.505 testes distintos (1.195 VM e 310 Chrome)**. Análise estática sem problemas; verificação do pacote de ícones também passou. Logs: `/tmp/dq135_units.log`, `/tmp/dq135_browser_verified.log`, `/tmp/dq135_analyze.log`.
+
+### Pendências específicas
+
+Classificação de linhas de tabela, inclusive células mescladas, ainda precisa ser implementada e comparada ao Word. Nesta rodada, a aplicação informa que a seleção deve conter somente parágrafos, sem transformar tabelas em texto. Ordenação atravessando quebras de seção também não está implementada. Datas por extenso, outros idiomas, ordenação de campos especiais e todas as combinações de opções ainda não foram validadas. As listas de idiomas e os controles de separador não reproduzem integralmente o diálogo nativo. Portanto, esta rodada não encerra a paridade do comando Classificar nem a auditoria geral.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

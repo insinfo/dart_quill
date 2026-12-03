@@ -5396,6 +5396,103 @@ void main() {
     expect(appearance('3'), page3);
   });
 
+  for (final sample in [
+    (type: 'Texto', input: ['Banana', 'Árvore', 'abacate', '10', '2'], output: ['10', '2', 'abacate', 'Árvore', 'Banana']),
+    (type: 'Número', input: ['10', '2', '1,5', '-4', 'texto'], output: ['texto', '-4', '1,5', '2', '10']),
+    (type: 'Data', input: ['03/12/2026', '02/01/2027', '10/02/2026'], output: ['10/02/2026', '03/12/2026', '02/01/2027']),
+  ]) {
+    test('Classificar ${sample.type} follows Word order, preserves marks and undo', () async {
+      mount(paragraphs: 1);
+      editor.openDocument(schema.node('doc', null, Fragment.from([
+        for (var i = 0; i < sample.input.length; i++) schema.node('paragraph',
+          {'style': {'indentTwips': i * 100}}, Fragment.from([
+            schema.text(sample.input[i], i == 0 ? [schema.marks['italic']!.create()] : []),
+          ])),
+      ])));
+      final original = editor.state.doc;
+      clickButton('Classificar');
+      expect((nativeHost.querySelector('select[data-field="type0"]')! as web.HTMLSelectElement).value, sample.type);
+      expect((nativeHost.querySelector('select[data-field="field1"]')! as web.HTMLSelectElement).disabled, isTrue);
+      key('Enter');
+      final sorted = editor.state.doc;
+      expect([for (var i = 0; i < sorted.childCount; i++) sorted.child(i).textContent], sample.output);
+      final moved = [for (var i = 0; i < sorted.childCount; i++) sorted.child(i)].singleWhere((n) => n.textContent == sample.input.first);
+      expect(moved.eq(original.firstChild!), isTrue);
+      editor.runCommand('undo');
+      expect(editor.state.doc.eq(original), isTrue);
+      editor.runCommand('redo');
+      expect(editor.state.doc.eq(sorted), isTrue);
+      final reopened = PMNode.fromJSON(schema, OfficeDocxCodec(schema: schema).import(await editor.exportDocxAsync()).snapshot.body);
+      expect([for (var i = 0; i < reopened.childCount; i++) reopened.child(i).textContent], sample.output);
+    });
+  }
+
+  test('Classificar options cancel preserves primary settings and document', () {
+    mount(paragraphs: 2);
+    final original = editor.state.doc;
+    clickButton('Classificar');
+    field('descending0').click();
+    (nativeHost.querySelector('button[data-field="options"]')! as web.HTMLElement).click();
+    expect(nativeHost.querySelector('[role="dialog"]')!.getAttribute('aria-label'), 'Opções de Classificação');
+    field('case').click();
+    key('Escape');
+    expect(nativeHost.querySelector('[role="dialog"]')!.getAttribute('aria-label'), 'Classificar Texto');
+    expect(field('descending0').checked, isTrue);
+    (nativeHost.querySelector('button[data-field="options"]')! as web.HTMLElement).click();
+    expect(field('case').checked, isFalse);
+    key('Escape');
+    key('Escape');
+    expect(nativeHost.querySelector('[role="dialog"]'), isNull);
+    expect(editor.state.doc.eq(original), isTrue);
+  });
+
+  test('Classificar comma fields uses secondary numeric key and preserves header', () {
+    mount(paragraphs: 1);
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      for (final text in ['Nome,Valor', 'B,2', 'A,10', 'A,2']) schema.node('paragraph', null, Fragment.from([schema.text(text)])),
+    ])));
+    clickButton('Classificar');
+    (nativeHost.querySelector('button[data-field="options"]')! as web.HTMLElement).click();
+    (nativeHost.querySelector('select[data-field="delimiter"]')! as web.HTMLSelectElement).value = 'Vírgulas';
+    key('Enter');
+    (nativeHost.querySelector('select[data-field="field0"]')! as web.HTMLSelectElement).value = 'Campo 1';
+    (nativeHost.querySelector('select[data-field="field0"]')! as web.HTMLSelectElement).dispatchEvent(web.Event('change', web.EventInit(bubbles: true)));
+    expect((nativeHost.querySelector('select[data-field="field1"]')! as web.HTMLSelectElement).disabled, isFalse);
+    (nativeHost.querySelector('select[data-field="field1"]')! as web.HTMLSelectElement).value = 'Campo 2';
+    (nativeHost.querySelector('select[data-field="type1"]')! as web.HTMLSelectElement).value = 'Número';
+    field('header').click();
+    key('Enter');
+    expect([for (var i = 0; i < editor.state.doc.childCount; i++) editor.state.doc.child(i).textContent], ['Nome,Valor', 'A,2', 'A,10', 'B,2']);
+  });
+
+  test('Classificar does not flatten a table into sorted paragraphs', () {
+    mount(paragraphs: 1);
+    ribbon_actions.insertTable(editor, 2, 2);
+    final original = editor.state.doc;
+    final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+    for (var i = 0; i < tabs.length; i++) {
+      final tab = tabs.item(i)! as web.HTMLElement;
+      if (tab.textContent == 'Página Inicial') tab.click();
+    }
+    clickButton('Classificar');
+    key('Enter');
+    expect(editor.state.doc.eq(original), isTrue);
+    expect(nativeHost.querySelector('[role="alert"]')!.textContent, contains('sem tabelas'));
+    expect(nativeHost.querySelector('[role="dialog"]'), isNotNull);
+    key('Escape');
+  });
+
+  test('Classificar selected paragraphs does not move surrounding text', () {
+    mount(paragraphs: 1);
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      for (final text in ['Início', 'Z', 'A', 'Fim']) schema.node('paragraph', null, Fragment.from([schema.text(text)])),
+    ])));
+    editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 9, 15)));
+    clickButton('Classificar');
+    key('Enter');
+    expect([for (var i = 0; i < editor.state.doc.childCount; i++) editor.state.doc.child(i).textContent], ['Início', 'A', 'Z', 'Fim']);
+  });
+
   for (final level in [1, 2, 3]) {
     test('Adicionar Texto level=$level updates TOC, undo and DOCX', () async {
       mount(paragraphs: 1);

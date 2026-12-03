@@ -14,6 +14,7 @@ import '../formatting_marks.dart';
 import '../dialogs/dialog.dart';
 import '../dialogs/paragraph_dialog.dart';
 import '../dialogs/style_dialog.dart';
+import '../dialogs/sort_dialog.dart';
 import '../menu.dart';
 import '../ribbon.dart';
 import '../ribbon_actions.dart' as actions;
@@ -177,6 +178,8 @@ List<DomElement> buildHomeTab(RibbonContext ctx) {
             icon: 'decoffset'),
         kit.button('⇥', 'Aumentar Recuo', () => actions.indentBy(c, 720),
             icon: 'incoffset'),
+        kit.button('A↓Z', 'Classificar', () => openSortDialog(c),
+            icon: 'sort-ascending'),
         buildFormattingMarksButton(c),
       ]),
       kit.row([

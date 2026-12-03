@@ -152,6 +152,7 @@
 .dq-icon-select-tool::before { content: "\e100"; }
 .dq-icon-setmarkers::before { content: "\e102"; }
 .dq-icon-strikeout::before { content: "\e114"; }
+.dq-icon-sort-ascending::before { content: "\e10d"; }
 .dq-icon-subscript::before { content: "\e119"; }
 .dq-icon-superscript::before { content: "\e11a"; }
 .dq-icon-symbol::before { content: "\e11b"; }

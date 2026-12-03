@@ -1,0 +1,175 @@
+library;
+
+import '../history/history.dart' show closeHistory;
+import '../model/index.dart';
+import '../state/index.dart';
+import 'controller.dart';
+import 'sort_text_compare_stub.dart'
+    if (dart.library.js_interop) 'sort_text_compare_web.dart';
+
+enum OfficeSortType { text, number, date }
+
+class OfficeSortKey {
+  const OfficeSortKey(
+      {this.field = 0,
+      this.type = OfficeSortType.text,
+      this.descending = false});
+
+  /// 0: whole paragraph, 1 and above: separated fields.
+  final int field;
+  final OfficeSortType type;
+  final bool descending;
+}
+
+class OfficeSortOptions {
+  const OfficeSortOptions(
+      {this.keys = const [OfficeSortKey()],
+      this.header = false,
+      this.separator = '\t',
+      this.caseSensitive = false,
+      this.locale = 'pt-BR'});
+  final List<OfficeSortKey> keys;
+  final bool header, caseSensitive;
+  final String separator, locale;
+}
+
+class OfficeSortRange {
+  const OfficeSortRange(this.from, this.to, this.blocks, {this.error});
+  final int from, to;
+  final List<PMNode> blocks;
+  final String? error;
+}
+
+/// A selection sorts its complete paragraphs. With a caret, Word sorts the
+/// current story. Tables require row sorting, never flattening their text.
+OfficeSortRange officeSortRange(EditorState state) {
+  final selection = state.selection;
+  final blocks = <PMNode>[];
+  var from = -1, to = 0;
+  final first = selection.empty ? 0 : selection.fromRes.index(0);
+  var last =
+      selection.empty ? state.doc.childCount : selection.toRes.index(0) + 1;
+  if (!selection.empty &&
+      selection.toRes.depth > 0 &&
+      selection.toRes.parentOffset == 0 &&
+      selection.to > selection.from) last--;
+  last = last.clamp(first + 1, state.doc.childCount);
+  var pos = 0;
+  for (var i = 0; i < state.doc.childCount; i++) {
+    final node = state.doc.child(i);
+    if (i >= first && i < last) {
+      if (from < 0) from = pos;
+      blocks.add(node);
+      to = pos + node.nodeSize;
+    }
+    pos += node.nodeSize;
+  }
+  final unsupported = blocks.any((node) =>
+      !node.isTextblock ||
+      node.attrs['style'] is Map &&
+          (node.attrs['style'] as Map)['sectionBreak'] == true);
+  return OfficeSortRange(from < 0 ? 0 : from, to, blocks,
+      error: unsupported
+          ? 'Selecione somente parágrafos de texto, sem tabelas ou quebras de seção.'
+          : null);
+}
+
+num? officeSortNumber(String text, String locale) {
+  final match = RegExp(r'[-+]?\d[\d.,]*').firstMatch(text.trim());
+  if (match == null) return null;
+  var value = match.group(0)!;
+  if (locale.startsWith('pt')) {
+    value = value.replaceAll('.', '').replaceAll(',', '.');
+  } else {
+    value = value.replaceAll(',', '');
+  }
+  return num.tryParse(value);
+}
+
+DateTime? officeSortDate(String text, String locale) {
+  final value = text.trim();
+  final iso = RegExp(r'^(\d{4})-(\d{1,2})-(\d{1,2})$').firstMatch(value);
+  final local =
+      RegExp(r'^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$').firstMatch(value);
+  if (iso == null && local == null) return null;
+  final parts = [
+    for (var i = 1; i <= 3; i++) int.parse((iso ?? local)!.group(i)!)
+  ];
+  var year = iso != null ? parts[0] : parts[2];
+  if (year < 100) year += year < 30 ? 2000 : 1900;
+  final month = iso != null
+      ? parts[1]
+      : locale == 'en-US'
+          ? parts[0]
+          : parts[1];
+  final day = iso != null
+      ? parts[2]
+      : locale == 'en-US'
+          ? parts[1]
+          : parts[0];
+  final date = DateTime.utc(year, month, day);
+  return date.year == year && date.month == month && date.day == day
+      ? date
+      : null;
+}
+
+OfficeSortType officeGuessSortType(String text, String locale) {
+  if (officeSortDate(text, locale) != null) return OfficeSortType.date;
+  if (RegExp(r'^\s*[-+]?\d[\d.,]*\s*$').hasMatch(text))
+    return OfficeSortType.number;
+  return OfficeSortType.text;
+}
+
+List<PMNode> officeSortedParagraphs(
+    List<PMNode> blocks, OfficeSortOptions options) {
+  final compareText =
+      officeTextComparator(options.locale, options.caseSensitive);
+  final offset = options.header && blocks.isNotEmpty ? 1 : 0;
+  final rows = [
+    for (var i = offset; i < blocks.length; i++) (index: i, node: blocks[i])
+  ];
+  String value(PMNode node, OfficeSortKey key) {
+    final text = node.textContent;
+    if (key.field == 0) return text.trim();
+    final fields = text.split(options.separator);
+    return key.field <= fields.length ? fields[key.field - 1].trim() : '';
+  }
+
+  int nullable(num? a, num? b) => a == null
+      ? (b == null ? 0 : -1)
+      : b == null
+          ? 1
+          : a.compareTo(b);
+  rows.sort((a, b) {
+    for (final key in options.keys) {
+      final left = value(a.node, key), right = value(b.node, key);
+      final order = switch (key.type) {
+        OfficeSortType.text => compareText(left, right),
+        OfficeSortType.number => nullable(
+            officeSortNumber(left, options.locale),
+            officeSortNumber(right, options.locale)),
+        OfficeSortType.date => nullable(
+            officeSortDate(left, options.locale)?.millisecondsSinceEpoch,
+            officeSortDate(right, options.locale)?.millisecondsSinceEpoch),
+      };
+      if (order != 0) return key.descending ? -order : order;
+    }
+    return a.index.compareTo(b.index); // equal keys retain their original order
+  });
+  return [if (offset == 1) blocks.first, ...rows.map((row) => row.node)];
+}
+
+void applyOfficeSort(
+    OfficeWordController c, OfficeSortRange range, OfficeSortOptions options) {
+  if (range.error != null || range.blocks.length < 2) return;
+  final ordered = officeSortedParagraphs(range.blocks, options);
+  if (List.generate(
+          ordered.length, (i) => identical(ordered[i], range.blocks[i]))
+      .every((same) => same)) return;
+  c.dispatch(closeHistory(c.activeView.state.tr));
+  final tr = c.activeView.state.tr;
+  tr.replaceWith(range.from, range.to, Fragment.from(ordered));
+  tr.setSelection(TextSelection.create(tr.doc, range.from + 1, range.to - 1));
+  c.dispatch(tr);
+  c.dispatch(closeHistory(c.activeView.state.tr));
+}

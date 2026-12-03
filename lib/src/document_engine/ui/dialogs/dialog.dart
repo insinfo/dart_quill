@@ -82,12 +82,14 @@ class OfficeDialog {
     this.onFieldChanged,
     this.onAction,
     this.closeOnly = false,
+    this.onCancel,
     this.validate,
   }) : _kit = OfficeDomKit(controller.adapter);
 
   final OfficeWordController controller;
   final String title;
   final bool closeOnly;
+  final void Function()? onCancel;
   final String? Function(Map<String, String>)? validate;
   DomElement? _error;
   final List<OfficeDialogField> fields;
@@ -249,7 +251,7 @@ class OfficeDialog {
     controller.adapter.focus(initial ?? _footerButtons.first);
   }
 
-  void close() {
+  void close({bool cancelled = true}) {
     final wasOpen = isOpen;
     controller.overlay.closeGroup(officeDialogGroup);
     _handle = null;
@@ -259,6 +261,7 @@ class OfficeDialog {
     _footerButtons.clear();
     _activeGroup = null;
     if (wasOpen) controller.activeView.focus();
+    if (wasOpen && cancelled) onCancel?.call();
   }
 
   /// A régua de abas do diálogo (Tabela / Linha / Coluna / Célula).
@@ -381,7 +384,7 @@ class OfficeDialog {
       _kit.setText(_error!, error);
       return;
     }
-    close();
+    close(cancelled: false);
     // A seleção é ressincronizada ANTES de aplicar: o usuário passou pelo
     // formulário, e o comando tem de agir em onde ele estava, não onde o
     // modelo parou.

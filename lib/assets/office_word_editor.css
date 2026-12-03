@@ -2299,3 +2299,32 @@ button.dq-office-zoom-label { border: 0; background: transparent; font: inherit;
 .dq-office-table-style-preview-cell { box-sizing:border-box; font:7px/8px Arial,sans-serif; text-align:center; overflow:hidden; }
 .dq-office-table-gallery-panel { display:flex; flex-wrap:wrap; gap:6px; max-width:480px; max-height:340px; overflow:auto; padding:8px; }
 .dq-office-table-gallery-empty { font-size:11px; white-space:normal; padding:4px; }
+
+/* Word's three sort keys stay in rows; narrow dialogs retain all controls. */
+.dq-office-sort-dialog .dq-office-dialog-body {
+  display: grid;
+  grid-template-columns: minmax(130px, 1fr) minmax(90px, 1fr) auto auto;
+  gap: 12px;
+  align-items: end;
+}
+.dq-office-sort-dialog .dq-office-dialog-radio { white-space: nowrap; }
+.dq-office-sort-dialog .dq-office-dialog-field:has([name="sortHeader"]) { grid-column: span 2; }
+.dq-office-sort-dialog .dq-office-dialog-actions { grid-column: 1 / -1; }
+@media (max-width: 560px) {
+  .dq-office-sort-dialog .dq-office-dialog-body { grid-template-columns: 1fr 1fr; }
+}
+.dq-office-sort-dialog {
+  width: 590px;
+  max-width: calc(100vw - 32px);
+  min-width: min(340px, calc(100vw - 32px));
+}
+.dq-office-sort-dialog .dq-office-dialog-field:not(.dq-office-dialog-radio) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.dq-office-sort-dialog .dq-office-dialog-input {
+  grid-column: 1;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.dq-office-sort-dialog .dq-office-dialog-radio { display: flex; gap: 4px; }
