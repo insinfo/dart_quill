@@ -632,6 +632,7 @@ class HtmlDomAdapter
     implements
         DomAdapter,
         DomCooperativeDownloadAdapter,
+        DomDirectionalSelectionAdapter,
         DomFontFaceAdapter,
         DomResizeObserverAdapter,
         DomPreferenceStoreAdapter {
@@ -810,6 +811,9 @@ class HtmlDomAdapter
       startOffset: range.startOffset,
       endContainer: _wrapNode(range.endContainer),
       endOffset: range.endOffset,
+      isBackward: !range.collapsed &&
+          selection.anchorNode == range.endContainer &&
+          selection.anchorOffset == range.endOffset,
     );
   }
 
@@ -964,6 +968,16 @@ class HtmlDomAdapter
     selection
       ..removeAllRanges()
       ..addRange(nativeRange);
+  }
+
+  @override
+  void setDirectionalSelection(DomNode anchorNode, int anchorOffset,
+      DomNode focusNode, int focusOffset) {
+    web.window.getSelection()?.setBaseAndExtent(
+        (anchorNode as _HtmlDomNode).node,
+        anchorOffset,
+        (focusNode as _HtmlDomNode).node,
+        focusOffset);
   }
 
   @override

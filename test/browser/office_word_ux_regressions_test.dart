@@ -695,6 +695,146 @@ void main() {
     expect(editor.state.doc.toJSON(), before);
   });
 
+  test('backward native selection retains its anchor through projection and repeated word navigation', () {
+    mount(paragraphs: 350);
+    nativeHost.style.height = '600px';
+    const map = OfficeDomPositionMap();
+    final first = map.domPositionFor(editor.view.host, 1)!;
+    final last = map.domPositionFor(editor.view.host, 5)!;
+    (adapter as DomDirectionalSelectionAdapter).setDirectionalSelection(last.node, last.offset, first.node, first.offset);
+    expect(editor.view.syncSelectionFromDom(), isTrue);
+    expect(editor.state.selection.anchor, 5);
+    expect(editor.state.selection.head, 1);
+    editor.view.reproject();
+    expect(adapter.getNativeSelectionRange()!.isBackward, isTrue);
+    // Reversing the same range must update direction even though its
+    // normalized from/to offsets have not changed.
+    final forwardStart = map.domPositionFor(editor.view.host, 1)!;
+    final forwardEnd = map.domPositionFor(editor.view.host, 5)!;
+    (adapter as DomDirectionalSelectionAdapter).setDirectionalSelection(forwardStart.node, forwardStart.offset, forwardEnd.node, forwardEnd.offset);
+    expect(editor.view.syncSelectionFromDom(), isTrue);
+    expect(editor.state.selection.anchor, 1);
+    expect(editor.state.selection.head, 5);
+    final line = editor.view.host.querySelector('.dq-office-page[data-page="0"] .dq-office-page-content')!.querySelectorAll('.dq-office-line').last;
+    final edge = map.modelPositionAt(line, line.childNodes.length)!;
+    final next = Selection.findFrom(editor.state.doc.resolve(editor.state.doc.resolve(edge).after()), 1, true)!.head;
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, next)));
+    editor.view.focus();
+    expect(key('ArrowLeft', ctrl: true, shift: true).defaultPrevented, isTrue);
+    expect(editor.state.selection.anchor, next);
+    expect(editor.state.selection.head, edge - 4);
+    expect(adapter.getNativeSelectionRange()!.isBackward, isTrue);
+    expect(key('ArrowLeft', ctrl: true, shift: true).defaultPrevented, isTrue);
+    expect(editor.state.selection.anchor, next);
+    expect(editor.state.selection.head, lessThan(edge - 4));
+    final range = adapter.getNativeSelectionRange()!;
+    expect(range.isBackward, isTrue);
+    expect(map.modelPositionAt(range.endContainer, range.endOffset), next);
+    editor.view.syncSelectionFromDom();
+    expect(editor.state.selection.anchor, next);
+  });
+
+  test('word arrows bridge paginated paragraphs and preserve Shift anchor', () {
+    mount(paragraphs: 350, progressive: const OfficeProgressivePagination(initialPages: 1, pagesPerSlice: 1));
+    nativeHost.style.height = '600px';
+    final original = editor.state.doc;
+    final line = editor.view.host.querySelector('.dq-office-page[data-page="0"] .dq-office-page-content')!.querySelectorAll('.dq-office-line').last;
+    final edge = const OfficeDomPositionMap().modelPositionAt(line, line.childNodes.length)!;
+    final next = Selection.findFrom(original.resolve(original.resolve(edge).after()), 1, true)!.head;
+    void place(int pos) {
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(original, pos)));
+      editor.view.focus();
+    }
+    place(edge);
+    expect(key('ArrowRight', ctrl: true, shift: true).defaultPrevented, isTrue);
+    expect(editor.state.selection.anchor, edge);
+    expect(editor.state.selection.head, next);
+    expect(editor.pageGraph.isPartial, isTrue);
+    expect(key('ArrowLeft', ctrl: true, shift: true).defaultPrevented, isTrue);
+    expect(editor.state.selection.anchor, edge);
+    expect(editor.state.selection.head, edge - 4);
+    // Within an editable, normal native word movement is not intercepted.
+    place(next + 5);
+    expect(key('ArrowRight', ctrl: true).defaultPrevented, isFalse);
+    if ((adapter.platform ?? '').toLowerCase().contains('mac')) {
+      place(edge);
+      final mac = web.KeyboardEvent('keydown', web.KeyboardEventInit(key: 'ArrowRight', altKey: true, shiftKey: true, bubbles: true, cancelable: true));
+      web.document.activeElement!.dispatchEvent(mac);
+      expect(mac.defaultPrevented, isTrue);
+      expect(editor.state.selection.head, next + 4);
+      expect(editor.state.selection.anchor, edge);
+    }
+    expect(editor.state.doc.eq(original), isTrue);
+  });
+
+  test('word spanning visual pages is traversed as a whole with its formatting intact', () {
+    mount(paragraphs: 1, progressive: const OfficeProgressivePagination(initialPages: 1, pagesPerSlice: 1));
+    nativeHost.style.height = '600px';
+    final word = List.filled(900, 'ac\u0327a\u0303o').join() + 'd’água';
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('paragraph', null, Fragment.from([
+        schema.text(word.substring(0, 500), [schema.marks['bold']!.create()]),
+        schema.text(word.substring(500) + ' fim'),
+      ])),
+    ])));
+    final original = editor.state.doc;
+    final line = editor.view.host.querySelector('.dq-office-page[data-page="0"] .dq-office-page-content')!.querySelectorAll('.dq-office-line').last;
+    final edge = const OfficeDomPositionMap().modelPositionAt(line, line.childNodes.length)!;
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(original, edge - 2)));
+    editor.view.focus();
+    expect(key('ArrowRight', ctrl: true, shift: true).defaultPrevented, isTrue);
+    expect(editor.state.selection.head, word.length + 2);
+    expect(editor.state.selection.anchor, edge - 2);
+    expect(editor.pageGraph.positionMap.pageOf(editor.state.selection.head), greaterThan(0));
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(original, word.length)));
+    editor.view.focus();
+    expect(key('ArrowLeft', ctrl: true).defaultPrevented, isTrue);
+    expect(editor.state.selection.head, 1);
+    if ((adapter.platform ?? '').toLowerCase().contains('mac')) {
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(original, edge - 2)));
+      editor.view.focus();
+      final mac = web.KeyboardEvent('keydown', web.KeyboardEventInit(key: 'ArrowRight', altKey: true, bubbles: true, cancelable: true));
+      web.document.activeElement!.dispatchEvent(mac);
+      expect(mac.defaultPrevented, isTrue);
+      expect(editor.state.selection.head, word.length + 1);
+    }
+    expect(editor.state.doc.eq(original), isTrue);
+  });
+
+  test('word bridge keeps apostrophes and emoji whole and respects reserved modifiers', () {
+    mount(paragraphs: 1);
+    for (final token in ['d’água', 'ac\u0327a\u0303o', '👩🏽‍💻', '🇧🇷']) {
+      final first = schema.node('paragraph', null, Fragment.from([schema.text('alfa ' + token)]));
+      editor.openDocument(schema.node('doc', null, Fragment.from([
+        first,
+        schema.node('paragraph', {'style': {'pageBreakBefore': true}}, Fragment.from([schema.text('... ' + token + ', fim')])),
+      ])));
+      final original = editor.state.doc;
+      final next = first.nodeSize + 1;
+      void place(int pos) {
+        editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(original, pos)));
+        editor.view.focus();
+      }
+      place(next);
+      expect(key('ArrowLeft', ctrl: true).defaultPrevented, isTrue);
+      expect(editor.state.selection.head, 6, reason: token);
+      place(first.nodeSize - 1);
+      for (final modifiers in [(ctrl: true, alt: true, meta: false, ime: false), (ctrl: false, alt: false, meta: true, ime: false), (ctrl: true, alt: false, meta: false, ime: true)]) {
+        final event = web.KeyboardEvent('keydown', web.KeyboardEventInit(key: 'ArrowRight', ctrlKey: modifiers.ctrl, altKey: modifiers.alt, metaKey: modifiers.meta, isComposing: modifiers.ime, bubbles: true, cancelable: true));
+        web.document.activeElement!.dispatchEvent(event);
+        expect(event.defaultPrevented, isFalse);
+        expect(editor.state.selection.head, first.nodeSize - 1);
+      }
+      if ((adapter.platform ?? '').toLowerCase().contains('mac')) {
+        final mac = web.KeyboardEvent('keydown', web.KeyboardEventInit(key: 'ArrowRight', altKey: true, bubbles: true, cancelable: true));
+        web.document.activeElement!.dispatchEvent(mac);
+        expect(mac.defaultPrevented, isTrue);
+        expect(editor.state.selection.head, next + 4 + token.length, reason: token);
+      }
+      expect(editor.state.doc.eq(original), isTrue);
+    }
+  });
+
   test('keyboard selection whose start scrolled away does not put a quickbar on the ribbon', () {
     mount(paragraphs: 350);
     nativeHost.style.height = '600px';

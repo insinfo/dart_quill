@@ -1737,6 +1737,38 @@ Depois da correção, PageDown saiu do título para “Parágrafo 11 da seção 
 
 O deslocamento por tela usa uma sobreposição de 48 px; não foi certificada equivalência pixel a pixel ao deslocamento do Word em todas as alturas de janela. Permanecem por auditar combinações com múltiplas colunas, folhas vazias de paridade, cabeçalhos de tabela repetidos, células mescladas, objetos e navegação por página dentro de regiões pequenas de cabeçalho/caixa. Os atalhos Ctrl foram testados em Chrome; a comparação nativa desta rodada foi macOS. Também continuam pendentes as limitações anteriores de navegação RTL e preservação da coluna desejada em sequências longas de linhas curtas. Não há certificação de paridade integral com o Word.
 
+## Rodada 58 — palavras entre páginas e direção da seleção (03/12/2026)
+
+### Referência e reprodução
+
+Na demonstração de 34 páginas, posicionei o cursor após “geração do PDF.” na última linha da página 1. Option+→ manteve o offset 15 nessa mesma página. A navegação por palavras continuava entregue ao navegador, que não atravessava as superfícies editáveis separadas.
+
+No Word para Mac, usei dois documentos temporários. Shift+Option+→ ampliou a seleção sucessivamente até “alfa”, “alfa beta”, “alfa beta, gama”, “ação” e “d’água”; separou `123,45` em dois passos e atravessou `👩🏽‍💻` inteiro. Partindo do fim de “alfa beta”, o mesmo comando selecionou o separador e “gama” do parágrafo seguinte. Na direção contrária, partindo do início de “gama”, Shift+Option+← alcançou “beta” do parágrafo anterior. Os documentos temporários foram fechados sem salvar; Documento1 permaneceu preservado. As combinações Option no Mac e Ctrl no Windows constam nos [atalhos oficiais do Word](https://support.microsoft.com/en-us/accessibility/word/keyboard-shortcuts-in-word).
+
+### UX-141 — navegação por palavras presa ao contenteditable da página: corrigido
+
+A view calcula a passagem de palavra quando o destino fica em outra página. Option+→ no Mac chega ao fim da palavra; Ctrl+→ chega ao início da seguinte. ← usa o início da palavra anterior. A composição avança até o destino se ele ainda não foi paginado, a view monta a página e revela o caret. A seleção com Shift conserva a âncora. Dentro da mesma página, o comportamento continua nativo, exceto enquanto uma seleção iniciada em outra página precisa manter sua âncora.
+
+Os offsets são calculados em UTF-16, respeitando grafemas inteiros. Letras, números, marcas combinantes e apóstrofos internos pertencem à palavra; símbolos/emoji são unidades indivisíveis. Palavras que atravessam vários fragmentos visuais e runs de formatação permanecem inteiras. Alt+→/← só recebe esse tratamento em plataforma Mac; Cmd+setas, Ctrl+Alt e composição IME não são capturados pelo novo tratamento.
+
+### UX-142 — âncora invertida ao restaurar uma seleção para trás: corrigido
+
+O teste manual repetindo Shift+Option+← revelou que a seleção perdia a âncora da página seguinte. A view escrevia sempre um Range crescente (`from` → `to`) e lia somente os limites normalizados. Assim, uma seleção para trás era restaurada como seleção para frente; uma inversão com os mesmos limites também passava despercebida.
+
+O adaptador web agora informa a direção da seleção e oferece uma capacidade opcional para gravar âncora e foco com `setBaseAndExtent`. A view usa essa capacidade ao restaurar seleções textuais e sincroniza inversões mesmo quando `from` e `to` não mudam. Adaptadores existentes sem essa capacidade conservam o caminho anterior. A continuidade de Shift+palavra entre páginas é tratada pelo modelo para impedir que o navegador restrinja a seleção à superfície do foco.
+
+### Experiência no navegador
+
+Depois da correção, Option+→ saiu de “geração do PDF.” e chegou ao offset 9, depois de “Parágrafo”, na página 2. Option+← retornou ao início desse parágrafo. Shift+Option+← atravessou para “PDF.” na página 1 mantendo a âncora em página 2/offset 0. Repetir o comando moveu o foco do offset 11 para 8; inverter para → o levou a 10, ainda com a mesma âncora. A captura mostra o intervalo pintado pelo editor. A aba isolada foi fechada e o viewport restaurado.
+
+![Seleção por palavra preservando âncora entre páginas](screenshots/ux-2026-12-02/selecao-palavra-entre-paginas.png)
+
+### Validação e limites
+
+**844 testes passaram: 689 VM e 155 Chrome**, com execução serial no navegador. As quatro novas regressões verificam composição parcial e âncora com Shift; palavra longa com acentos combinantes, apóstrofo e mudança de marca atravessando páginas; emoji/bandeira e modificadores reservados; leitura/restauração de seleção para trás, inversão do mesmo intervalo e repetição entre páginas. A análise estática não apontou problemas. Logs: `/tmp/dq58_focus.log`, `/tmp/dq58_browser.log`, `/tmp/dq58_units.log`, `/tmp/dq58_analyze.log`.
+
+A cobertura desta rodada é de navegação em texto da esquerda para a direita, com as sequências e caracteres descritos acima. Não foi certificada a segmentação linguística de chinês/japonês/tailandês, movimento visual em RTL, todas as combinações de pontuação/símbolos, salto a partir de seleção não vazia sem Shift, nem tabelas mescladas/objetos na fronteira. A variante Ctrl foi exercitada em Chrome; a comparação nativa foi Word para Mac. O Range nativo do navegador pode devolver string vazia entre contenteditables, embora seus endpoints e o realce do modelo estejam corretos; esta rodada verificou os endpoints e o realce, sem afirmar correção de todas as operações nativas externas sobre essa seleção. A paridade integral com o Word permanece em andamento.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

@@ -277,12 +277,17 @@ class DomNativeRange {
     required this.startOffset,
     required this.endContainer,
     required this.endOffset,
+    this.isBackward,
   });
 
   final DomNode startContainer;
   final int startOffset;
   final DomNode endContainer;
   final int endOffset;
+
+  /// Selection direction, when supplied by a native selection adapter.
+  /// Target ranges and adapters without direction leave this unknown.
+  final bool? isBackward;
 
   bool get collapsed =>
       startContainer == endContainer && startOffset == endOffset;
@@ -315,6 +320,12 @@ abstract interface class DomResizeObserverAdapter {
 abstract interface class DomPreferenceStoreAdapter {
   String? readPreference(String key);
   void writePreference(String key, String value);
+}
+
+/// Optional capability for preserving the anchor of backward selections.
+abstract interface class DomDirectionalSelectionAdapter {
+  void setDirectionalSelection(DomNode anchorNode, int anchorOffset,
+      DomNode focusNode, int focusOffset);
 }
 
 abstract class DomAdapter {

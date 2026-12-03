@@ -304,10 +304,15 @@ class OfficeEditorView {
   /// Só a SELEÇÃO muda, nunca o documento; por isso não reprojeta.
   bool syncSelectionFromDom() {
     if (_disposed) return false;
-    final range = readNativeSelection();
+    final native = _adapter.getNativeSelectionRange();
+    final range = readNativeSelection(nativeRange: native);
     if (range == null) return false;
     final current = _state.selection;
-    if (current.from == range.from && current.to == range.to) return false;
+    final backward = native?.isBackward;
+    final anchor = backward == true ? range.to : range.from;
+    final head = backward == true ? range.from : range.to;
+    if (current.from == range.from && current.to == range.to &&
+        (backward == null || current is! TextSelection || current.anchor == anchor)) return false;
     // Uma seleção RETANGULAR de células sobrevive à seleção nativa que o
     // browser continua esticando durante o arrasto: enquanto os dois
     // extremos do intervalo nativo estiverem dentro do retângulo, o modelo
@@ -322,7 +327,7 @@ class OfficeEditorView {
       return false;
     }
     _state = _state.apply(_state.tr
-      ..setSelection(TextSelection.create(_state.doc, range.from, range.to)));
+      ..setSelection(TextSelection.create(_state.doc, anchor, head)));
     host.classes.remove('$officeCssPrefix-node-selection');
     return true;
   }
@@ -410,8 +415,8 @@ class OfficeEditorView {
   /// Lê a seleção NATIVA e devolve o range no espaço do modelo, ou null
   /// quando o caret não está dentro da projeção (chrome da página,
   /// placeholder de uma página desmontada, fora do host).
-  ({int from, int to})? readNativeSelection() {
-    final native = _adapter.getNativeSelectionRange();
+  ({int from, int to})? readNativeSelection({DomNativeRange? nativeRange}) {
+    final native = nativeRange ?? _adapter.getNativeSelectionRange();
     if (native == null) return null;
     // A seleção nativa é GLOBAL: pode pertencer a outro editor na página ou
     // apontar para uma projeção já substituída. Fora do host, ela não diz
@@ -866,7 +871,16 @@ class OfficeEditorView {
         const ['INPUT', 'TEXTAREA', 'SELECT']
             .contains(focused.tagName.toUpperCase()) &&
         !_containsNode(host, focused);
-    _adapter.setSelectionByNodes(from.node, from.offset, to.node, to.offset);
+    final directional = _adapter;
+    if (directional is DomDirectionalSelectionAdapter && selection is TextSelection) {
+      final backward = selection.anchor > selection.head;
+      final anchor = backward ? to : from;
+      final head = backward ? from : to;
+      (directional as DomDirectionalSelectionAdapter).setDirectionalSelection(
+          anchor.node, anchor.offset, head.node, head.offset);
+    } else {
+      _adapter.setSelectionByNodes(from.node, from.offset, to.node, to.offset);
+    }
     if (preserveFocus) _adapter.focus(focused);
   }
 
@@ -966,7 +980,8 @@ class OfficeEditorView {
     }
     syncSelectionFromDom();
     if (_handleDocumentBoundaryKey(event) || _handleParagraphKey(event) ||
-        _handlePageArrow(event) || _handlePageKey(event)) {
+        _handlePageArrow(event) || _handlePageKey(event) ||
+        _handleWordArrow(event)) {
       event.preventDefault();
       return;
     }
@@ -1270,6 +1285,117 @@ class OfficeEditorView {
     _revealSelectionHead();
     return true;
   }
+
+  /// Option+Left/Right on macOS lands at word ends/starts; Ctrl+Right
+  /// uses the next word start on Windows. Bridge editable page boundaries
+  /// only, retaining the browser's native movement inside each page.
+  bool _handleWordArrow(DomKeyboardEvent event) {
+    if (event.metaKey ||
+        event.ctrlKey == event.altKey ||
+        (event.key != 'ArrowLeft' && event.key != 'ArrowRight')) return false;
+    if (event.altKey &&
+        !(_adapter.platform ?? '').toLowerCase().contains('mac')) return false;
+    final selection = _state.selection;
+    if (selection is! TextSelection || (!selection.empty && !event.shiftKey))
+      return false;
+    final native = _adapter.getNativeSelectionRange();
+    if (native == null) return false;
+    final currentPage = _positions.pageIndexOf(selection.head == selection.from
+        ? native.startContainer
+        : native.endContainer);
+    if (currentPage == null || !selection.headRes.parent.isTextblock)
+      return false;
+    final backward = event.key == 'ArrowLeft';
+    var head = selection.headRes;
+    int? destination;
+    while (true) {
+      final words = _navigationWords(head.parent.textBetween(
+          0, head.parent.content.size,
+          leafText: _logicalLeafText));
+      if (backward) {
+        for (final word in words.reversed) {
+          if (word.start < head.parentOffset) {
+            destination = head.start() + word.start;
+            break;
+          }
+        }
+      } else {
+        for (final word in words) {
+          final boundary = event.altKey ? word.end : word.start;
+          if (boundary > head.parentOffset) {
+            destination = head.start() + boundary;
+            break;
+          }
+        }
+      }
+      if (destination != null) break;
+      final neighbor = Selection.findFrom(
+          _state.doc.resolve(backward ? head.before() : head.after()),
+          backward ? -1 : 1,
+          true);
+      if (neighbor == null || !neighbor.headRes.parent.isTextblock) {
+        destination = backward ? head.start() : head.end();
+        break;
+      }
+      head = neighbor.headRes;
+      // Ctrl+Right first reaches the next paragraph/cell's beginning.
+      // Empty paragraphs are caret stops rather than discarded separators.
+      if ((!backward && event.ctrlKey) || head.parent.content.size == 0) {
+        destination = head.pos;
+        break;
+      }
+    }
+    if (destination == selection.head) return event.shiftKey && !selection.empty;
+    _composeThroughPosition(destination);
+    final targetPage = _pageGraph.positionMap.pageOf(destination);
+    final spansPages = event.shiftKey && !selection.empty &&
+        _pageGraph.positionMap.pageOf(selection.anchor) != currentPage;
+    if (targetPage == currentPage && !spansPages) return false;
+    _caretPageAffinity =
+        (position: destination, page: targetPage, lineStart: null);
+    dispatch(_state.tr
+      ..setSelection(TextSelection.create(_state.doc,
+          event.shiftKey ? selection.anchor : destination, destination)));
+    focus();
+    _revealSelectionHead();
+    return true;
+  }
+
+  /// UTF-16 model offsets over complete graphemes. Internal apostrophes
+  /// belong to a word; punctuation separates words and symbols/emoji stay
+  /// indivisible. This fallback is used only across editable page edges.
+  static List<({int start, int end})> _navigationWords(String text) {
+    final clusters = text.characters.toList();
+    final result = <({int start, int end})>[];
+    var offset = 0;
+    int? start;
+    for (var i = 0; i < clusters.length; i++) {
+      final cluster = clusters[i];
+      final word = _navigationWordCharacter.hasMatch(cluster) ||
+          ((cluster == "'" || cluster == '’') &&
+              start != null &&
+              i + 1 < clusters.length &&
+              _navigationWordCharacter.hasMatch(clusters[i + 1]));
+      if (word) {
+        start ??= offset;
+      } else {
+        if (start != null) {
+          result.add((start: start, end: offset));
+          start = null;
+        }
+        if (_navigationSymbol.hasMatch(cluster) || cluster == '\uFFFC') {
+          result.add((start: offset, end: offset + cluster.length));
+        }
+      }
+      offset += cluster.length;
+    }
+    if (start != null) result.add((start: start, end: offset));
+    return result;
+  }
+
+  static final _navigationWordCharacter =
+      RegExp(r'[\p{L}\p{M}\p{N}_]', unicode: true);
+  static final _navigationSymbol = RegExp(r'\p{S}', unicode: true);
 
   /// Page keys belong to the whole active document, not one editable page.
   /// Ctrl/Cmd jumps to a page start; plain PageUp/Down travels one viewport.
