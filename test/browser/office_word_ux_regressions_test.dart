@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'package:dart_quill/src/document_engine/history/history.dart' as history;
 import 'dart:js_interop';
 
@@ -70,7 +71,14 @@ void main() {
     );
   }
 
+  setUp(() {
+    // Existing command tests explicitly keep the ribbon pinned open.
+    web.window.localStorage.setItem(OfficeRibbon.preferenceKey,
+        '{"version":1,"layout":"classic","display":"always"}');
+  });
+
   tearDown(() {
+    web.window.localStorage.removeItem(OfficeRibbon.preferenceKey);
     editor.dispose();
     host.remove();
   });
@@ -125,6 +133,82 @@ void main() {
     }
     fail('Missing ribbon option: $label');
   }
+
+  test('automatic ribbon adapts to height without oscillating or changing content', () async {
+    web.window.localStorage.removeItem(OfficeRibbon.preferenceKey);
+    mount(paragraphs: 1);
+    nativeHost.style.width = '1000px';
+    final before = editor.state.doc;
+    final ribbon = nativeHost.querySelector('.dq-office-ribbon')!;
+    bool collapsed() => ribbon.classList.contains('dq-office-ribbon-tabs-only');
+    Future<void> resize(int height) async {
+      nativeHost.style.height = '${height}px';
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    for (final height in [450, 900, 450, 900]) {
+      await resize(height);
+      expect(collapsed(), height == 450, reason: '$height');
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(collapsed(), height == 450, reason: 'stable at $height');
+    }
+    ribbonOption('Sempre mostrar a faixa');
+    await resize(450);
+    expect(collapsed(), isFalse);
+    ribbonOption('Mostrar somente guias');
+    await resize(900);
+    expect(collapsed(), isTrue);
+    ribbonOption('Ajustar automaticamente');
+    expect(collapsed(), isFalse);
+    await resize(450);
+    expect(collapsed(), isTrue);
+    ribbonOption('Faixa de uma linha');
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(collapsed(), isFalse, reason: 'single line leaves more editing area');
+    expect(editor.state.doc.eq(before), isTrue);
+    expect(history.undoDepth(editor.state), 0);
+  });
+
+  test('ribbon preferences survive remount without storing document data', () async {
+    mount(paragraphs: 1);
+    ribbonOption('Faixa de uma linha');
+    ribbonOption('Mostrar somente guias');
+    final saved = jsonDecode(web.window.localStorage.getItem(OfficeRibbon.preferenceKey)!);
+    expect(saved, {'version': 1, 'layout': 'single', 'display': 'tabs'});
+    editor.dispose();
+    host.remove();
+    mount(paragraphs: 2);
+    final ribbon = nativeHost.querySelector('.dq-office-ribbon')!;
+    expect(ribbon.classList.contains('dq-office-ribbon-single-line'), isTrue);
+    expect(ribbon.classList.contains('dq-office-ribbon-tabs-only'), isTrue);
+    final home = nativeHost.querySelector('.dq-office-ribbon-tab-active')! as web.HTMLElement;
+    home.click();
+    expect(nativeHost.querySelector('.dq-office-ribbon-viewport')!.getBoundingClientRect().height,
+        inInclusiveRange(40, 48));
+    expect(editor.state.doc.childCount, 2);
+    expect(history.undoDepth(editor.state), 0);
+    ribbonOption('Ajustar automaticamente');
+    expect(jsonDecode(web.window.localStorage.getItem(OfficeRibbon.preferenceKey)!)['display'], 'automatic');
+  });
+
+  test('invalid ribbon preferences fall back to classic automatic layout', () async {
+    for (final saved in ['broken json', '{"version":2,"layout":"single","display":"tabs"}',
+      '{"version":1,"layout":"unknown","display":"tabs"}']) {
+      web.window.localStorage.setItem(OfficeRibbon.preferenceKey, saved);
+      mount(paragraphs: 1);
+      nativeHost.style.height = '900px';
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      final ribbon = nativeHost.querySelector('.dq-office-ribbon')!;
+      expect(ribbon.classList.contains('dq-office-ribbon-single-line'), isFalse);
+      expect(ribbon.classList.contains('dq-office-ribbon-tabs-only'), isFalse);
+      nativeHost.style.height = '450px';
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(ribbon.classList.contains('dq-office-ribbon-tabs-only'), isTrue);
+      if (saved != '{"version":1,"layout":"unknown","display":"tabs"}') {
+        editor.dispose();
+        host.remove();
+      }
+    }
+  });
 
   test(
       'single line ribbon retains secondary commands and restores classic layout',

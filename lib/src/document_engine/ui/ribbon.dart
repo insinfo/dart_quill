@@ -6,6 +6,8 @@
 /// estado do modelo nos controles.
 library;
 
+import 'dart:convert';
+
 import '../../platform/dom.dart';
 import '../office/run_formatting.dart';
 import 'controller.dart';
@@ -100,7 +102,11 @@ final class RibbonContext {
 }
 
 class OfficeRibbon {
-  OfficeRibbon(this.controller) : kit = OfficeDomKit(controller.adapter);
+  OfficeRibbon(this.controller) : kit = OfficeDomKit(controller.adapter) {
+    _restorePreferences();
+  }
+
+  static const preferenceKey = 'dart_quill.office.ribbon.v1';
 
   final OfficeWordController controller;
   final OfficeDomKit kit;
@@ -137,6 +143,9 @@ class OfficeRibbon {
   DomElement? _root;
   DomElement? _displayOptions;
   bool _singleLine = false;
+  String _displayMode = 'automatic';
+  int _automaticWidth = -1;
+  int _automaticHeight = -1;
   bool _tabsOnly = false;
   bool _temporary = false;
   DomEventListener? _outsidePointerDown;
@@ -168,6 +177,8 @@ class OfficeRibbon {
   DomElement build() {
     final ribbon = kit.el('div', 'dq-office-ribbon');
     _root = ribbon;
+    if (_singleLine) ribbon.classes.add('dq-office-ribbon-single-line');
+    if (_tabsOnly) ribbon.classes.add('dq-office-ribbon-tabs-only');
 
     final tabs = kit.el('div', 'dq-office-ribbon-tabs');
     _tabBar = tabs;
@@ -240,7 +251,7 @@ class OfficeRibbon {
       while (node != null) {
         if (node is DomElement &&
             (node.classes.contains('dq-office-popup') ||
-             node.classes.contains('dq-office-dialog'))) return;
+                node.classes.contains('dq-office-dialog'))) return;
         node = node.parentNode;
       }
       _setTemporary(false);
@@ -286,6 +297,14 @@ class OfficeRibbon {
   }
 
   void _setTabsOnly(bool enabled) {
+    _displayMode = enabled ? 'tabs' : 'always';
+    _savePreferences();
+    _applyTabsOnly(enabled);
+    refreshLayout();
+    controller.activeView.focus();
+  }
+
+  void _applyTabsOnly(bool enabled) {
     _tabsOnly = enabled;
     if (enabled) {
       _root?.classes.add('dq-office-ribbon-tabs-only');
@@ -294,12 +313,12 @@ class OfficeRibbon {
     }
     _setTemporary(false);
     _layoutWidth = -1;
-    refreshLayout();
-    controller.activeView.focus();
   }
 
   void _setSingleLine(bool enabled) {
     _singleLine = enabled;
+    _automaticWidth = -1;
+    _savePreferences();
     if (enabled) {
       _root?.classes.add('dq-office-ribbon-single-line');
     } else {
@@ -308,6 +327,64 @@ class OfficeRibbon {
     rebuildActiveTab();
     if (_tabsOnly) _setTemporary(false);
     controller.activeView.focus();
+  }
+
+  void _restorePreferences() {
+    final adapter = controller.adapter;
+    if (adapter is! DomPreferenceStoreAdapter) return;
+    try {
+      final raw =
+          (adapter as DomPreferenceStoreAdapter).readPreference(preferenceKey);
+      if (raw == null) return;
+      final value = jsonDecode(raw);
+      if (value is! Map || value['version'] != 1) return;
+      if (!['classic', 'single'].contains(value['layout']) ||
+          !['automatic', 'always', 'tabs'].contains(value['display'])) return;
+      _singleLine = value['layout'] == 'single';
+      _displayMode = value['display'] as String;
+      _tabsOnly = _displayMode == 'tabs';
+    } catch (_) {
+      // Private mode, blocked storage or invalid data must not block editing.
+    }
+  }
+
+  void _savePreferences() {
+    final adapter = controller.adapter;
+    if (adapter is! DomPreferenceStoreAdapter) return;
+    try {
+      (adapter as DomPreferenceStoreAdapter).writePreference(
+          preferenceKey,
+          jsonEncode({
+            'version': 1,
+            'layout': _singleLine ? 'single' : 'classic',
+            'display': _displayMode
+          }));
+    } catch (_) {
+      // The current editor still retains the choice for this session.
+    }
+  }
+
+  void _refreshAutomaticDisplay() {
+    if (_displayMode != 'automatic' || !controller.viewReady) return;
+    final host = controller.hostElement;
+    final canvas = host.querySelector('.dq-office-canvas');
+    if (canvas == null || host.clientWidth <= 0 || host.clientHeight <= 0)
+      return;
+    if (_automaticWidth == host.clientWidth &&
+        _automaticHeight == host.clientHeight) return;
+    _automaticWidth = host.clientWidth;
+    _automaticHeight = host.clientHeight;
+    // Compare the editing area with the ribbon expanded, even when it is
+    // currently collapsed. This avoids a resize/expand/collapse feedback loop.
+    final ribbonHeight = _singleLine ? 42 : 104;
+    final expandedCanvasHeight =
+        canvas.clientHeight - (_tabsOnly ? ribbonHeight : 0);
+    final expandedArea = canvas.clientWidth * expandedCanvasHeight;
+    final targetArea = host.clientWidth * host.clientHeight * .67;
+    final collapse = expandedArea <= targetArea;
+    if (collapse == _tabsOnly) return;
+    controller.overlay.closeTransient();
+    _applyTabsOnly(collapse);
   }
 
   void _openDisplayOptions() {
@@ -325,12 +402,22 @@ class OfficeRibbon {
       const OfficeMenuEntry(label: 'Mostrar faixa', enabled: false),
       OfficeMenuEntry(
           label: 'Sempre mostrar a faixa',
-          checked: !_tabsOnly,
+          checked: _displayMode == 'always',
           onSelect: () => _setTabsOnly(false)),
       OfficeMenuEntry(
           label: 'Mostrar somente guias',
-          checked: _tabsOnly,
+          checked: _displayMode == 'tabs',
           onSelect: () => _setTabsOnly(true)),
+      OfficeMenuEntry(
+          label: 'Ajustar automaticamente',
+          checked: _displayMode == 'automatic',
+          onSelect: () {
+            _displayMode = 'automatic';
+            _automaticWidth = -1;
+            _savePreferences();
+            refreshLayout();
+            controller.activeView.focus();
+          }),
     ]);
   }
 
@@ -467,9 +554,11 @@ class OfficeRibbon {
     final viewport = _viewport;
     final body = _body;
     if (viewport == null || body == null) return;
-    final width = viewport.clientWidth - 28;
+    _refreshAutomaticDisplay();
+    final width = (_root?.clientWidth ?? viewport.clientWidth) - 28;
     if (width <= 0) return;
     _refreshTabs(width);
+    if (_tabsOnly && !_temporary) return;
     if (_layoutWidth == width) return;
     _layoutWidth = width;
     controller.overlay.closeTransient();

@@ -1509,6 +1509,40 @@ No teste manual, “Mais opções de fonte” → Sobrescrito atuou sobre o text
 
 Ainda pendentes: reproduzir os critérios de “Adjust automatically”, persistir preferências entre sessões e refinar a ordem de compactação de cada grupo/aba para todas as larguras do Word Online. O agrupamento da faixa simplificada ainda não é idêntico em todas as larguras; essa divergência continua no backlog. As demais pendências do editor não foram encerradas por esta rodada.
 
+## Rodada 50 — Ajuste automático e preferências persistentes (03/12/2026)
+
+### Comparação com a sessão real e o exemplo salvo do Word Online
+
+O exemplo em `resources/word.example` mostra uma meta de aproximadamente **67% de área para edição** e etapas de redução que incluem “somente guias”. A comparação de desktop confirmou o efeito: com `Classic Ribbon` e `Adjust automatically`, reduzir a área lógica disponível pelo zoom do Chrome recolheu a faixa; restaurar 100% a expandiu. A referência foi usada para compreender comportamento, sem copiar sua implementação.
+
+Na primeira tentativa, o atalho de zoom com foco no documento acionou sobrescrito. As três operações foram desfeitas imediatamente; a verificação final mostrou Undo desabilitado, sobrescrito inativo e as 314 palavras originais. Os testes seguintes de zoom usaram foco na barra de endereços. O Word terminou em faixa clássica, ajuste automático e zoom do navegador de 100%.
+
+### UX-127 — faltava “Ajustar automaticamente”: implementado
+
+O novo modo é o padrão quando não há preferência salva. Compara a área de edição com a área do **contêiner do editor**, para também funcionar quando incorporado a uma parte da janela. Recolhe os comandos quando a faixa expandida deixa menos de aproximadamente 67% para edição e volta a expandir quando há espaço. Calcula a área hipotética expandida mesmo enquanto recolhida, evitando alternância contínua. Reage a mudanças de tamanho, sem alterar o documento, o histórico ou roubar foco durante o resize.
+
+As escolhas “Sempre mostrar a faixa” e “Mostrar somente guias” prevalecem sobre o automatismo. A faixa de uma linha requer menos altura. Guias ocultas continuam acessíveis pelo menu de excedentes mesmo quando os comandos estão recolhidos.
+
+### UX-128 — layout e exibição eram perdidos ao recarregar: corrigido
+
+As escolhas de layout e exibição são persistidas em `dart_quill.office.ribbon.v1`, com versão do formato. O valor contém somente `version`, `layout` e `display`; não inclui texto, seleção ou conteúdo do documento. Preferências inválidas ou de versão desconhecida são ignoradas. O adaptador de armazenamento é opcional; falhas de leitura/escrita não impedem o funcionamento da interface.
+
+### Testes de experiência e evidências
+
+No editor real em aba de teste, 1.000 × 450 px recolheu a faixa e 1.000 × 900 px a expandiu. Escolhi uma linha e somente guias, recarreguei a página e confirmei ambos os modos restaurados; clicar em Página Inicial reabriu os comandos temporariamente. Ao terminar, restaurei faixa clássica e ajuste automático, removi o tamanho temporário e fechei a aba de teste.
+
+![Word Online recolhido automaticamente](screenshots/ux-2026-12-02/word-ajuste-automatico-recolhido.png)
+
+![Editor com ajuste automático em 450 px de altura](screenshots/ux-2026-12-02/ribbon-auto-450.png)
+
+![Uma linha e abertura temporária após recarregar](screenshots/ux-2026-12-02/ribbon-preferencias-recarregadas.png)
+
+### Validação e limites
+
+**802 testes passaram: 670 VM e 132 Chrome.** As três novas regressões verificam resize repetido sem oscilação, prioridade das escolhas manuais, área adicional da faixa de uma linha, ausência de edição/histórico, restauração após remontar e rejeição de preferências inválidas. Sete testes focados passaram antes da suíte completa. Análise estática sem problemas; 129 classes de ícones verificadas. Logs: `/tmp/dq50_focus.log`, `/tmp/dq50_units.log`, `/tmp/dq50_browser.log`, `/tmp/dq50_analyze.log`. O caso de armazenamento bloqueado possui tratamento defensivo, mas não foi simulado nesta rodada.
+
+O critério foi adaptado à área do componente, em vez de depender da janela inteira como na referência. Não é uma certificação de pontos de corte idênticos em todos os navegadores, painéis laterais e fontes. Permanecem pendentes as etapas particulares de compactação dos demais grupos/abas e o agrupamento exato de todos os comandos na faixa simplificada. As outras pendências de compatibilidade registradas neste relatório continuam abertas.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

@@ -310,6 +310,13 @@ abstract interface class DomResizeObserverAdapter {
       DomElement element, void Function() callback);
 }
 
+/// Optional persistence for small UI preferences. Implementations may throw
+/// when storage is unavailable; consumers must keep working without it.
+abstract interface class DomPreferenceStoreAdapter {
+  String? readPreference(String key);
+  void writePreference(String key, String value);
+}
+
 abstract class DomAdapter {
   DomDocument get document;
   DomMutationObserver createMutationObserver(

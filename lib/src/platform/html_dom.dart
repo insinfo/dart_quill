@@ -633,7 +633,15 @@ class HtmlDomAdapter
         DomAdapter,
         DomCooperativeDownloadAdapter,
         DomFontFaceAdapter,
-        DomResizeObserverAdapter {
+        DomResizeObserverAdapter,
+        DomPreferenceStoreAdapter {
+  @override
+  String? readPreference(String key) => web.window.localStorage.getItem(key);
+
+  @override
+  void writePreference(String key, String value) =>
+      web.window.localStorage.setItem(key, value);
+
   @override
   void Function() observeElementResize(
       DomElement element, void Function() callback) {
