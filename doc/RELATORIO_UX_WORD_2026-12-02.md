@@ -2273,6 +2273,34 @@ A rodada acrescenta dois testes VM e dois testes Chrome. Os testes verificam cor
 
 Cores com transparência parcial, HSL, cores herdadas da linha/tabela, estilos de borda CSS complexos e a totalidade das regras de dimensionamento HTML ainda precisam de comparação e implementação. Valores transparentes não são convertidos silenciosamente em preenchimento opaco. A apresentação conserva seu valor CSS, mas não há equivalência de transparência de célula certificada no DOCX. Também foi observada uma diferença no atributo legado `bgcolor="#0f0"`: o Word não aplicou essa cor na colagem, enquanto o editor aceita a notação curta; a comparação visual principal usa `style="background-color:#00ff00"`.
 
+## Rodada 76 — Dividir Células com diálogo e grade bidimensional (03/12/2026)
+
+### UX-185 — comando só dividia células já mescladas e inseria tudo na mesma linha
+
+O comando da ribbon e da barra flutuante agora abre **Dividir células**, com número de colunas e de linhas, valores iniciais 2 e 1, OK, Cancelar e a opção de mesclar a seleção antes da divisão. Para uma única célula, essa opção fica desativada, como no Word observado. Enter confirma, Escape cancela, Tab ignora o controle desativado e valores inválidos mantêm o diálogo aberto com uma mensagem.
+
+A operação reconstrói a grade compartilhada: subdividir horizontalmente cria as colunas necessárias e mantém a largura das células das outras linhas por `gridSpan`; subdividir verticalmente cria linhas e prolonga as vizinhas por `vMerge`. Também resolve células com `rowspan` omitido e continuações OOXML. Os parágrafos são distribuídos entre as colunas novas; na divisão somente em linhas, permanecem na primeira célula. Marcas e blocos são preservados, as novas células ficam selecionadas e a operação tem desfazer/refazer atômico.
+
+A comparação foi repetida em um documento temporário limpo no Word: uma divisão 2 × 1 distribuiu os três parágrafos como **Primeiro + Segundo / Terceiro**; uma divisão 1 × 3 manteve os três na primeira célula e a vizinha mesclada sobre as três linhas. As capturas finais de referência substituem as tentativas iniciais em que ações sucessivas dificultavam identificar a quantidade de divisões aplicada.
+
+Na revisão foi protegido também o caso de altura explícita de linha: a altura é repartida proporcionalmente entre os novos segmentos, conservando a soma e a regra de altura, em vez de triplicar a restrição original. Esse caso tem regressão de modelo, mas ainda não foi comparado visualmente com todas as regras de altura do Word.
+
+![Referência: diálogo do Word](screenshots/ux-2026-12-02/word-dividir-celulas-dialogo.png)
+![Referência: divisão horizontal única no Word](screenshots/ux-2026-12-02/word-dividir-celulas-colunas.png)
+![Referência: divisão vertical única no Word](screenshots/ux-2026-12-02/word-dividir-celulas-linhas.png)
+![Editor: diálogo Dividir Células](screenshots/ux-2026-12-02/dividir-celulas-dialogo.png)
+![Editor: parágrafos distribuídos em colunas](screenshots/ux-2026-12-02/dividir-celulas-colunas.png)
+![Editor: linhas e célula vizinha preservadas](screenshots/ux-2026-12-02/dividir-celulas-linhas.png)
+![DOCX gerado pelo editor aberto no Word](screenshots/ux-2026-12-02/word-dividir-celulas-docx.png)
+
+### Validação e limites
+
+**1.146 testes passaram: 965 VM e 181 Chrome.** Análise estática sem problemas. Logs finais: `/tmp/dq76_units.log`, `/tmp/dq76_browser.log` e `/tmp/dq76_analyze.log`.
+
+Oito regressões VM cobrem divisão horizontal/vertical, distribuição de parágrafos, colunas com larguras distintas, `colspan` com `rowspan`, continuações `vMerge`, seleção múltipla com e sem mesclagem prévia, altura explícita, desfazer/refazer, rejeição de quantidades inválidas e exportação cooperativa a partir de DOCX importado. Duas regressões Chrome exercitam o botão, foco, Tab, Cancelar/Escape, validação, Enter, undo/redo e reimportação. A verificação manual usou o diálogo real, desfazer, exportação e abertura do arquivo no Microsoft Word; o DOCX conservou conteúdo, largura e mesclagem vertical da vizinha. O documento temporário `Documento11` foi descartado, o DOCX foi fechado sem edição e a aba de teste encerrada.
+
+A seleção múltipla está coberta no modelo, mas suas combinações com mesclagens irregulares, tabelas aninhadas, alturas exatas, cabeçalhos repetidos e estilos condicionais ainda precisam de comparação específica com o Word. A interface limita cada quantidade a 63; limites máximos específicos do Word para linhas e grades com muitas subdivisões ainda não estão certificados. A distribuição de blocos complexos e tabelas internas entre colunas também exige comparação adicional. Esta rodada não declara paridade completa das operações de tabela.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

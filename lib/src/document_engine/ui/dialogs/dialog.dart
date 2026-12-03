@@ -36,6 +36,7 @@ class OfficeDialogField {
     this.hint,
     this.group,
     this.radioGroup,
+    this.disabled = false,
   });
 
   final String key;
@@ -50,6 +51,7 @@ class OfficeDialogField {
   /// na anterior.
   final String? group;
   final String? radioGroup;
+  final bool disabled;
 
   /// `text`, `number`, `select`, `check`, `radio` ou `statistic`.
   final String kind;
@@ -79,11 +81,14 @@ class OfficeDialog {
     this.initialField,
     this.onFieldChanged,
     this.closeOnly = false,
+    this.validate,
   }) : _kit = OfficeDomKit(controller.adapter);
 
   final OfficeWordController controller;
   final String title;
   final bool closeOnly;
+  final String? Function(Map<String, String>)? validate;
+  DomElement? _error;
   final List<OfficeDialogField> fields;
 
   /// A aba que abre selecionada. Serve ao comando que TEM um assunto — o
@@ -175,6 +180,12 @@ class OfficeDialog {
       }
     }
     dialog.append(body);
+    _error = null;
+    if (validate != null) {
+      _error = _kit.el('div', 'dq-office-dialog-hint');
+      _error!.setAttribute('role', 'alert');
+      dialog.append(_error!);
+    }
 
     final footer = _kit.el('div', 'dq-office-dialog-footer');
     _footerButtons.addAll(closeOnly
@@ -265,7 +276,7 @@ class OfficeDialog {
   List<DomElement> get _visibleInputs {
     final visible = fields.where((field) =>
         (field.group == null || field.group == _activeGroup) &&
-        field.kind != 'statistic' &&
+        field.kind != 'statistic' && !field.disabled &&
         _inputs[field.key] != null);
     final radioTargets = <String, DomElement>{};
     for (final field in visible.where((field) => field.kind == 'radio')) {
@@ -334,6 +345,11 @@ class OfficeDialog {
           ? '${element.checked}'
           : element.value;
     }
+    final error = validate?.call(values);
+    if (error != null) {
+      _kit.setText(_error!, error);
+      return;
+    }
     close();
     // A seleção é ressincronizada ANTES de aplicar: o usuário passou pelo
     // formulário, e o comando tem de agir em onde ele estava, não onde o
@@ -393,6 +409,7 @@ class OfficeDialog {
         input.setAttribute('type', 'text');
         input.value = field.value;
     }
+    if (field.disabled) input.setAttribute('disabled', '');
     input.setAttribute('data-field', field.key);
     input.addEventListener(field.kind == 'number' ? 'input' : 'change',
         (_) => onFieldChanged?.call(field.key));

@@ -23,6 +23,7 @@ library;
 import '../../platform/dom.dart';
 import '../state/index.dart';
 import 'controller.dart';
+import 'dialogs/split_cells_dialog.dart';
 import 'layout_options.dart';
 import 'menu.dart';
 import 'overlay.dart';
@@ -156,7 +157,7 @@ class OfficeSelectionQuickbar {
     bar.append(firstRow);
 
     final row = _kit.el('div', 'dq-office-quickbar-row');
-    void run(bool Function() action) {
+    void run(void Function() action) {
       controller.syncSelection();
       action();
     }
@@ -226,7 +227,7 @@ class OfficeSelectionQuickbar {
         '⫯',
         'Dividir célula',
         () => run(
-            () => table_ops.splitSelectedCell(state(), controller.dispatch)),
+            () => openSplitCellsDialog(controller)),
         icon: 'rows-and-columns'));
     row.append(_kit.el('span', 'dq-office-ribbon-sep'));
     row.append(menuButton(

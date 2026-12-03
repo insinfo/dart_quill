@@ -917,6 +917,77 @@ void main() {
     });
   }
 
+
+  for (final vertical in [false, true]) {
+    test('Split Cells dialog ${vertical ? 'rows' : 'columns'} validates, cancels and preserves DOCX geometry', () async {
+      mount(paragraphs: 1);
+      editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+      editor.view.focus();
+      final data = web.DataTransfer()..setData('text/html',
+          '<table border="1" width="500"><tr><td><p>Primeiro</p><p>Segundo</p><p>Terceiro</p></td><td>Vizinha</td></tr>'
+          '<tr><td>Inferior</td><td>Final</td></tr></table>');
+      web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste',
+          web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: data)));
+      editor.openDocument(PMNode.fromJSON(schema,
+          OfficeDocxCodec(schema: schema).import(editor.exportDocx()).snapshot.body));
+      final original = editor.state.doc;
+      var position = 0;
+      original.descendants((node, pos, parent, index) {
+        if (node.isText && node.text == 'Primeiro') position = pos;
+        return true;
+      });
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(original, position)));
+      editor.view.focus();
+      final splitTabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+      for (var i = 0; i < splitTabs.length; i++) {
+        final tab = splitTabs.item(i)!;
+        if (tab.textContent == 'Tabela Layout') (tab as web.HTMLElement).click();
+      }
+      void open() => (nativeHost.querySelector('[title="Dividir célula"]')! as web.HTMLElement).click();
+      open();
+      expect(field('splitColumns').value, '2');
+      expect(field('splitRows').value, '1');
+      expect(field('mergeBeforeSplit').disabled, isTrue);
+      expect(web.document.activeElement, field('splitColumns'));
+      key('Tab');
+      expect(web.document.activeElement, field('splitRows'));
+      key('Tab');
+      expect(web.document.activeElement!.textContent, 'Cancelar');
+      key('Escape');
+      expect(nativeHost.querySelector('[role="dialog"]'), isNull);
+      expect(editor.state.doc.eq(original), isTrue);
+      open();
+      field('splitColumns').value = '0';
+      key('Enter');
+      expect(nativeHost.querySelector('[role="alert"]')!.textContent, contains('entre 1 e 63'));
+      expect(editor.state.doc.eq(original), isTrue);
+      field('splitColumns').value = vertical ? '1' : '2';
+      field('splitRows').value = vertical ? '3' : '1';
+      key('Enter');
+      expect(nativeHost.querySelector('[role="dialog"]'), isNull);
+      final result = editor.state.doc;
+      final table = result.child(0);
+      expect(table.childCount, vertical ? 4 : 2);
+      expect(table.child(0).childCount, vertical ? 2 : 3);
+      expect(table.textContent, original.child(0).textContent);
+      expect(nativeHost.textContent, contains('Vizinha'));
+      key('z', ctrl: true);
+      expect(editor.state.doc.eq(original), isTrue);
+      key('y', ctrl: true);
+      expect(editor.state.doc.eq(result), isTrue);
+      final loaded = PMNode.fromJSON(schema,
+          OfficeDocxCodec(schema: schema).import(await editor.exportDocxAsync()).snapshot.body);
+      editor.openDocument(loaded);
+      expect(loaded.child(0).childCount, vertical ? 4 : 2);
+      expect(loaded.child(0).textContent, table.textContent);
+      if (vertical) {
+        expect(loaded.child(0).child(2).child(1).attrs['word']['vMerge'], 'continue');
+      } else {
+        expect(loaded.child(0).child(1).child(0).attrs['word']['gridSpan'], 2);
+      }
+    });
+  }
+
   test('nested tables render, navigate and retain content in DOCX', () {
     mount(paragraphs: 1);
     editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));

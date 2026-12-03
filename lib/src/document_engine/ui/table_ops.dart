@@ -10,6 +10,8 @@ import '../history/history.dart' show closeHistory;
 import '../model/index.dart';
 import '../state/index.dart';
 import 'table_map.dart';
+import 'table_cell_split.dart';
+export 'table_cell_split.dart';
 
 /// A profundidade da tabela que contém a seleção, ou null.
 int? tableDepthOf(EditorState state) {
@@ -430,31 +432,8 @@ bool splitSelectedCell(
   if (map == null || cell == null) return false;
   if (cell.columnSpan <= 1 && cell.rowSpan <= 1) return false;
 
-  final extra = cell.columnSpan * cell.rowSpan - 1;
-  final simple = state.schema.node(
-    'tableCell',
-    {
-      ...cell.node.attrs,
-      'cell': _mapOf(cell.node.attrs['cell'])
-        ..remove('colspan')
-        ..remove('rowspan')
-        ..remove('vMerge'),
-    },
-    cell.node.content,
-  );
-
-  final tr = state.tr;
-  tr.replaceRangeWith(cell.pos, cell.pos + cell.node.nodeSize, simple);
-  // As células novas entram DEPOIS da dividida, na mesma linha: é a divisão
-  // horizontal, que é o caso comum e o único que não exige rearranjar a
-  // grade inteira.
-  final insertAt = cell.pos + simple.nodeSize;
-  for (var i = 0; i < extra; i++) {
-    tr.insert(insertAt, _emptyCell(state.schema));
-  }
-  tr.setSelection(TextSelection.create(tr.doc, cell.pos + 2));
-  dispatch(tr);
-  return true;
+  return splitTableCells(state, dispatch,
+      columns: cell.columnSpan, rows: cell.rowSpan);
 }
 
 /// Grava a largura da coluna [columnIndex] em twips.
