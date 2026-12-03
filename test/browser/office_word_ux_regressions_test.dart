@@ -1994,6 +1994,75 @@ void main() {
     }
   });
 
+  test('Table preferred width converts units, validates, cancels and undoes removal', () async {
+    mount(paragraphs: 1);
+    final doc = importQuillDelta([
+      for (var i = 0; i < 2; i++) {'insert': '\n', 'attributes': {'table-col': {'width': '100'}}},
+      for (var c = 0; c < 2; c++) ...[
+        {'insert': 'C$c'},
+        {'insert': '\n', 'attributes': {'table-cell-block': 'c$c', 'table-cell': {'data-row': 'r0'}}},
+      ],
+    ], schema).doc;
+    editor.openDocument(doc);
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(doc, 4)));
+    editor.view.focus();
+    final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+    for (var i = 0; i < tabs.length; i++) {
+      final tab = tabs.item(i)! as web.HTMLElement;
+      if (tab.textContent == 'Tabela Layout') tab.click();
+    }
+    void open() => (nativeHost.querySelector('[title="Propriedades da Tabela"]')! as web.HTMLElement).click();
+    void apply() => (nativeHost.querySelector('.dq-office-dialog-primary')! as web.HTMLElement).click();
+    web.HTMLSelectElement unit() => nativeHost.querySelector('[data-field="tableWidthUnit"]')! as web.HTMLSelectElement;
+    void changeUnit(String value) {
+      unit().value = value;
+      unit().dispatchEvent(web.Event('change', web.EventInit(bubbles: true)));
+    }
+    final original = editor.state.doc;
+    final available = officeTableAvailableWidth(editor.view.pageGraph, 0)!;
+    open();
+    expect(field('tablePreferredWidthEnabled').checked, isFalse);
+    expect(field('tablePreferredWidth').disabled, isTrue);
+    expect(unit().disabled, isTrue);
+    apply();
+    expect(editor.state.doc.eq(original), isTrue);
+    open();
+    field('tablePreferredWidthEnabled').click();
+    expect(field('tablePreferredWidth').disabled, isFalse);
+    expect(unit().disabled, isFalse);
+    field('tablePreferredWidth').value = '10';
+    changeUnit('Percentual');
+    expect(double.parse(field('tablePreferredWidth').value), closeTo(567000 / available, .01));
+    changeUnit('Centímetros');
+    expect(double.parse(field('tablePreferredWidth').value), closeTo(10, .01));
+    key('Escape');
+    expect(editor.state.doc.eq(original), isTrue);
+    open();
+    field('tablePreferredWidthEnabled').click();
+    apply();
+    expect(nativeHost.querySelector('.dq-office-dialog-primary'), isNotNull);
+    expect(editor.state.doc.eq(original), isTrue);
+    changeUnit('Percentual');
+    field('tablePreferredWidth').value = '50';
+    apply();
+    final changed = editor.state.doc;
+    expect(changed.child(0).attrs['word']['width'], {'type': 'pct', 'value': 2500});
+    final widths = officeTableColumnWidths(editor.view.pageGraph, 0, columns: 2);
+    expect(widths.reduce((a, b) => a + b), (available / 2).round());
+    open();
+    expect(field('tablePreferredWidth').value, '50');
+    expect(unit().value, 'Percentual');
+    field('tablePreferredWidthEnabled').click();
+    expect(field('tablePreferredWidth').disabled, isTrue);
+    apply();
+    expect(editor.state.doc.child(0).attrs['word']['width']['type'], 'auto');
+    expect(officeTableColumnWidths(editor.view.pageGraph, 0, columns: 2), widths);
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(changed), isTrue);
+    key('z', ctrl: true);
+    expect(editor.state.doc.eq(original), isTrue);
+  });
+
   test('HTML minimum row grows with content while Word exact height stays fixed', () {
     mount(paragraphs: 1);
     editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));

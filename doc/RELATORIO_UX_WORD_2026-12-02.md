@@ -3496,6 +3496,38 @@ Seis testes de unidade comparam posições na página e em tabela aninhada para 
 
 A comparação manual no Word desta rodada validou a centralização e a regra de desativação do recuo. Os alinhamentos esquerdo/direito e o recuo negativo têm cobertura automatizada. Ainda faltam largura preferencial/unidades, disposição do texto ao redor da tabela, posicionamento e equivalência visual completa dos controles ao Word.
 
+## Rodada 118 — largura preferencial da tabela em centímetros e porcentagem
+
+### UX-244 — faltavam largura preferencial e escolha de unidade — corrigido
+
+A aba Tabela de Propriedades não oferecia o controle **Largura preferencial** nem **Medida em**. Comparei no Word com uma amostra descartável contendo mesclas verticais/horizontais e cores. O Word permite ativar/desativar a preferência, alternar Centímetros/Percentual e converte a medida usando a largura disponível. Aplicar 50% preserva o modo fixo; desmarcar a preferência grava `auto/0` e mantém a grade visível da tabela fixa.
+
+O editor agora oferece a caixa de seleção, o campo numérico e as duas unidades. Campo e unidade ficam desativados quando a preferência está desmarcada. A troca de unidade converte o valor; cancelar não altera o documento; largura vazia ou não positiva impede a confirmação. A largura percentual considera a área útil da página/coluna ou da célula que contém uma tabela aninhada.
+
+A aplicação preserva as proporções das colunas, atualiza a grade e as larguras das células, incluindo mesclas, e mantém o modo fixo/AutoAjuste. A remoção da preferência conserva a grade projetada; cada confirmação continua sendo uma ação de desfazer. O leitor de larguras declaradas também passa a aceitar a representação em pixels do Delta pelo mesmo conversor usado no compositor.
+
+### Teste real no navegador e no Word
+
+Importei pelo diálogo do navegador a amostra Delta de três colunas, mescla 2×2 e cores. Ativei Largura preferencial, digitei 10 cm, alternei para Percentual, apliquei 50% e exportei DOCX pelo botão do editor. No Word, confirmei visualmente a tabela e reabri Propriedades: o campo mostrava **50%**, com mesclas, cores e bordas preservadas. Desmarquei a preferência na amostra descartável do Word e confirmei que a tabela fixa manteve sua largura. Fechei a amostra e a aba temporária.
+
+![Referência Word com largura percentual](screenshots/ux-2026-12-02/word-largura-percentual-dialogo.png)
+
+![Referência Word com tabela em cinquenta por cento](screenshots/ux-2026-12-02/word-tabela-cinquenta-por-cento.png)
+
+![Largura preferencial no editor](screenshots/ux-2026-12-02/editor-largura-percentual-dialogo.png)
+
+![Tabela com cinquenta por cento no editor](screenshots/ux-2026-12-02/editor-tabela-cinquenta-por-cento.png)
+
+![DOCX exportado aberto no Word](screenshots/ux-2026-12-02/word-largura-percentual-exportada.png)
+
+### Validação e limites
+
+Oito testes de unidade verificam centímetros/porcentagem, tabelas na página/aninhadas e os modos fixo/automático. Cobrem proporções, geometria, manutenção do modo, duas rotas de exportação DOCX, reimportação e desfazer/refazer. Uma regressão Chrome verifica habilitação dos campos, conversão de unidades, confirmação sem alterações, cancelamento, rejeição de largura zero, aplicação de 50% e remoção com desfazer independente.
+
+**1.403 testes distintos passaram: 1.152 VM e 251 Chrome**, com execução serial das suítes Chrome. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs finais: `/tmp/dq118_units.log`, `/tmp/dq118_browser.log`, `/tmp/dq118_analyze.log`.
+
+A comparação manual cobriu uma tabela fixa com mesclas; as variantes aninhadas e AutoAjuste têm cobertura automatizada. Esta rodada não implementa disposição do texto ao redor da tabela nem posicionamento flutuante. Larguras maiores que a área disponível continuam sujeitas aos limites existentes do compositor; não foi feita uma auditoria desses casos extremos.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

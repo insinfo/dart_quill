@@ -10,6 +10,7 @@ import '../history/history.dart' show closeHistory;
 import '../model/index.dart';
 import '../office/table_style.dart';
 import '../office/table_defaults.dart';
+import '../office/table_width.dart';
 import '../office/style_catalog.dart';
 import '../state/index.dart';
 import 'table_map.dart';
@@ -926,6 +927,7 @@ bool applyTableProperties(
   void Function(Transaction) dispatch, {
   Map<String, int>? tableCellMargins,
   String? tableAlignment,
+  Map<String, dynamic>? tablePreferredWidth,
   int? tableIndentTwips,
   int? rowHeightTwips,
   String? rowHeightRule,
@@ -942,6 +944,33 @@ bool applyTableProperties(
   if (scope == null) return false;
   final map = scope.map;
   final patch = _TablePatch();
+
+  if (tablePreferredWidth != null) {
+    final type = tablePreferredWidth['type'];
+    final value = tablePreferredWidth['value'];
+    if (!const ['auto', 'dxa', 'pct'].contains(type) || value is! int ||
+        (type != 'auto' && value <= 0)) return false;
+    final current = projectedColumnWidths.length == map.columns &&
+            projectedColumnWidths.every((width) => width > 0)
+        ? projectedColumnWidths : _declaredColumnWidths(map, projectedColumnWidths);
+    if (current.isEmpty || current.any((width) => width <= 0)) return false;
+    final total = current.fold<int>(0, (sum, width) => sum + width);
+    if (type == 'pct' && (availableTwips == null || availableTwips <= 0)) return false;
+    final target = type == 'auto' ? total : type == 'pct'
+        ? (availableTwips! * value / 5000).round() : value;
+    final widths = [for (final width in current) (width * target / total).round()];
+    widths[widths.length - 1] += target - widths.fold<int>(0, (sum, width) => sum + width);
+    if (widths.any((width) => width <= 0)) return false;
+    patch.attrsOf(map.tablePos, map.table)['colWidths'] = widths;
+    // Keep AutoFit/fixed untouched. The preferred width is independent of it.
+    patch.mapOf(map.tablePos, map.table, 'word')['width'] =
+        {'type': type, 'value': type == 'auto' ? 0 : value};
+    for (final cell in map.cells) {
+      final end = (cell.column + cell.columnSpan).clamp(0, widths.length);
+      _patchCellWidth(patch, cell, widths.sublist(cell.column, end)
+          .fold<int>(0, (sum, width) => sum + width));
+    }
+  }
 
   if (tableAlignment != null) {
     if (!const ['left', 'center', 'right'].contains(tableAlignment)) return false;
@@ -1045,7 +1074,7 @@ List<int> _declaredColumnWidths(OfficeTableMap map, List<int> projected) {
   final declared = map.table.attrs['colWidths'];
   if (declared is List) {
     for (final value in declared) {
-      widths.add(value is num ? value.toInt() : 0);
+      widths.add(officeColumnWidthTwips(value) ?? 0);
     }
   }
   while (widths.length < map.columns) {

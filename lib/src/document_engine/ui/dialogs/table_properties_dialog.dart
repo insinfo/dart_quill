@@ -50,6 +50,13 @@ void openTablePropertiesDialog(
       rawIndent is num ? rawIndent.toInt() : int.tryParse('$rawIndent') ?? 0;
   final graph = controller.activeView.pageGraph;
   final box = officeTableCellBox(graph, cell.pos);
+  final availableWidth = officeTableAvailableWidth(graph, map.tablePos);
+  final rawWidth = tableWord?['width'];
+  final preferredWidth = rawWidth is Map ? rawWidth : const {};
+  final widthValue = preferredWidth['value'];
+  final widthEnabled = const ['dxa', 'pct'].contains(preferredWidth['type']) &&
+      widthValue is num && widthValue > 0;
+  var widthUnit = preferredWidth['type'] == 'pct' ? 'Percentual' : 'Centímetros';
 
   final columnWidths =
       officeTableColumnWidths(graph, map.tablePos, columns: map.columns);
@@ -77,6 +84,34 @@ void openTablePropertiesDialog(
   final headerAvailable = scope.cells.any((cell) => cell.row == 0);
 
   final fields = <OfficeDialogField>[
+    OfficeDialogField(
+      key: 'tablePreferredWidthEnabled',
+      label: 'Largura preferencial',
+      kind: 'check',
+      group: officeTableTab,
+      value: widthEnabled ? 'true' : 'false',
+    ),
+    OfficeDialogField(
+      key: 'tablePreferredWidth',
+      label: 'Valor da largura preferencial',
+      kind: 'number',
+      group: officeTableTab,
+      step: '0.1',
+      min: '0',
+      disabled: !widthEnabled,
+      value: !widthEnabled ? '0' : widthUnit == 'Percentual'
+          ? _decimal(widthValue / 50)
+          : _cm(widthValue.round()),
+    ),
+    OfficeDialogField(
+      key: 'tableWidthUnit',
+      label: 'Medida em',
+      kind: 'select',
+      group: officeTableTab,
+      options: const ['Centímetros', 'Percentual'],
+      value: widthUnit,
+      disabled: !widthEnabled,
+    ),
     for (final (value, label) in const [
       ('Left', 'Esquerdo'),
       ('Center', 'Centralizar'),
@@ -206,7 +241,33 @@ void openTablePropertiesDialog(
     title: 'Propriedades da Tabela',
     initialGroup: initialGroup,
     fields: fields,
+    validate: (values) {
+      if (values['tablePreferredWidthEnabled'] != 'true') return null;
+      final width = double.tryParse(
+          (values['tablePreferredWidth'] ?? '').replaceAll(',', '.'));
+      if (width == null || !width.isFinite || width <= 0) {
+        return 'Informe uma largura preferencial maior que zero.';
+      }
+      return null;
+    },
     onFieldChanged: (key) {
+      if (key == 'tablePreferredWidthEnabled') {
+        final disabled = dialog.fieldValue(key) != 'true';
+        dialog.setFieldDisabled('tablePreferredWidth', disabled);
+        dialog.setFieldDisabled('tableWidthUnit', disabled);
+      }
+      if (key == 'tableWidthUnit') {
+        final next = dialog.fieldValue(key) ?? widthUnit;
+        final value = double.tryParse(
+            (dialog.fieldValue('tablePreferredWidth') ?? '').replaceAll(',', '.'));
+        if (next != widthUnit && value != null && availableWidth != null &&
+            availableWidth > 0) {
+          dialog.setFieldValue('tablePreferredWidth', _decimal(
+              next == 'Percentual' ? value * 567 * 100 / availableWidth
+                  : value * availableWidth / 100 / 567));
+        }
+        widthUnit = next;
+      }
       if (key.startsWith('tableAlign')) {
         dialog.setFieldDisabled(
             'tableIndent', dialog.fieldValue('tableAlignLeft') != 'true');
@@ -248,6 +309,17 @@ void openTablePropertiesDialog(
         controller.activeView.state,
         controller.dispatch,
         tableCellMargins: margins('tableMargin'),
+        tablePreferredWidth: ['tablePreferredWidthEnabled',
+                'tablePreferredWidth', 'tableWidthUnit'].any(changed)
+            ? values['tablePreferredWidthEnabled'] != 'true'
+                ? {'type': 'auto', 'value': 0}
+                : {
+                    'type': values['tableWidthUnit'] == 'Percentual' ? 'pct' : 'dxa',
+                    'value': (double.parse(values['tablePreferredWidth']!
+                        .replaceAll(',', '.')) *
+                        (values['tableWidthUnit'] == 'Percentual' ? 50 : 567)).round(),
+                  }
+            : null,
         tableAlignment: ['Left', 'Center', 'Right']
                 .any((side) => changed('tableAlign$side'))
             ? (values['tableAlignCenter'] == 'true'
@@ -330,3 +402,6 @@ String _cm(int twips) {
       ? '${value.round()}'
       : value.toStringAsFixed(2);
 }
+
+String _decimal(double value) => value == value.roundToDouble()
+    ? '${value.round()}' : value.toStringAsFixed(2);
