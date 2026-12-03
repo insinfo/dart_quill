@@ -82,6 +82,7 @@ class OfficeDialog {
     this.onFieldChanged,
     this.onAction,
     this.closeOnly = false,
+    this.closeLabel = 'Fechar',
     this.onCancel,
     this.validate,
   }) : _kit = OfficeDomKit(controller.adapter);
@@ -89,6 +90,7 @@ class OfficeDialog {
   final OfficeWordController controller;
   final String title;
   final bool closeOnly;
+  final String closeLabel;
   final void Function()? onCancel;
   final String? Function(Map<String, String>)? validate;
   DomElement? _error;
@@ -218,7 +220,7 @@ class OfficeDialog {
     final footer = _kit.el('div', 'dq-office-dialog-footer');
     _footerButtons.addAll(closeOnly
         ? [
-            _kit.button('Fechar', 'Fechar', close,
+            _kit.button(closeLabel, closeLabel, close,
                 extraClass: 'dq-office-dialog-button dq-office-dialog-primary'),
           ]
         : [

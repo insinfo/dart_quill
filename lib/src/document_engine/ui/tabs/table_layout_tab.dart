@@ -16,6 +16,7 @@ import '../controller.dart';
 import '../dialogs/table_properties_dialog.dart';
 import '../dialogs/split_cells_dialog.dart';
 import '../dialogs/table_to_text_dialog.dart';
+import '../dialogs/sort_dialog.dart';
 import '../menu.dart';
 import '../ribbon.dart';
 import '../table_geometry.dart';
@@ -142,6 +143,8 @@ List<DomElement> buildTableLayoutTab(RibbonContext ctx) {
     _cellAlignmentGroup(ctx),
     kit.group('Dados', [
       kit.row([
+        kit.button('Classificar', 'Classificar', () => run(() => openSortDialog(c)),
+            extraClass: 'dq-office-btn-labeled', icon: 'sort-ascending'),
         _repeatHeaderButton(ctx),
       ]),
       kit.row([

@@ -4002,6 +4002,36 @@ Cinco testes VM cobrem números, datas, ordenação estável por três chaves, c
 
 Classificação de linhas de tabela, inclusive células mescladas, ainda precisa ser implementada e comparada ao Word. Nesta rodada, a aplicação informa que a seleção deve conter somente parágrafos, sem transformar tabelas em texto. Ordenação atravessando quebras de seção também não está implementada. Datas por extenso, outros idiomas, ordenação de campos especiais e todas as combinações de opções ainda não foram validadas. As listas de idiomas e os controles de separador não reproduzem integralmente o diálogo nativo. Portanto, esta rodada não encerra a paridade do comando Classificar nem a auditoria geral.
 
+## Rodada 136 — Classificar linhas de tabela (UX-267)
+
+### Comparação no Word
+
+Criei documentos temporários no Word para macOS com a tabela `Nome | Quantidade` e as linhas `Banana | 10`, `Abacate | 2`, `Banana | 3`. Com o cursor na tabela, Classificar abriu um diálogo contextual com os nomes da primeira linha como opções de coluna e “Com linha de cabeçalho” marcado. Escolher Quantidade alterou automaticamente o tipo para Número. A ordem resultante foi `Abacate | 2`, `Banana | 3`, `Banana | 10`, mantendo o cabeçalho. A tabela não tinha `w:tblHeader`: tratar a primeira linha como cabeçalho de classificação é distinto de repeti-la na paginação.
+
+Em outro documento, selecionei somente as duas linhas intermediárias. O Word desabilitou a opção de cabeçalho, mostrou “Coluna 2” e ordenou apenas essas duas linhas; a última `Banana | 3` ficou no lugar. Os XMLs dos DOCX salvos confirmam os dois resultados, independentemente dos valores desatualizados que alguns controles de acessibilidade de células do Word exibiram. Referências locais: `/Users/isaque/Downloads/dq136-classificar-tabela.docx` e `/Users/isaque/Downloads/dq136-classificar-selecao.docx`.
+
+Uma terceira tabela tinha uma célula mesclada verticalmente. O Word recusou imediatamente com “Não é possível classificar uma tabela que contém células mescladas.” e um botão OK. Referência: `/Users/isaque/Downloads/dq136-classificar-mescladas.docx`. Todos os documentos temporários foram salvos e fechados; o documento original foi restaurado.
+
+### Implementação
+
+Classificar agora reconhece tabelas pela seleção ativa, tanto pela Página Inicial quanto por **Tabela Layout → Dados → Classificar**, com o ícone existente. O cursor dentro da tabela classifica suas linhas; uma seleção entre células limita o comando às linhas selecionadas. A ordenação move linhas completas, preservando células, conteúdo rico, atributos e larguras. Tabelas aninhadas usam o contexto da tabela interna. Mesclagens e grades irregulares são recusadas antes de modificar o documento.
+
+O diálogo usa as colunas como chaves, admite até três critérios, detecta texto/número/data ao escolher a coluna e permite preservar ou incluir a primeira linha. A troca de cabeçalho conserva os índices das colunas, os critérios e o foco do controle; cabeçalhos vazios, repetidos ou conflitantes usam nomes inequívocos `Coluna N`. Seleções que começam depois da primeira linha não tratam seu primeiro registro como cabeçalho. Cancelar Opções volta ao diálogo sem aplicar mudanças. Desfazer/refazer isola a classificação em uma etapa, inclusive quando o estilo condicional da tabela precisa ser recalculado na nova posição das linhas.
+
+### Testes no navegador
+
+Importei o DOCX da seleção parcial criado no Word, entrei em Tabela Layout e abri Classificar pelo grupo Dados recolhido. Escolher Quantidade exibiu Número; Enter produziu a ordem `2, 3, 10`, e Cmd+Z restaurou `2, 10, 3`. Em **420 × 760**, naveguei com a seta da faixa até Dados e usei o mesmo diálogo. Os campos, opções e botões ficaram dentro da janela; alternar cabeçalho manteve o foco e as colunas. Opções abriu e Escape retornou; Enter aplicou a ordenação. O DOCX com mesclagem mostrou o aviso esperado e manteve as células intactas. A dimensão do navegador foi restaurada e a aba temporária fechada.
+
+![Classificar tabela](screenshots/ux-2026-12-02/editor-classificar-tabela.png)
+
+![Classificar tabela em 420 px](screenshots/ux-2026-12-02/editor-classificar-tabela-420.png)
+
+Sete novos testes VM cobrem escopo, seleção textual/retangular, tabela aninhada, seleção do nó, estabilidade, associação entre colunas e três representações de mesclagem. Cinco regressões Chrome substituem a antiga recusa genérica de tabelas: ordenação por número com cabeçalho, múltiplas chaves, seleção parcial, alerta de mesclagem e recálculo da tipografia condicional sem perder formatação direta. Incluem desfazer/refazer e exportação/reabertura DOCX. As suítes completas passaram: **1.516 testes distintos (1.202 VM e 314 Chrome)**. `dart analyze lib test example/office_editor` não encontrou problemas, e a verificação das 133 classes públicas de ícones passou. Logs: `/tmp/dq136_units.log`, `/tmp/dq136_browser.log`, `/tmp/dq136_analyze.log`.
+
+### Pendências específicas
+
+A classificação de linhas retangulares está implementada; a paridade integral de Classificar continua pendente. “Apenas coluna” e o campo “Usando” para classificar por subcampos dentro de uma célula ainda não foram implementados. Por isso, o diálogo de opções de tabela oferece idioma e distinção de maiúsculas/minúsculas, mas não exibe separadores sem efeito. Os estados persistidos pelo Word entre documentos, sua detecção de cabeçalho em todas as combinações de dados e os casos de classificação de parágrafos selecionados dentro de uma única célula ainda precisam de comparação. Datas por extenso, demais idiomas, objetos dentro das células e seleções atravessando tabelas/seções não estão cobertos integralmente. A recusa de células mescladas é o comportamento observado no Word, não uma promessa de reordenar mesclagens.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

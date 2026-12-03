@@ -4,6 +4,7 @@ import '../history/history.dart' show closeHistory;
 import '../model/index.dart';
 import '../state/index.dart';
 import 'controller.dart';
+import 'table_map.dart';
 import 'sort_text_compare_stub.dart'
     if (dart.library.js_interop) 'sort_text_compare_web.dart';
 
@@ -15,7 +16,7 @@ class OfficeSortKey {
       this.type = OfficeSortType.text,
       this.descending = false});
 
-  /// 0: whole paragraph, 1 and above: separated fields.
+  /// 0: whole paragraph; 1 and above: separated fields or table columns.
   final int field;
   final OfficeSortType type;
   final bool descending;
@@ -34,16 +35,63 @@ class OfficeSortOptions {
 }
 
 class OfficeSortRange {
-  const OfficeSortRange(this.from, this.to, this.blocks, {this.error});
+  const OfficeSortRange(this.from, this.to, this.blocks,
+      {this.error, this.table, this.firstRow = 0});
   final int from, to;
   final List<PMNode> blocks;
   final String? error;
+  final OfficeTableMap? table;
+  final int firstRow;
 }
 
 /// A selection sorts its complete paragraphs. With a caret, Word sorts the
 /// current story. Tables require row sorting, never flattening their text.
 OfficeSortRange officeSortRange(EditorState state) {
   final selection = state.selection;
+  final table =
+      selection is NodeSelection && selection.node.type.name == 'table'
+          ? OfficeTableMap.of(state.doc, selection.from)
+          : OfficeTableMap.at(state.doc, selection.from);
+  if (table != null &&
+      (selection is NodeSelection ||
+          selection is CellSelection ||
+          OfficeTableMap.at(state.doc, selection.to)?.tablePos ==
+              table.tablePos)) {
+    var firstRow = 0, lastRow = table.rows;
+    final cells = selection is CellSelection
+        ? table.cells
+            .where((cell) => selection.cellPositions.contains(cell.pos))
+            .toList()
+        : !selection.empty && selection is TextSelection
+            ? table.cells
+                .where((cell) =>
+                    cell.pos < selection.to &&
+                    cell.pos + cell.node.nodeSize > selection.from)
+                .toList()
+            : <OfficeTableCell>[];
+    if (cells.length > 1) {
+      firstRow = cells.first.row;
+      lastRow = cells.last.rowEnd.clamp(firstRow + 1, table.rows);
+    }
+    var from = table.tablePos + 1;
+    for (var i = 0; i < firstRow; i++) from += table.table.child(i).nodeSize;
+    final rows = [
+      for (var i = firstRow; i < lastRow; i++) table.table.child(i)
+    ];
+    final merged = table.cells.any((cell) =>
+        cell.rowSpan > 1 || cell.columnSpan > 1 || cell.isMergeContinuation);
+    final irregular = table.cells.length != table.rows * table.columns ||
+        table.cells.any((cell) => cell.column != cell.cellIndex);
+    return OfficeSortRange(
+        from, from + rows.fold<int>(0, (n, row) => n + row.nodeSize), rows,
+        table: table,
+        firstRow: firstRow,
+        error: merged
+            ? 'Não é possível classificar uma tabela que contém células mescladas.'
+            : irregular
+                ? 'Não é possível classificar uma tabela com linhas de tamanhos diferentes.'
+                : null);
+  }
   final blocks = <PMNode>[];
   var from = -1, to = 0;
   final first = selection.empty ? 0 : selection.fromRes.index(0);
@@ -120,6 +168,7 @@ OfficeSortType officeGuessSortType(String text, String locale) {
   return OfficeSortType.text;
 }
 
+/// Sorts paragraphs or complete table rows without rebuilding their contents.
 List<PMNode> officeSortedParagraphs(
     List<PMNode> blocks, OfficeSortOptions options) {
   final compareText =
@@ -129,6 +178,14 @@ List<PMNode> officeSortedParagraphs(
     for (var i = offset; i < blocks.length; i++) (index: i, node: blocks[i])
   ];
   String value(PMNode node, OfficeSortKey key) {
+    if (node.type.name == 'tableRow') {
+      final column = key.field - 1;
+      if (column < 0 || column >= node.childCount) return '';
+      final cell = node.child(column);
+      return cell
+          .textBetween(0, cell.content.size, blockSeparator: '\n')
+          .trim();
+    }
     final text = node.textContent;
     if (key.field == 0) return text.trim();
     final fields = text.split(options.separator);
@@ -169,7 +226,18 @@ void applyOfficeSort(
   c.dispatch(closeHistory(c.activeView.state.tr));
   final tr = c.activeView.state.tr;
   tr.replaceWith(range.from, range.to, Fragment.from(ordered));
-  tr.setSelection(TextSelection.create(tr.doc, range.from + 1, range.to - 1));
+  if (range.table != null) {
+    final table = OfficeTableMap.of(tr.doc, range.table!.tablePos);
+    final cells = table.cells
+        .where((cell) =>
+            cell.row >= range.firstRow &&
+            cell.row < range.firstRow + range.blocks.length)
+        .toList();
+    tr.setSelection(CellSelection.create(tr.doc, cells.first.pos,
+        cells.last.pos, cells.map((cell) => cell.pos).toList()));
+  } else {
+    tr.setSelection(TextSelection.create(tr.doc, range.from + 1, range.to - 1));
+  }
   c.dispatch(tr);
   c.dispatch(closeHistory(c.activeView.state.tr));
 }

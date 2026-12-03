@@ -5465,21 +5465,139 @@ void main() {
     expect([for (var i = 0; i < editor.state.doc.childCount; i++) editor.state.doc.child(i).textContent], ['Nome,Valor', 'A,2', 'A,10', 'B,2']);
   });
 
-  test('Classificar does not flatten a table into sorted paragraphs', () {
-    mount(paragraphs: 1);
-    ribbon_actions.insertTable(editor, 2, 2);
-    final original = editor.state.doc;
+  PMNode sortTableFixture({bool merged = false}) => schema.node('table', {
+    'colWidths': [2400, 1800], 'word': {'tableLayout': 'fixed'},
+  }, Fragment.from([
+    for (final row in [
+      ['Nome', 'Quantidade'], ['Banana', '10'], ['Abacate', '2'], ['Banana', '3'],
+    ]) schema.node('tableRow', null, Fragment.from([
+      for (var c = 0; c < row.length; c++) schema.node('tableCell',
+        {'cell': {if (merged && row[0] == 'Nome' && c == 0) 'colspan': 2, 'background': '#ffeecc'}},
+        Fragment.from(schema.node('paragraph', null, Fragment.from([
+          schema.text(row[c], row[c] == '10' ? [schema.mark('bold')] : []),
+        ])))),
+    ])),
+  ]));
+  void openTableSort({String tabName = 'Tabela Layout'}) {
     final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
     for (var i = 0; i < tabs.length; i++) {
       final tab = tabs.item(i)! as web.HTMLElement;
-      if (tab.textContent == 'Página Inicial') tab.click();
+      if (tab.textContent == tabName) tab.click();
     }
     clickButton('Classificar');
+  }
+  void sortSelect(String field, String value) {
+    final select = nativeHost.querySelector('select[data-field="$field"]')! as web.HTMLSelectElement;
+    select.value = value;
+    select.dispatchEvent(web.Event('change', web.EventInit(bubbles: true)));
+  }
+  test('Classificar table sorts complete numeric rows with header, formatting, undo and DOCX', () async {
+    mount(paragraphs: 1);
+    editor.openDocument(schema.node('doc', null, Fragment.from(sortTableFixture())));
+    editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 4)));
+    final original = editor.state.doc;
+    openTableSort();
+    expect(nativeHost.querySelector('[role="dialog"]')!.getAttribute('aria-label'), 'Classificar');
+    expect(field('header').checked, isTrue);
+    sortSelect('field0', 'Quantidade');
+    expect((nativeHost.querySelector('select[data-field="type0"]')! as web.HTMLSelectElement).value, 'Número');
     key('Enter');
+    final sorted = editor.state.doc;
+    expect(sorted.firstChild!.children.map((row) => row.textContent), ['NomeQuantidade', 'Abacate2', 'Banana3', 'Banana10']);
+    expect(sorted.firstChild!.attrs, original.firstChild!.attrs);
+    expect(sorted.firstChild!.child(3).eq(original.firstChild!.child(1)), isTrue);
+    expect(editor.state.selection, isA<CellSelection>());
+    editor.runCommand('undo');
     expect(editor.state.doc.eq(original), isTrue);
-    expect(nativeHost.querySelector('[role="alert"]')!.textContent, contains('sem tabelas'));
-    expect(nativeHost.querySelector('[role="dialog"]'), isNotNull);
+    editor.runCommand('redo');
+    expect(editor.state.doc.eq(sorted), isTrue);
+    final reopened = PMNode.fromJSON(schema, OfficeDocxCodec(schema: schema).import(await editor.exportDocxAsync()).snapshot.body);
+    expect(reopened.firstChild!.children.map((row) => row.textContent), ['NomeQuantidade', 'Abacate2', 'Banana3', 'Banana10']);
+    expect(reopened.firstChild!.child(3).child(1).firstChild!.firstChild!.marks.any((m) => m.type.name == 'bold'), isTrue);
+    expect(reopened.firstChild!.attrs['colWidths'], [2400, 1800]);
+  });
+  test('Classificar table header toggle preserves columns, multi-key order and options cancellation', () {
+    mount(paragraphs: 1);
+    editor.openDocument(schema.node('doc', null, Fragment.from(sortTableFixture())));
+    editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 4)));
+    openTableSort(tabName: 'Página Inicial');
+    sortSelect('field0', 'Nome');
+    sortSelect('field1', 'Quantidade');
+    field('descending1').click();
+    field('noHeader').click();
+    expect((nativeHost.querySelector('select[data-field="field1"]')! as web.HTMLSelectElement).value, 'Coluna 2');
+    field('header').click();
+    expect((nativeHost.querySelector('select[data-field="field1"]')! as web.HTMLSelectElement).value, 'Quantidade');
+    (nativeHost.querySelector('button[data-field="options"]')! as web.HTMLElement).click();
+    field('case').click();
     key('Escape');
+    expect(field('descending1').checked, isTrue);
+    key('Enter');
+    expect(editor.state.doc.firstChild!.children.map((row) => row.textContent), ['NomeQuantidade', 'Abacate2', 'Banana10', 'Banana3']);
+  });
+  test('Classificar table selected middle rows preserves all surrounding rows and paragraphs', () {
+    mount(paragraphs: 1);
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('paragraph', null, Fragment.from(schema.text('Antes'))),
+      sortTableFixture(), schema.node('paragraph', null, Fragment.from(schema.text('Depois'))),
+    ])));
+    final tablePos = editor.state.doc.firstChild!.nodeSize;
+    final map = OfficeTableMap.of(editor.state.doc, tablePos);
+    final cells = map.cells.where((cell) => cell.row == 1 || cell.row == 2).toList();
+    editor.dispatch(editor.state.tr..setSelection(CellSelection.create(editor.state.doc,
+        cells.first.pos, cells.last.pos, cells.map((cell) => cell.pos).toList())));
+    final original = editor.state.doc;
+    openTableSort();
+    expect(field('header').disabled, isTrue);
+    expect(field('noHeader').checked, isTrue);
+    sortSelect('field0', 'Coluna 2');
+    key('Enter');
+    expect(editor.state.doc.child(1).children.map((row) => row.textContent), ['NomeQuantidade', 'Abacate2', 'Banana10', 'Banana3']);
+    expect(editor.state.doc.firstChild!.eq(original.firstChild!), isTrue);
+    expect(editor.state.doc.lastChild!.eq(original.lastChild!), isTrue);
+    editor.runCommand('undo');
+    expect(editor.state.doc.eq(original), isTrue);
+    expect((editor.state.selection as CellSelection).cellPositions, cells.map((cell) => cell.pos));
+  });
+  test('Classificar table without header reprojects positional typography and preserves direct marks', () async {
+    mount(paragraphs: 1);
+    final bytes = conditionalTableTextFixture();
+    final imported = OfficeDocxCodec(schema: schema).import(bytes);
+    editor.openDocument(PMNode.fromJSON(schema, imported.snapshot.body),
+        sourceDocxBytes: bytes, sourceMap: imported.snapshot.sourceMap);
+    editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 4)));
+    final original = editor.state.doc;
+    final firstStyle = original.firstChild!.child(0).child(0).firstChild!.attrs['style'];
+    openTableSort();
+    field('noHeader').click();
+    field('descending0').click();
+    key('Enter');
+    final sorted = editor.state.doc;
+    expect(sorted.firstChild!.child(0).child(0).textContent, original.firstChild!.lastChild!.child(0).textContent);
+    expect(sorted.firstChild!.child(0).child(0).firstChild!.attrs['style'], firstStyle);
+    final direct = sorted.firstChild!.lastChild!.child(1).firstChild!.firstChild!;
+    expect(direct.text, 'Exceção direta');
+    expect(direct.marks.any((m) => m.type.name == 'bold'), isFalse);
+    editor.runCommand('undo');
+    expect(editor.state.doc.eq(original), isTrue);
+    editor.runCommand('redo');
+    expect(editor.state.doc.eq(sorted), isTrue);
+    final reopened = PMNode.fromJSON(schema, OfficeDocxCodec(schema: schema).import(await editor.exportDocxAsync()).snapshot.body);
+    expect(reopened.firstChild!.child(0).child(0).textContent, sorted.firstChild!.child(0).child(0).textContent);
+    expect(reopened.firstChild!.lastChild!.child(1).textContent, 'Exceção direta');
+  });
+
+  test('Classificar merged table shows Word warning and leaves document untouched', () {
+    mount(paragraphs: 1);
+    editor.openDocument(schema.node('doc', null, Fragment.from(sortTableFixture(merged: true))));
+    editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 4)));
+    final original = editor.state.doc;
+    openTableSort();
+    expect(nativeHost.querySelector('[role="dialog"]')!.textContent, contains('Não é possível classificar uma tabela que contém células mescladas.'));
+    expect(nativeHost.querySelector('select[data-field="field0"]'), isNull);
+    clickButton('OK');
+    expect(editor.state.doc.eq(original), isTrue);
+    expect(nativeHost.querySelector('[role="dialog"]'), isNull);
   });
 
   test('Classificar selected paragraphs does not move surrounding text', () {
