@@ -28,6 +28,12 @@ class WpStyle {
   /// `w:tblPr` de estilos de tabela (bordas do "Grid Table Light" etc.).
   final WpTableProperties? tableProperties;
 
+  /// Cell formatting from a table style, separate from direct tcPr.
+  final WpTableCellProperties? cellProperties;
+  final Map<String, WpTableCellProperties> conditionalCells;
+  final int? rowBandSize;
+  final int? columnBandSize;
+
   const WpStyle({
     required this.id,
     required this.type,
@@ -40,6 +46,10 @@ class WpStyle {
     this.paragraphProperties,
     this.runProperties,
     this.tableProperties,
+    this.cellProperties,
+    this.conditionalCells = const {},
+    this.rowBandSize,
+    this.columnBandSize,
   });
 }
 
@@ -103,6 +113,25 @@ class WpStyleSheet {
         runProperties: WpRunProperties.fromXml(styleEl.firstChild('w:rPr')),
         tableProperties:
             WpTableProperties.fromXml(styleEl.firstChild('w:tblPr')),
+        cellProperties:
+            WpTableCellProperties.fromXml(styleEl.firstChild('w:tcPr')),
+        conditionalCells: {
+          for (final region in styleEl.childrenNamed('w:tblStylePr'))
+            if (region.getAttribute('w:type') != null &&
+                region.firstChild('w:tcPr') != null)
+              region.getAttribute('w:type')!:
+                  WpTableCellProperties.fromXml(region.firstChild('w:tcPr'))!,
+        },
+        rowBandSize: int.tryParse(styleEl
+                .firstChild('w:tblPr')
+                ?.firstChild('w:tblStyleRowBandSize')
+                ?.getAttribute('w:val') ??
+            ''),
+        columnBandSize: int.tryParse(styleEl
+                .firstChild('w:tblPr')
+                ?.firstChild('w:tblStyleColBandSize')
+                ?.getAttribute('w:val') ??
+            ''),
       );
     }
 

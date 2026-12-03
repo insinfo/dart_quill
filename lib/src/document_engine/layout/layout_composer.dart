@@ -28,6 +28,7 @@ import '../office/ids.dart';
 import '../office/run_formatting.dart';
 import '../office/numbering.dart';
 import '../office/list_counter.dart';
+import '../office/table_style.dart';
 import 'fonts.dart';
 import 'page_graph.dart';
 
@@ -4093,7 +4094,13 @@ extension _TableComposition on LayoutComposer {
     final tableDocPos = build.tableDocPos;
     final availableTwips = build.availableTwips;
     final honorRenderedPageBreaks = build.honorRenderedPageBreaks;
-    final tableWord = _map(table.attrs['word']);
+    final directTableWord = _map(table.attrs['word']);
+    final styleData = _map(directTableWord?['stylePresentation']);
+    final tableStyle = styleData == null ? null : OfficeTableStyle(
+        styleData, (directTableWord?['tableLookXml'] ??
+            _map(styleData['table'])?['tableLookXml']) as String?);
+    final tableWord = tableStyle == null ? directTableWord :
+        mergeTableStyleProperties(tableStyle.table, directTableWord);
     final sourceTableId = officeNodeId(table);
     final tableMargins = _map(tableWord?['cellMargins']);
     // Para tabelas Word, a ausência de tblCellMar usa o default da grade:
@@ -4225,12 +4232,47 @@ extension _TableComposition on LayoutComposer {
         table, availableTwips, minimumColumns: columnCount);
     final borderColumnCount = declaredWidths?.length ?? columnCount;
     final tableBorders = _map(tableWord?['borders']);
-    final defaultBorder = tableBorders == null ? const TableBorder() : null;
+    final defaultBorder = tableBorders == null && tableStyle == null
+        ? const TableBorder() : null;
     for (final row in rowSpecs) {
       for (final cell in row.cells) {
-        TableBorder? edge(String side, bool outer, String inside) =>
-            _resolvedCellBorder(cell.borderMap, side,
-                _border(tableBorders?[outer ? side : inside]) ?? defaultBorder);
+        final inheritedCell = tableStyle?.cell(
+          row: row.rowIndex, rowEnd: row.rowIndex + cell.rowSpan,
+          rows: rowSpecs.length, column: cell.columnIndex,
+          columnEnd: cell.columnIndex + cell.columnSpan,
+          columns: borderColumnCount,
+        );
+        if (inheritedCell != null) {
+          final cellMap = _map(cell.node.attrs['cell']);
+          final effective = mergeTableStyleProperties(
+              inheritedCell, _map(cell.node.attrs['word']));
+          cell.backgroundColor = _cellBackground(cellMap, effective);
+          cell.verticalAlign = _verticalAlignOf(cellMap?['verticalAlign'] ??
+              cellMap?['vertical-align'] ?? effective['vAlign'] ??
+              _cssValue(cellMap?['style'], 'vertical-align'));
+          cell.textDirection = switch (effective['textDirection']) {
+            'tbRl' => TableCellTextDirection.clockwise,
+            'btLr' => TableCellTextDirection.counterclockwise,
+            _ => TableCellTextDirection.horizontal,
+          };
+          final margins = _map(effective['margins']);
+          cell.marginTopTwips = _wordMarginTwips(margins?['top'], tableMarginTop);
+          cell.marginRightTwips = _wordMarginTwips(margins?['right'], tableMarginRight);
+          cell.marginBottomTwips = _wordMarginTwips(margins?['bottom'], tableMarginBottom);
+          cell.marginLeftTwips = _wordMarginTwips(margins?['left'], tableMarginLeft);
+        }
+        final inheritedBorders = _map(inheritedCell?['borders']);
+        final directTableBorders = _map(directTableWord?['borders']);
+        TableBorder? edge(String side, bool outer, String inside) {
+          final tableSide = outer ? side : inside;
+          final inherited = _border(tableBorders?[tableSide]) ?? defaultBorder;
+          final styled = _resolvedCellBorder(inheritedBorders, side, inherited);
+          // Direct table formatting overrides style formatting; direct cell
+          // formatting is last. A nil/none edge explicitly cancels inheritance.
+          final direct = directTableBorders?[tableSide] == null ? styled :
+              _border(directTableBorders![tableSide]);
+          return _resolvedCellBorder(cell.borderMap, side, direct);
+        }
         cell.borders = TableCellBorders(
           top: edge('top', row.rowIndex == 0, 'insideH'),
           bottom: edge('bottom', row.rowIndex + cell.rowSpan >= rowSpecs.length, 'insideH'),
@@ -4270,7 +4312,8 @@ extension _TableComposition on LayoutComposer {
     }
 
     final trailingBorderExtentTwips =
-        _tableTrailingBorderExtents(rowSpecs, tableBorders);
+        _tableTrailingBorderExtents(rowSpecs, tableBorders,
+            resolvedStyle: tableStyle != null);
     yield true;
     // Agora que a largura de cada span é conhecida, compõe o conteúdo.
     for (final row in rowSpecs) {
@@ -5117,7 +5160,7 @@ extension _TableComposition on LayoutComposer {
 
   TableBorder? _resolvedCellBorder(
       Map? cellBorders, String side, TableBorder? inherited) {
-    if (cellBorders != null && cellBorders.containsKey(side)) {
+    if (cellBorders != null && cellBorders[side] != null) {
       return _border(cellBorders[side]);
     }
     return inherited;
@@ -5129,7 +5172,7 @@ extension _TableComposition on LayoutComposer {
   /// entra uma vez na altura externa, depois do clip de conteúdo, usando a
   /// maior espessura entre o `bottom` acima e o `top` abaixo.
   List<int> _tableTrailingBorderExtents(
-      List<_TableRowSpec> rows, Map? tableBorders) {
+      List<_TableRowSpec> rows, Map? tableBorders, {bool resolvedStyle = false}) {
     final result = List<int>.filled(rows.length, 0);
 
     void include(int rowIndex, TableBorder? border) {
@@ -5153,12 +5196,13 @@ extension _TableComposition on LayoutComposer {
             : _border(tableBorders?['insideH']);
         include(
           end - 1,
-          _resolvedCellBorder(cell.borderMap, 'bottom', inheritedBottom),
+          resolvedStyle ? cell.borders.bottom :
+              _resolvedCellBorder(cell.borderMap, 'bottom', inheritedBottom),
         );
         if (row.rowIndex > 0) {
           include(
             row.rowIndex - 1,
-            _resolvedCellBorder(
+            resolvedStyle ? cell.borders.top : _resolvedCellBorder(
               cell.borderMap,
               'top',
               _border(tableBorders?['insideH']),
@@ -5387,9 +5431,9 @@ class _TableCellSpec {
   int columnSpan;
   int rowSpan;
   final String? vMerge;
-  final String? backgroundColor;
-  final TableCellVerticalAlign verticalAlign;
-  final TableCellTextDirection textDirection;
+  String? backgroundColor;
+  TableCellVerticalAlign verticalAlign;
+  TableCellTextDirection textDirection;
   int localContentHeightTwips = 0;
   final Map? borderMap;
   late TableCellBorders borders;

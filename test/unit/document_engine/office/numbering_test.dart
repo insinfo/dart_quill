@@ -267,7 +267,8 @@ void main() {
             .listSync()
             .whereType<File>()
             .where((file) =>
-                file.path.contains('_TR_') && file.path.endsWith('.docx'))
+                file.path.contains('_TR_') && file.path.endsWith('.docx') &&
+                !file.uri.pathSegments.last.startsWith(r'~$'))
             .toList()
         : <File>[];
 

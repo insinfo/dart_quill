@@ -1,14 +1,10 @@
 /// Aba contextual "Design da Tabela" — a APARÊNCIA das células: bordas e
 /// sombreamento.
 ///
-/// **Por que não há galeria de estilos de tabela aqui.** No Word a galeria
-/// aplica um `w:tblStyle`, e o estilo é resolvido em cascata (tabela → banda
-/// → linha de cabeçalho → célula) na hora de desenhar. Nada disso existe no
-/// compositor: `layout_composer` lê bordas e sombreamento DIRETOS da célula
-/// (`word.borders`, `cell.background`) e ignora qualquer `tblStyle`. Uma
-/// galeria seria um controle que grava um atributo que o layout descarta —
-/// clicar mudaria o modelo e a tela continuaria igual. Ela entra quando o
-/// catálogo de estilos (F8) existir e o compositor resolver a cascata.
+/// A galeria depende ainda do catálogo e da cascata de texto dos estilos.
+/// O compositor já resolve sombreamento, bordas e propriedades de célula
+/// dos estilos importados, inclusive regiões condicionais; ainda não resolve
+/// `pPr`/`rPr` de `tblStylePr`. Não oferecer estilos parcialmente aplicados.
 ///
 /// O que está aqui é honrado ponta a ponta: as bordas viram `w:tcBorders`
 /// e o sombreamento vira `w:shd` na exportação, e os dois são lidos pelo

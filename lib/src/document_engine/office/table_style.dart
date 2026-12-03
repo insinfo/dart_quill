@@ -1,0 +1,106 @@
+import '../../office/ce_xml.dart';
+
+/// Merge property sets without promoting inherited values to direct formatting.
+/// Borders and margins cascade per side; shading is one complete property.
+Map<String, dynamic> mergeTableStyleProperties(Map? base, Map? overlay) {
+  final result = <String, dynamic>{...?base?.cast<String, dynamic>()};
+  if (overlay == null) return result;
+  for (final entry in overlay.entries) {
+    if (entry.value == null) continue;
+    final key = entry.key as String;
+    if ((key == 'borders' || key == 'margins' || key == 'cellMargins') &&
+        entry.value is Map) {
+      result[key] = mergeTableStyleProperties(
+          result[key] is Map ? result[key] as Map : null, entry.value as Map);
+    } else {
+      result[key] = entry.value;
+    }
+  }
+  return result;
+}
+
+/// Layout-only table style data. The DOCX package retains the actual styles.
+/// Regions are resolved against the current grid, not the imported row numbers,
+/// so inserting a row or changing tblLook does not freeze its old appearance.
+class OfficeTableStyle {
+  final Map data;
+  final Map<String, bool> look;
+
+  OfficeTableStyle(this.data, String? lookXml) : look = _readLook(lookXml);
+
+  Map? get table => data['table'] is Map ? data['table'] as Map : null;
+
+  static Map<String, bool> _readLook(String? xml) {
+    final flags = <String, bool>{};
+    XmlElement? el;
+    if (xml != null && xml.trim().isNotEmpty) {
+      try {
+        el = XmlDocument.parse(xml).rootElement;
+      } on FormatException {
+        // Invalid optional metadata must not prevent rendering the document.
+      }
+    }
+    final bits = int.tryParse(el?.getAttribute('w:val') ?? '', radix: 16) ?? 0;
+    for (final entry in const {
+      'firstRow': 0x20,
+      'lastRow': 0x40,
+      'firstColumn': 0x80,
+      'lastColumn': 0x100,
+      'noHBand': 0x200,
+      'noVBand': 0x400,
+    }.entries) {
+      final value = el?.getAttribute('w:${entry.key}');
+      flags[entry.key] = value == null
+          ? bits & entry.value != 0
+          : value == '1' || value == 'true' || value == 'on';
+    }
+    return flags;
+  }
+
+  Map<String, dynamic> cell({
+    required int row,
+    required int rowEnd,
+    required int rows,
+    required int column,
+    required int columnEnd,
+    required int columns,
+  }) {
+    var result = mergeTableStyleProperties(null, data['cell'] as Map?);
+    final regions = data['regions'] as Map?;
+    void apply(String key) {
+      result = mergeTableStyleProperties(result, regions?[key] as Map?);
+    }
+
+    final firstRow = look['firstRow']! && row == 0;
+    final lastRow = look['lastRow']! && rowEnd >= rows;
+    final firstColumn = look['firstColumn']! && column == 0;
+    final lastColumn = look['lastColumn']! && columnEnd >= columns;
+    apply('wholeTable');
+    // MS-OI29500: rows, columns, first/last columns, first/last rows, corners.
+    // Header/footer rows and first/last columns are excluded from band counts.
+    void band(String axis, int index, bool excluded, Object? rawSize) {
+      final size = rawSize is num ? rawSize.toInt() : 1;
+      if (!excluded && index >= 0 && size > 0) {
+        apply('band${(index ~/ size) % 2 + 1}$axis');
+      }
+    }
+
+    if (!look['noHBand']!) {
+      band('Horz', row - (look['firstRow']! ? 1 : 0), firstRow || lastRow,
+          data['rowBandSize']);
+    }
+    if (!look['noVBand']!) {
+      band('Vert', column - (look['firstColumn']! ? 1 : 0),
+          firstColumn || lastColumn, data['columnBandSize']);
+    }
+    if (firstColumn) apply('firstCol');
+    if (lastColumn) apply('lastCol');
+    if (firstRow) apply('firstRow');
+    if (lastRow) apply('lastRow');
+    if (firstRow && firstColumn) apply('nwCell');
+    if (firstRow && lastColumn) apply('neCell');
+    if (lastRow && firstColumn) apply('swCell');
+    if (lastRow && lastColumn) apply('seCell');
+    return result;
+  }
+}

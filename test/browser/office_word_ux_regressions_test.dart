@@ -20,6 +20,7 @@ import 'package:dart_quill/src/platform/platform.dart';
 import 'package:dart_quill/src/office/document/fonts/font_registry.dart';
 import 'package:test/test.dart';
 import 'package:web/web.dart' as web;
+import '../support/conditional_table_fixture.dart';
 import '../support/test_helpers.dart' show tocContentControlFixture, paragraphIndentOverrideFixture;
 
 /// Regressões descobertas usando a interface real em 02/12/2026.
@@ -551,6 +552,45 @@ void main() {
     final restored = nativeHost.querySelector('.dq-office-font-size')! as web.HTMLInputElement;
     expect(restored.getBoundingClientRect().width, greaterThan(0));
     expect(restored.value, '18');
+  });
+
+  test('estilo condicional de tabela repinta ao inserir linha e preserva DOCX', () async {
+    mount();
+    final codec = OfficeDocxCodec(schema: schema);
+    final bytes = conditionalTableFixture();
+    final snapshot = (await codec.importAsync(bytes)).snapshot;
+    editor.openDocument(PMNode.fromJSON(schema, snapshot.body),
+        sourceDocxBytes: bytes, sourceMap: snapshot.sourceMap);
+    List<String> colours() {
+      final cells = nativeHost.querySelectorAll('.dq-office-table-cell');
+      return [for (var i = 0; i < cells.length; i++)
+        web.window.getComputedStyle(cells.item(i)! as web.Element).backgroundColor];
+    }
+    final original = colours();
+    expect(original.take(3), ['rgb(244, 177, 131)', 'rgb(91, 155, 213)', 'rgb(91, 155, 213)']);
+    expect(original[4], 'rgb(217, 226, 243)');
+    expect(original[11], 'rgb(255, 255, 0)');
+    final doc = editor.state.doc;
+    final secondRowText = 1 + doc.firstChild!.firstChild!.nodeSize + 3;
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(doc, secondRowText)));
+    final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+    for (var i = 0; i < tabs.length; i++) {
+      final tab = tabs.item(i)! as web.HTMLElement;
+      if (tab.textContent == 'Tabela Layout') tab.click();
+    }
+    (nativeHost.querySelector('button[title="Inserir linha acima"]')! as web.HTMLElement).click();
+    expect(colours(), hasLength(18));
+    expect(colours()[4], 'rgb(217, 226, 243)');
+    expect(colours()[7], 'rgb(255, 255, 255)');
+    editor.runCommand('undo');
+    expect(colours(), original);
+    editor.runCommand('redo');
+    final after = colours();
+    final saved = await editor.exportDocxAsync();
+    final reopened = (await codec.importAsync(saved)).snapshot;
+    editor.openDocument(PMNode.fromJSON(schema, reopened.body),
+        sourceDocxBytes: saved, sourceMap: reopened.sourceMap);
+    expect(colours(), after);
   });
 
   test('sumário SDT importado projeta entradas e atualiza pelo diálogo', () async {

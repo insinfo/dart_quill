@@ -44,6 +44,7 @@ import 'ids.dart';
 import 'quill_codec.dart' show OfficeCompatibilityReport;
 import 'schema.dart';
 import 'style_catalog.dart';
+import 'table_style.dart';
 import 'sha256.dart';
 import 'snapshot.dart';
 import 'text_box_drawing.dart';
@@ -4551,9 +4552,43 @@ class OfficeDocxCodec {
     return result;
   }
 
+  Map<String, dynamic>? _tableStylePresentation(WpTable table) {
+    final styles = _styles;
+    if (styles == null) return null;
+    final chain = styles.chainOf(table.properties?.styleId ??
+        styles.defaultOf('table')?.id).where((style) => style.type == 'table');
+    if (chain.isEmpty) return null;
+    var tableProperties = <String, dynamic>{};
+    var cellProperties = <String, dynamic>{};
+    final regions = <String, dynamic>{};
+    int? rowBandSize;
+    int? columnBandSize;
+    for (final style in chain) {
+      tableProperties = mergeTableStyleProperties(
+          tableProperties, _tablePropertiesToJson(style.tableProperties));
+      cellProperties = mergeTableStyleProperties(
+          cellProperties, _tableCellPropertiesToJson(style.cellProperties));
+      for (final region in style.conditionalCells.entries) {
+        regions[region.key] = mergeTableStyleProperties(
+            regions[region.key] as Map?, _tableCellPropertiesToJson(region.value));
+      }
+      rowBandSize = style.rowBandSize ?? rowBandSize;
+      columnBandSize = style.columnBandSize ?? columnBandSize;
+    }
+    return {
+      'table': tableProperties,
+      'cell': cellProperties,
+      'regions': regions,
+      if (rowBandSize != null) 'rowBandSize': rowBandSize,
+      if (columnBandSize != null) 'columnBandSize': columnBandSize,
+    };
+  }
+
   PMNode _tableFromRows(WpTable table, List<PMNode> rows, String nodeId) {
+    final stylePresentation = _tableStylePresentation(table);
     final tableWord = <String, dynamic>{
       ...?_tablePropertiesToJson(table.properties),
+      if (stylePresentation != null) 'stylePresentation': stylePresentation,
       if (table.childOrder.isNotEmpty)
         'childOrder': _tableChildOrderToJson(table.childOrder),
     };

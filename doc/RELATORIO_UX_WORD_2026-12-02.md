@@ -2874,6 +2874,40 @@ A nova regressão falhou antes da correção (/tmp/dq96_before.log) e passou dep
 
 **836 testes passaram: 619 VM de interface, view e estado, mais 217 Chrome.** Análise estática de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq96_units.log`, `/tmp/dq96_browser.log` e `/tmp/dq96_analyze.log`.
 
+## Rodada 97 — estilos condicionais importados de tabelas
+
+### UX-209 — o editor ignorava o sombreamento do estilo de tabela
+
+Reproduzido com o mesmo DOCX no Word para macOS e no editor. A amostra contém cinco linhas, três colunas, um estilo baseado em outro, cabeçalho azul, primeira coluna verde, canto superior esquerdo laranja e faixas horizontais alternadas. Uma célula tem amarelo aplicado diretamente. Antes, somente o amarelo aparecia no editor; os valores de `tblStylePr` nem eram lidos.
+
+A correção separa a apresentação herdada das propriedades diretas da tabela e das células. O importador preserva as definições de `styles.xml` e armazena os dados necessários ao layout. O compositor resolve as regiões sobre a grade atual: inserir uma linha recalcula as faixas, sem congelar a cor da linha importada. A resolução respeita `basedOn`, opções `tblLook`, tamanhos de faixa, primeiras/últimas linhas e colunas, cantos e formatação direta. Bordas e margens são herdadas por lado; um lado ausente não apaga os outros. Bordas condicionais também participam da altura externa das linhas.
+
+As regras de precedência e ativação foram conferidas na documentação da Microsoft: [ordem das regiões condicionais](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/2ac331d4-cf1e-4fa0-8bca-6da74411e284), [opções de tblLook](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablelook?view=openxml-3.0.1) e [requisitos para os cantos](https://learn.microsoft.com/el-gr/openspecs/office_standards/ms-oi29500/14452bbe-be4d-4dbb-90e6-3d23ae9361bc). A comparação visual desta rodada cobre a amostra RGB descrita acima; não equivale à certificação de todos os estilos do Word.
+
+### Evidências e experiência real
+
+- [Amostra no Word](screenshots/ux-2026-12-02/word-estilo-tabela-condicional.png).
+- [Editor antes: cores do estilo ausentes](screenshots/ux-2026-12-02/estilo-tabela-condicional-antes.png).
+- [Editor depois: cabeçalho, coluna, canto e faixas](screenshots/ux-2026-12-02/estilo-tabela-condicional-depois.png).
+- [Inserir linha acima recalcula o sombreamento](screenshots/ux-2026-12-02/estilo-tabela-inserir-linha.png).
+- [DOCX exportado reaberto no Word](screenshots/ux-2026-12-02/word-estilo-tabela-exportado.png).
+
+No navegador, importei a amostra, acrescentei “— editado” ao texto, inseri uma linha pela faixa, desfiz a inserção e exportei o DOCX. O Word reabriu o resultado com cinco linhas, o texto alterado e as mesmas cores. As janelas de amostra e abas de teste foram fechadas; o documento original aberto no Word não foi editado.
+
+### Validação
+
+O teste inicial falhou mostrando fundos nulos em vez das cores do estilo (`/tmp/dq97_before.log`). Seis regressões VM cobrem a cascata, faixas de tamanho dois e zero, opções explícitas sobre a máscara, cantos, células com extensão de coluna, bordas, transparência direta, inserção de linha, PDF e salvamento síncrono/assíncrono. Os três caminhos de salvamento mantêm `styles.xml` byte a byte e não acrescentam sombreamento direto às células herdadas. Salvar sem editar continua devolvendo os bytes originais.
+
+Uma regressão Chrome verifica as cores computadas do DOM, inserção pela faixa, desfazer/refazer e reabertura do arquivo salvo. **1.265 testes passaram: 1.047 VM de layout, codec e interface; 217 Chrome existentes e a nova regressão Chrome.** Logs: `/tmp/dq97_units.log`, `/tmp/dq97_browser.log`, `/tmp/dq97_chrome_focused.log`. Análise estática de `lib`, `test` e `example/office_editor` sem problemas (`/tmp/dq97_analyze.log`).
+
+A execução ampla também revelou uma fragilidade do teste de numeração: ele confundia o arquivo temporário `~$...docx` do Word com um segundo documento do corpus. O filtro agora ignora arquivos de bloqueio, mantendo a validação do documento real.
+
+### Pendências de estilos de tabela
+
+Esta rodada não adiciona a galeria nem as seis opções visuais da faixa. Ainda faltam a cascata de `pPr`/`rPr` dos estilos de tabela, cores de tema com tint/shade, padrões de sombreamento e condições explícitas `cnfStyle`. A apresentação de bordas, margens, alinhamento vertical e direção de célula passa pelo resolvedor, mas a inspeção manual desta rodada se concentrou nas cores e no fluxo de edição/exportação.
+
+Também precisa ser revisto o comando “Sem cor” sobre estilos herdados: o código atual remove a formatação direta e, portanto, revela a cor herdada. É necessário comparar esse comando com o Word e definir a substituição explícita apropriada. A galeria não deve ser declarada concluída enquanto os efeitos de texto e esses controles continuarem pendentes.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
