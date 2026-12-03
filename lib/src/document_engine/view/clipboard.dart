@@ -401,6 +401,13 @@ class OfficeClipboard {
   PMNode? _parseTable(h.Element table, Schema schema, List<Mark> marks,
       String? inheritedAlign) {
     if (schema.nodes['table'] == null) return null;
+    final preferredPoints = _htmlPoints(
+        _declarations(table.attributes['style'])['width'] ??
+            table.attributes['width'] ??
+            '');
+    final preferred =
+        preferredPoints == null ? null : (preferredPoints * 20).round();
+    final cellWidths = <({int column, int span, int width})>[];
     final sourceRows = <h.Element>[];
     final rowGroupEnds = <int>[];
     for (final child in table.children) {
@@ -454,6 +461,20 @@ class OfficeClipboard {
           blocks.add(schema
               .node('paragraph', {'align': _alignmentFor(cell, rowAlign)}));
         final css = _declarations(cell.attributes['style']);
+        final rawWidth = css['width'] ?? cell.attributes['width'] ?? '';
+        final percent = rawWidth.trim().endsWith('%')
+            ? double.tryParse(rawWidth.trim().replaceAll('%', ''))
+            : null;
+        final points = _htmlPoints(rawWidth);
+        final width = points != null
+            ? (points * 20).round()
+            : percent != null && percent.isFinite && percent > 0 && preferred != null &&
+                    (preferred * percent / 100).isFinite
+                ? (preferred * percent / 100).round()
+                : null;
+        if (width != null && width > 0) {
+          cellWidths.add((column: column, span: columns, width: width));
+        }
         final background =
             _color(css['background-color'] ?? cell.attributes['bgcolor']);
         final align = css['vertical-align'] ?? cell.attributes['valign'];
@@ -500,29 +521,68 @@ class OfficeClipboard {
             List.filled(_span(column.attributes['span']), (pt * 20).round()));
       }
     }
-    // The layout model stores absolute column widths. A preferred table
-    // width without a grid is distributed evenly until explicit column sizes
-    // are supplied; intrinsic content-based auto-fit remains a layout concern.
-    if (widths.isEmpty && validWidths) {
-      final preferred = _htmlPoints(
-          _declarations(table.attributes['style'])['width'] ??
-              table.attributes['width'] ??
-              '');
-      if (preferred != null) {
-        var count = 0;
-        for (final row in rows) {
-          var n = 0;
-          for (final cell in row.children)
-            n += _span(_properties(cell, 'cell')['colspan']);
-          if (n > count) count = n;
-        }
-        if (count > 0) {
-          final total = (preferred * 20).round();
-          for (var c = 0; c < count; c++) {
-            widths.add(((c + 1) * total / count).round() -
-                (c * total / count).round());
+    var count = 0;
+    for (final row in rows) {
+      var n = 0;
+      for (final cell in row.children) {
+        n += _span(_properties(cell, 'cell')['colspan']);
+      }
+      if (n > count) count = n;
+    }
+    // A cell width is also a column constraint. Do not let the preferred table
+    // width erase asymmetric td/th widths, or read widths from nested rows.
+    if (count > 0) {
+      final grid = List<int?>.filled(count, null);
+      if (validWidths) {
+        for (var i = 0; i < widths.length && i < count; i++)
+          grid[i] = widths[i];
+      }
+      // Explicit col/colgroup widths take precedence over cell hints.
+      final declared = validWidths ? widths.length : 0;
+      for (final constraint in cellWidths.where((c) => c.span == 1)) {
+        final c = constraint.column;
+        if (c >= count || c < declared) continue;
+        if (grid[c] == null || constraint.width > grid[c]!)
+          grid[c] = constraint.width;
+      }
+      for (final constraint in cellWidths.where((c) => c.span > 1)) {
+        final missing = <int>[];
+        var used = 0;
+        for (var c = constraint.column;
+            c < constraint.column + constraint.span && c < count;
+            c++) {
+          if (grid[c] == null) {
+            missing.add(c);
+          } else {
+            used += grid[c]!;
           }
         }
+        final remaining = constraint.width - used;
+        if (remaining < missing.length || missing.isEmpty) continue;
+        for (var i = 0; i < missing.length; i++) {
+          grid[missing[i]] = ((i + 1) * remaining / missing.length).round() -
+              (i * remaining / missing.length).round();
+        }
+      }
+      final missing = [
+        for (var c = 0; c < count; c++)
+          if (grid[c] == null) c
+      ];
+      if (preferred != null && missing.isNotEmpty) {
+        final used = grid.fold<int>(0, (sum, width) => sum + (width ?? 0));
+        final remaining = preferred - used;
+        if (remaining >= missing.length) {
+          for (var i = 0; i < missing.length; i++) {
+            grid[missing[i]] = ((i + 1) * remaining / missing.length).round() -
+                (i * remaining / missing.length).round();
+          }
+        }
+      }
+      if (grid.every((width) => width != null && width > 0)) {
+        widths
+          ..clear()
+          ..addAll(grid.cast<int>());
+        validWidths = true;
       }
     }
     return schema.node(

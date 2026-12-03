@@ -58,6 +58,33 @@ List<TableFragment> officeTableFragments(PageGraph graph, int tablePos) => [
           if (entry.table.docFrom == tablePos) entry.table,
     ];
 
+/// Width available to this table: the enclosing cell content area, or the
+/// page column for a top-level table. Uses the actual section's projection.
+int? officeTableAvailableWidth(PageGraph graph, int tablePos) {
+  int? find(Iterable<PageFragment> fragments, int available) {
+    for (final fragment in fragments) {
+      if (fragment is! TableFragment) continue;
+      if (fragment.docFrom == tablePos) return available;
+      for (final row in fragment.rows) {
+        if (row.isRepeatedHeader) continue;
+        for (final cell in row.cells) {
+          if (cell.isMergeContinuation) continue;
+          final result = find(cell.tables,
+              cell.widthTwips - cell.marginLeftTwips - cell.marginRightTwips);
+          if (result != null) return result;
+        }
+      }
+    }
+    return null;
+  }
+
+  for (final page in graph.pages) {
+    final width = find(page.fragments, page.setup.columnWidthTwips);
+    if (width != null) return width;
+  }
+  return null;
+}
+
 /// A caixa composta da célula cujo NÓ começa em [cellPos].
 TableCellBox? officeTableCellBox(PageGraph graph, int cellPos) {
   for (final page in graph.pages) {

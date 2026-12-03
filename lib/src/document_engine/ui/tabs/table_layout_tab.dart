@@ -175,7 +175,8 @@ List<DomElement> buildTableLayoutTab(RibbonContext ctx) {
 List<OfficeMenuEntry> _autoFitEntries(OfficeWordController c) => [
       OfficeMenuEntry(
         label: 'AutoAjuste à Janela',
-        description: 'Estica a tabela até a margem, mantendo a proporção '
+        description:
+            'Ajusta a tabela à largura disponível, mantendo a proporção '
             'entre as colunas',
         onSelect: () => _autoFit(c, ops.OfficeTableAutoFit.window),
       ),
@@ -187,8 +188,7 @@ List<OfficeMenuEntry> _autoFitEntries(OfficeWordController c) => [
       ),
       const OfficeMenuEntry(
         label: 'AutoAjuste ao Conteúdo',
-        description: 'O compositor nunca mede o conteúdo para decidir a '
-            'largura das colunas',
+        description: 'Adapta a largura das colunas ao conteúdo',
         enabled: false,
       ),
     ];
@@ -228,13 +228,16 @@ void _autoFit(OfficeWordController c, ops.OfficeTableAutoFit mode) {
   final state = c.activeView.state;
   final map = OfficeTableMap.at(state.doc, state.selection.from);
   if (map == null) return;
+  final available =
+      officeTableAvailableWidth(c.activeView.pageGraph, map.tablePos);
+  if (available == null || available <= 0) return;
   ops.setTableAutoFit(
     state,
     c.dispatch,
     mode: mode,
-    currentWidths: officeTableColumnWidths(c.view.pageGraph, map.tablePos,
+    currentWidths: officeTableColumnWidths(c.activeView.pageGraph, map.tablePos,
         columns: map.columns),
-    availableTwips: c.pageSetup.contentWidthTwips,
+    availableTwips: available,
   );
 }
 
@@ -322,7 +325,7 @@ DomElement _columnWidthSpinner(RibbonContext ctx) {
         columnIndex: current.column,
         widthTwips: twips,
         projectedWidths: officeTableColumnWidths(
-            c.view.pageGraph, current.map.tablePos,
+            c.activeView.pageGraph, current.map.tablePos,
             columns: current.map.columns),
       );
     },
@@ -330,7 +333,7 @@ DomElement _columnWidthSpinner(RibbonContext ctx) {
       final current = target();
       if (current == null) return null;
       final widths = officeTableColumnWidths(
-          c.view.pageGraph, current.map.tablePos,
+          c.activeView.pageGraph, current.map.tablePos,
           columns: current.map.columns);
       return current.column < widths.length ? widths[current.column] : null;
     },
@@ -383,16 +386,18 @@ DomElement _cellSizeSpinner(
 
 /// Distribui as colunas preservando a largura da tabela.
 ///
-/// A área útil da página é o fallback de [ops.distributeTableColumns] para
-/// tabelas sem `w:tblGrid` — o chrome conhece a geometria da seção, a função
-/// pura não.
+/// A projeção fornece a largura efetiva, inclusive em tabelas aninhadas e
+/// regiões de cabeçalho/rodapé.
 void _distributeColumns(OfficeWordController c) {
-  final setup = c.pageSetup;
+  final state = c.activeView.state;
+  final map = OfficeTableMap.at(state.doc, state.selection.from);
+  if (map == null) return;
   ops.distributeTableColumns(
-    c.activeView.state,
+    state,
     c.dispatch,
-    totalWidthTwips:
-        setup.widthTwips - setup.marginLeftTwips - setup.marginRightTwips,
+    projectedWidths: officeTableColumnWidths(
+        c.activeView.pageGraph, map.tablePos,
+        columns: map.columns),
   );
 }
 
@@ -415,7 +420,7 @@ void _distributeRows(OfficeWordController c) {
   var total = 0;
   var measured = 0;
   for (final element
-      in c.view.host.querySelectorAll('.$officeCssPrefix-table-row')) {
+      in c.activeView.host.querySelectorAll('.$officeCssPrefix-table-row')) {
     // A cópia de um cabeçalho repetido projeta a MESMA linha de novo; contá-la
     // dobraria a altura dela na média.
     if (element.getAttribute('data-repeated-header') == 'true') continue;

@@ -45,7 +45,7 @@ void openTablePropertiesDialog(
   if (scope == null) return;
   final map = scope.map;
   final cell = scope.cells.first;
-  final graph = controller.view.pageGraph;
+  final graph = controller.activeView.pageGraph;
   final box = officeTableCellBox(graph, cell.pos);
 
   final columnWidths =

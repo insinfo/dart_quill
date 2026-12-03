@@ -62,6 +62,8 @@ void main() {
     expect(doc.resolve(textPos).parent.textContent, 'One');
     expect(
         graph.positionMap.entries.any((e) => e.docPosStart == textPos), isTrue);
+    expect(officeTableAvailableWidth(graph, inner.docFrom),
+        cell.widthTwips - cell.marginLeftTwips - cell.marginRightTwips);
     expect(officeTableFragmentAt(graph, textPos), same(inner));
     expect(officeTableCellBox(graph, inner.rows.first.cells.first.docFrom),
         same(inner.rows.first.cells.first));
@@ -88,6 +90,13 @@ void main() {
     cached.compose(doc);
     expect(cached.compose(doc).pages.single.fragments.single is TableFragment,
         isTrue);
+  });
+
+  test('top-level table available width respects page columns', () {
+    const setup = PageSetupTwips(columnCount: 2, columnSpacingTwips: 500);
+    final graph = LayoutComposer(setup: setup).compose(doc);
+    expect(officeTableAvailableWidth(graph, 0), setup.columnWidthTwips);
+    expect(officeTableAvailableWidth(graph, 100000), isNull);
   });
 
   test('pagination moves nested row intact and maps inner text to its page',

@@ -260,6 +260,27 @@ void main() {
     });
   });
 
+  test('distributing columns stores projected width rather than oversized grid',
+      () {
+    final doc = tableDoc(tableAttrs: {
+      'colWidths': [10000, 20000, 10000]
+    });
+    final graph = composeOf(doc);
+    final pos = tablePositionOf(doc);
+    final before = officeTableColumnWidths(graph, pos, columns: 3);
+    final total = before.fold<int>(0, (sum, width) => sum + width);
+    final after = run(
+        caretIn(doc, 0, 0),
+        (state, dispatch) => ops.distributeTableColumns(state, dispatch,
+            projectedWidths: before));
+    final declared =
+        (after.doc.nodeAt(pos)!.attrs['colWidths'] as List).cast<int>();
+    expect(declared.fold<int>(0, (sum, width) => sum + width), total);
+    expect(declared.last - declared.first, inInclusiveRange(0, 2));
+    expect(officeTableColumnWidths(composeOf(after.doc), pos, columns: 3),
+        declared);
+  });
+
   group('AutoAjuste', () {
     test('à janela estica a tabela até a margem, mantendo a proporção', () {
       const setup = PageSetupTwips();

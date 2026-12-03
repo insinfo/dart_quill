@@ -186,6 +186,40 @@ void main() {
       expect(table.child(0).child(0).firstChild!.attrs['align'], isNull);
     });
 
+    test('cell widths preserve asymmetric and nested table grids', () {
+      final slice = parse('<table style="width:500px"><tr>'
+          '<td style="width:180px">Outside</td><td style="width:320px">'
+          '<table style="width:240px"><tr><td width="80">A</td>'
+          '<td width="160">B</td></tr></table></td></tr></table>');
+      final outer = slice.content.firstChild!;
+      expect(outer.attrs['colWidths'], [2700, 4800]);
+      expect(outer.child(0).child(1).child(0).attrs['colWidths'], [1200, 2400]);
+      expect(parse(external(slice)).content.eq(slice.content), isTrue);
+      final absolute = parse('<table><tr><td width="100">A</td>'
+          '<td style="width:120pt">B</td></tr></table>');
+      expect(absolute.content.firstChild!.attrs['colWidths'], [1500, 2400]);
+    });
+
+    test('percentage and merged cell widths use the correct grid slots', () {
+      final percent = parse('<table width="400"><tr><td width="25%">A</td>'
+          '<td>B</td></tr></table>');
+      expect(percent.content.firstChild!.attrs['colWidths'], [1500, 4500]);
+      final invalid = parse('<table width="400"><tr><td width="NaN%">A</td>'
+          '<td width="Infinity%">B</td></tr></table>');
+      expect(invalid.content.firstChild!.attrs['colWidths'], [3000, 3000]);
+      final merged = parse('<table width="400"><tr><td rowspan="2" width="100">A</td>'
+          '<td colspan="2" width="300">B</td></tr><tr>'
+          '<td width="100">C</td><td width="200">D</td></tr></table>');
+      expect(merged.content.firstChild!.attrs['colWidths'], [1500, 1500, 3000]);
+    });
+
+    test('colgroup widths override conflicting cell width hints', () {
+      final slice = parse('<table width="400"><colgroup><col width="100">'
+          '<col width="300"></colgroup><tr><td width="200">A</td>'
+          '<td width="200">B</td></tr></table>');
+      expect(slice.content.firstChild!.attrs['colWidths'], [1500, 4500]);
+    });
+
     test('largura total absoluta e colunas em twips são preservadas', () {
       final slice = parse('<table style="width:12.7cm"><tr><td>A</td><td>B</td></tr></table>');
       expect(slice.content.firstChild!.attrs['colWidths'], [3600, 3600]);

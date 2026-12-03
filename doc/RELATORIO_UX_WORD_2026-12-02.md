@@ -2090,6 +2090,37 @@ A linha externa que contém tabela interna é mantida inteira na paginação, ev
 
 O documento temporário `Documento2` do Word foi descartado; `Documento1 - Recuperado` permaneceu intacto. A aba isolada de teste do navegador foi encerrada.
 
+## Rodada 70 — larguras no contexto da tabela e colagem assimétrica (03/12/2026)
+
+### UX-171 — AutoAjuste usava a página em vez da célula externa
+
+No Word para macOS, colei uma tabela externa de 500 px, com colunas de 180/320 px, e uma tabela interna de 240 px. O controle de coluna da régua alterou a largura interna; em seguida, **AutoAjuste de Janela** expandiu a tabela interna até a célula externa, preservando a tabela externa. A tentativa inicial de arrasto pelo desktop retornou erro de acessibilidade, sem mudança de estado; a comparação de largura foi feita pelo valor acessível do próprio marcador, e não é apresentada como verificação do gesto de arrastar.
+
+O editor agora consulta a área disponível no `PageGraph`: conteúdo da célula externa para tabelas aninhadas, largura da coluna da seção para tabelas do corpo. Não utiliza mais indiscriminadamente a largura útil da página. No navegador, a tabela interna passou de 240 para 312 px, dentro de uma célula de 320 px com 4 px de margem em cada lado. As colunas externas permaneceram em 180/320 px. Cmd+Z restaurou 240 px; Cmd+Shift+Z reaplicou 312 px.
+
+![AutoAjuste no Word](screenshots/ux-2026-12-02/word-autoajuste-tabela-interna.png)
+![AutoAjuste contextual no editor](screenshots/ux-2026-12-02/autoajuste-tabela-interna.png)
+
+### UX-172 — controles do cabeçalho consultavam medidas do corpo
+
+AutoAjuste, spinner de largura, Propriedades da Tabela e distribuição de linhas consultam agora a projeção da região ativa. Os testes Chrome repetem o cenário no corpo e no cabeçalho: largura inicial de 800 twips, AutoAjuste de duas colunas para 1.293/2.587 twips dentro de uma célula de 4.000 twips, distribuição para 1.940/1.940 e preservação da tabela externa. No cenário de cabeçalho, o corpo não muda. A exportação DOCX contém as medidas da região correspondente.
+
+**Distribuir colunas** também usa a largura efetivamente projetada. Isso evita gravar de volta uma grade maior que a célula externa quando o compositor a havia reduzido para caber. Uma regressão parte de uma grade declarada de 40.000 twips, confirma a largura projetada e verifica que distribuir grava exatamente esse total visível, sem redimensionar a tabela.
+
+### UX-173 — colagem ignorava larguras declaradas em td/th
+
+O HTML da comparação expôs outro defeito: apesar de declarar 180 e 320 px nas células, a tabela externa era colada com duas colunas de 250 px. O importador usava apenas `colgroup` ou dividia a largura total igualmente.
+
+A importação agora considera larguras absolutas de células, percentuais quando há largura absoluta da tabela, células mescladas e posições ocupadas por `rowspan`. Medidas explícitas de `col`/`colgroup` têm precedência. O teste visual confirmou 180/320 px na tabela externa e 120/120 px na interna, antes do AutoAjuste. Testes adicionais verificam 80/160 px aninhados, unidades em pontos, preenchimento da coluna sem largura com a sobra, `colspan`/`rowspan`, precedência de `colgroup` e cópia HTML de ida e volta.
+
+### Validação e limites
+
+**1.106 testes distintos passaram: 937 VM e 169 Chrome.** A suíte ampla executou 936 testes VM; a regressão adicional de distribuição foi validada na suíte de propriedades (21 testes). Análise estática sem problemas. Logs: `/tmp/dq70_tables.log`, `/tmp/dq70_properties.log`, `/tmp/dq70_focus.log`, `/tmp/dq70_units.log`, `/tmp/dq70_browser.log` e `/tmp/dq70_analyze.log`.
+
+Permanecem pendentes AutoAjuste **ao Conteúdo**, a atualização automática de larguras proporcionais após mudanças de página/célula e a negociação de largura mínima entre tabelas aninhadas. Na referência, ampliar a coluna interna além do espaço disponível fez o Word redistribuir também as colunas externas; o editor ainda reduz a grade interna para caber. Essa diferença não foi resolvida nesta rodada. Percentuais sem uma largura absoluta de referência, grades incompletas sem largura total e restrições conflitantes de HTML não estão cobertos como equivalência completa com o algoritmo do Word. A paginação de tabelas aninhadas longas continua pendente conforme a rodada 69.
+
+O documento temporário `Documento3` do Word foi descartado; o documento recuperado original permaneceu intacto. A aba isolada do navegador foi encerrada.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

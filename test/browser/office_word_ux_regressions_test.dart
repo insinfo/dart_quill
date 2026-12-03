@@ -695,6 +695,72 @@ void main() {
     expect(editor.state.doc.toJSON(), before);
   });
 
+  for (final inHeader in [false, true]) {
+    test('table measurements use containing cell in ${inHeader ? 'header' : 'body'}', () {
+      mount(paragraphs: 1);
+      PMNode p(String text) => schema.node('paragraph', null, Fragment.from([schema.text(text)]));
+      PMNode cell(List<PMNode> children) => schema.node('tableCell', null, Fragment.from(children));
+      final inner = schema.node('table', {'colWidths': [800, 1600]}, Fragment.from([
+        schema.node('tableRow', null, Fragment.from([cell([p('Inner')]), cell([p('Other')])]))
+      ]));
+      final doc = schema.node('doc', null, Fragment.from([
+        schema.node('table', {'colWidths': [3000, 4000]}, Fragment.from([
+          schema.node('tableRow', null, Fragment.from([cell([p('Outside')]), cell([inner])]))
+        ])), schema.node('paragraph')
+      ]));
+      final body = editor.state.doc;
+      if (inHeader) {
+        editor.headerFooter.enter(header: true, pageIndex: 0);
+        final view = editor.activeView;
+        view.dispatch(view.state.tr..replaceWith(0, view.state.doc.content.size, doc.content));
+      } else {
+        editor.openDocument(doc);
+      }
+      final view = editor.activeView;
+      var pos = 0;
+      var tablePos = 0;
+      view.state.doc.descendants((node, at, parent, index) {
+        if (node.type.name == 'table' && node.textContent == 'InnerOther') tablePos = at;
+        if (node.isText && node.text == 'Inner') pos = at;
+        return true;
+      });
+      view.dispatch(view.state.tr..setSelection(TextSelection.create(view.state.doc, pos)));
+      view.focus();
+      void clickTitle(String title) => (nativeHost.querySelector('[title="$title"]')! as web.HTMLElement).click();
+      final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+      for (var i = 0; i < tabs.length; i++) {
+        final tab = tabs.item(i)! as web.HTMLElement;
+        if (tab.textContent == 'Tabela Layout') tab.click();
+      }
+      final width = nativeHost.querySelector('input[title="Largura da coluna (cm)"]')! as web.HTMLInputElement;
+      expect(double.parse(width.value), closeTo(800 / 567, 0.01));
+      clickTitle('Propriedades da Tabela');
+      expect(double.parse(field('columnWidth').value), closeTo(800 / 567, 0.01));
+      key('Escape');
+      clickTitle('AutoAjuste');
+      final labels = nativeHost.querySelectorAll('.dq-office-menu-label');
+      for (var i = 0; i < labels.length; i++) {
+        final label = labels.item(i)! as web.HTMLElement;
+        if (label.textContent == 'AutoAjuste à Janela') {
+          (label.parentElement!.parentElement! as web.HTMLElement).click();
+          break;
+        }
+      }
+      List<int> widths() => (view.state.doc.nodeAt(tablePos)!.attrs['colWidths'] as List).cast<int>();
+      expect(widths(), [1293, 2587]);
+      expect(view.state.doc.child(0).attrs['colWidths'], [3000, 4000]);
+      clickTitle('Distribuir colunas uniformemente');
+      expect(widths(), [1940, 1940]);
+      if (inHeader) expect(editor.state.doc.eq(body), isTrue);
+      final saved = view.state.doc;
+      final codec = OfficeDocxCodec(schema: schema);
+      final loaded = codec.import(editor.exportDocx()).snapshot;
+      final savedJson = inHeader ? jsonEncode(loaded.headers) : jsonEncode(loaded.body);
+      expect(savedJson, contains('1940'));
+      expect(saved.textContent, contains('InnerOther'));
+    });
+  }
+
   test('nested tables render, navigate and retain content in DOCX', () {
     mount(paragraphs: 1);
     editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));

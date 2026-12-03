@@ -1080,15 +1080,14 @@ List<int> tableRowPositions(OfficeTableMap map) {
 
 /// Iguala a largura das colunas da tabela da seleção.
 ///
-/// A largura total preservada é a DECLARADA (`colWidths`, o `w:tblGrid`)
-/// quando ela existe — distribuir não pode mudar o tamanho da tabela. Só
-/// quando a tabela não declara grade nenhuma é que [totalWidthTwips] entra:
-/// aí a largura real vem da área útil da página, que o chrome conhece e uma
-/// função pura sobre o documento não teria como adivinhar.
+/// [projectedWidths] preserva o tamanho visível mesmo quando a grade declarada
+/// excede a célula externa. Sem projeção, usa a grade declarada ou, se ela
+/// estiver incompleta, [totalWidthTwips].
 bool distributeTableColumns(
   EditorState state,
   void Function(Transaction) dispatch, {
   int? totalWidthTwips,
+  List<int> projectedWidths = const [],
 }) {
   final map = OfficeTableMap.at(state.doc, state.selection.from);
   if (map == null || map.columns == 0) return false;
@@ -1101,9 +1100,13 @@ bool distributeTableColumns(
       if (width != null && width > 0) declared.add(width);
     }
   }
-  final total = declared.length >= map.columns
-      ? declared.take(map.columns).fold<int>(0, (sum, w) => sum + w)
-      : (totalWidthTwips ?? 0);
+  final hasProjection = projectedWidths.length == map.columns &&
+      projectedWidths.every((width) => width > 0);
+  final total = hasProjection
+      ? projectedWidths.fold<int>(0, (sum, width) => sum + width)
+      : declared.length >= map.columns
+          ? declared.take(map.columns).fold<int>(0, (sum, w) => sum + w)
+          : (totalWidthTwips ?? 0);
   if (total <= 0) return false;
 
   final each = total ~/ map.columns;
