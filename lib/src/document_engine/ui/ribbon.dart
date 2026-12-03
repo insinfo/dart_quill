@@ -583,7 +583,8 @@ class OfficeRibbon {
     body.classes.remove('dq-office-ribbon-font-compact');
     DomElement? gallery;
     for (final group in _groups) {
-      group.classes.remove('dq-office-ribbon-group-collapsed');
+      group.classes.toggle('dq-office-ribbon-group-collapsed',
+          _singleLine && group.getAttribute('data-single-line-collapse') == 'true');
       if (group.getAttribute('data-group-label') == 'Estilos') {
         gallery = group;
         // Cartão 92 + navegação 20 + gap 2 + padding/borda 19.

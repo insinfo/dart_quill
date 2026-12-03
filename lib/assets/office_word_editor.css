@@ -2236,9 +2236,9 @@ button.dq-office-zoom-label { border: 0; background: transparent; font: inherit;
 .dq-office-ribbon-single-line .dq-office-stylegallery-more { height: 27px; }
 .dq-office-ribbon-single-line .dq-office-ribbon-paddle { top: 5px; bottom: 5px; }
 .dq-office-ribbon-single-line .dq-office-ribbon-group-collapsed > .dq-office-ribbon-rows { display: none; }
-.dq-office-ribbon-single-line .dq-office-ribbon-group-collapsed { width: 90px; }
-.dq-office-ribbon-single-line .dq-office-ribbon-group-trigger { height: 29px; }
-.dq-office-ribbon-single-line .dq-office-ribbon-group-trigger .dq-office-btn-text { display: inline; }
+.dq-office-ribbon-single-line .dq-office-ribbon-group-collapsed { width: auto; min-width: 90px; }
+.dq-office-ribbon-single-line .dq-office-ribbon-group-trigger { height: 29px; width: max-content; }
+.dq-office-ribbon-single-line .dq-office-ribbon-group-trigger .dq-office-btn-text { display: inline; white-space: nowrap; }
 .dq-office-ribbon-more-panel { display: flex; align-items: center; gap: 3px; padding: 6px; }
 .dq-office-ribbon-group-panel .dq-office-ribbon-rows { display: flex; flex-direction: column; }
 .dq-office-ribbon-group-panel .dq-office-ribbon-row { flex-wrap: wrap; max-width: 100%; }

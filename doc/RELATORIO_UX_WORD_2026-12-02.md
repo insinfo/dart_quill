@@ -2776,6 +2776,34 @@ A regressão de direção de texto foi ampliada para medir os ícones efetivamen
 
 A aparência ainda não é idêntica em cada pixel ao Word. Para uma seleção com direções diferentes, o editor usa ícones horizontais como apresentação neutra; esse caso ainda exige comparação específica com o Word. Permanecem as pendências de seleção, navegação, paginação e outros modos da faixa registradas nas rodadas anteriores.
 
+
+## Rodada 94 — alinhamento acessível na faixa de uma linha
+
+### UX-206 — a grade de alinhamento era recortada na faixa simplificada
+
+Ao selecionar uma tabela, ativar Faixa de uma linha e ampliar a janela para 2.000 pixels, o grupo Alinhamento deixava de ficar recolhido. Sua grade mantinha três fileiras e 72 pixels de altura dentro de uma faixa de 42 pixels, cortando os comandos superiores e inferiores. Em janelas menores, o recolhimento automático escondia esse defeito.
+
+![Antes: primeira e última fileiras cortadas](screenshots/ux-2026-12-02/alinhamento-linha-unica-antes.png)
+
+O grupo agora declara que precisa ser recolhido no modo de linha única, independentemente da largura da janela. O controle abre a mesma grade completa em um painel, preservando os nove comandos, Direção do Texto e Margens da Célula. Ao voltar à faixa clássica, os grupos retomam a expansão conforme o espaço disponível. A mudança segue o padrão de grupos expansíveis observado nas referências do Word Online fornecidas pelo usuário; esta rodada não certifica a composição exata da guia contextual de tabelas do Word Online.
+
+Também corrigi os rótulos dos grupos recolhidos nesse modo. A largura fixa fazia Tamanho da Célula ocupar três linhas em uma faixa de uma linha. Os controles agora medem a largura de seus nomes sem quebrá-los; quando o conjunto não cabe, as setas existentes permitem rolar a faixa.
+
+### Verificação na interface
+
+Criei uma tabela de duas linhas e duas colunas no documento de demonstração, ativei Tabela Layout e alternei para Faixa de uma linha. Em 2.000 pixels, o botão Alinhamento abriu os nove comandos sem recorte. Apliquei Inferior Direita, reduzi a janela para 600 pixels, rolei a faixa pela seta e reabri o grupo: o comando continuava marcado. Os rótulos permaneceram em uma linha. Ao terminar, restaurei a faixa clássica e o tamanho padrão da janela e fechei a aba de teste.
+
+![Depois: grade inteira no painel](screenshots/ux-2026-12-02/alinhamento-linha-unica-depois.png)
+![Painel acessível em 600 pixels](screenshots/ux-2026-12-02/alinhamento-linha-unica-600.png)
+
+### Regressão
+
+A nova regressão falhou antes da mudança (`/tmp/dq94_before.log`). Ela cobre 2.000, 1.200 e 600 pixels, retorno à janela larga, tamanho e limites dos nove botões no painel, rótulos em uma linha, Escape com retorno do foco, aplicação de alinhamento, preservação da seleção, desfazer e retorno à faixa clássica. Os três testes focados passaram (`/tmp/dq94_focused.log`).
+
+**793 testes passaram nesta rodada: 578 VM de interface e 215 Chrome.** Análise estática de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq94_units.log`, `/tmp/dq94_browser.log` e `/tmp/dq94_analyze.log`.
+
+As demais pendências deste relatório continuam abertas. Esta correção resolve o recorte e o acesso aos comandos neste grupo; não afirma paridade completa de todas as guias, tamanhos de janela ou recursos do Word.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

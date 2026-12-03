@@ -493,5 +493,8 @@ DomElement _cellAlignmentGroup(RibbonContext ctx) {
     openTablePropertiesDialog(c, initialGroup: officeCellTab);
   }, extraClass: 'dq-office-btn-labeled dq-office-btn-big',
       icon: 'cell-margins'));
-  return kit.group('Alinhamento', [kit.row([grid, extras])]);
+  final group = kit.group('Alinhamento', [kit.row([grid, extras])]);
+  // The spatial grid needs three rows even when the ribbon uses one line.
+  group.setAttribute('data-single-line-collapse', 'true');
+  return group;
 }

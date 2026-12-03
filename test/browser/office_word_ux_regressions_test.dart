@@ -373,6 +373,69 @@ void main() {
     expect(nativeHost.querySelector('[title="Cabeçalho"]')!.getBoundingClientRect().width, greaterThan(0));
   });
 
+  test('single line table alignment stays accessible at every width', () async {
+    mount(paragraphs: 1);
+    final doc = schema.node('doc', null, Fragment.from(schema.node('table',
+        {'colWidths': [3000]}, Fragment.from(schema.node('tableRow', null,
+            Fragment.from(schema.node('tableCell', null, Fragment.from(
+                schema.node('paragraph', null, Fragment.from(schema.text('Alfa')))))))))));
+    editor.openDocument(doc);
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(doc, 4)));
+    editor.view.focus();
+    final selection = editor.state.selection;
+    final tabs = nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+    for (var i = 0; i < tabs.length; i++) {
+      final tab = tabs.item(i)! as web.HTMLElement;
+      if (tab.textContent == 'Tabela Layout') tab.click();
+    }
+    ribbonOption('Faixa de uma linha');
+    for (final width in [2000, 1200, 600, 2000]) {
+      nativeHost.style.width = '${width}px';
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      final trigger = nativeHost.querySelector('[title="Expandir Alinhamento"]')! as web.HTMLElement;
+      expect(trigger.getBoundingClientRect().height, greaterThan(0),
+          reason: 'the 3 by 3 grid must not be clipped inside a single line');
+      final triggers = nativeHost.querySelectorAll('.dq-office-ribbon-group-trigger');
+      for (var i = 0; i < triggers.length; i++) {
+        final button = triggers.item(i)! as web.Element;
+        final box = button.getBoundingClientRect();
+        if (box.height == 0) continue;
+        final label = button.querySelector('.dq-office-btn-text')!.getBoundingClientRect();
+        expect(label.height, lessThanOrEqualTo(14), reason: 'group names stay on one line');
+        expect(label.left, greaterThanOrEqualTo(box.left));
+        expect(label.right, lessThanOrEqualTo(box.right));
+      }
+      trigger.click();
+      final panel = nativeHost.querySelector('.dq-office-ribbon-group-panel')!;
+      final bounds = panel.getBoundingClientRect();
+      final buttons = panel.querySelectorAll('.dq-office-cell-align-button');
+      expect(buttons.length, 9);
+      for (var i = 0; i < buttons.length; i++) {
+        final box = (buttons.item(i)! as web.Element).getBoundingClientRect();
+        expect(box.height, greaterThanOrEqualTo(24));
+        expect(box.top, greaterThanOrEqualTo(bounds.top));
+        expect(box.bottom, lessThanOrEqualTo(bounds.bottom));
+      }
+      expect(editor.state.selection.eq(selection), isTrue);
+      key('Escape');
+      expect(nativeHost.querySelector('.dq-office-ribbon-group-panel'), isNull);
+      expect(web.document.activeElement, trigger);
+      trigger.click();
+      (nativeHost.querySelector('[title="Alinhar à Parte Inferior Direita"]')! as web.HTMLElement).click();
+      expect(editor.state.doc.child(0).child(0).child(0).attrs['word']['vAlign'], 'bottom');
+      expect(editor.state.doc.child(0).child(0).child(0).child(0).attrs['align'], 'right');
+      expect(editor.state.selection.eq(selection), isTrue);
+      editor.runCommand('undo');
+      expect(editor.state.doc.eq(doc), isTrue);
+    }
+    ribbonOption('Faixa clássica');
+    final trigger = nativeHost.querySelector('[title="Expandir Alinhamento"]')!;
+    expect(trigger.getBoundingClientRect().height, 0);
+    expect(nativeHost.querySelector('.dq-office-cell-align-grid')!.getBoundingClientRect().height,
+        greaterThanOrEqualTo(72));
+    expect(editor.state.doc.eq(doc), isTrue);
+  });
+
   test('Table Layout collapses whole groups and alignment popup preserves editing', () async {
     mount(paragraphs: 1);
     final doc = schema.node('doc', null, Fragment.from(schema.node('table',
