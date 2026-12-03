@@ -1109,7 +1109,15 @@ class PageLayout {
 
 /// Mapeia posição do documento ↔ página (v1: granularidade de linha).
 class PositionMap {
-  PositionMap(this._entries);
+  // Page traversal is not document order when one cell continues on later
+  // pages while its neighbor finishes on the first page. Binary search needs
+  // document order, with continuation anchors winning ties.
+  PositionMap(List<PositionMapEntry> entries)
+      : _entries = List<PositionMapEntry>.of(entries)
+          ..sort((a, b) {
+            final order = a.docPosStart.compareTo(b.docPosStart);
+            return order != 0 ? order : a.pageIndex.compareTo(b.pageIndex);
+          });
 
   /// Entradas ordenadas por posição inicial.
   final List<PositionMapEntry> _entries;

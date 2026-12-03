@@ -37,18 +37,26 @@ Iterable<({TableFragment table, int left})> _tables(
 }
 
 TableFragment? officeTableFragmentAt(PageGraph graph, int docPos) {
-  TableFragment? found;
-  for (final page in graph.pages) {
-    for (final entry in _tables(page.fragments)) {
-      final fragment = entry.table;
-      if (docPos >= fragment.docFrom &&
-          docPos <= fragment.docTo &&
-          (found == null || fragment.docFrom > found.docFrom)) {
-        found = fragment;
+  TableFragment? find(Iterable<PageLayout> pages) {
+    TableFragment? found;
+    for (final page in pages) {
+      for (final entry in _tables(page.fragments)) {
+        final fragment = entry.table;
+        if (docPos >= fragment.docFrom &&
+            docPos <= fragment.docTo &&
+            (found == null || fragment.docFrom > found.docFrom)) {
+          found = fragment;
+        }
       }
     }
+    return found;
   }
-  return found;
+
+  // Fragments retain the whole table's PM range. Select the cursor's page
+  // before choosing the deepest table, rather than always using page one.
+  final pageIndex = graph.positionMap.pageOf(docPos);
+  return find(graph.pages.where((page) => page.index == pageIndex)) ??
+      find(graph.pages);
 }
 
 /// Includes nested tables, retaining their cell-relative coordinates.

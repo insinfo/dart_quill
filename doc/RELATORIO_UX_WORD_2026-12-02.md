@@ -2186,6 +2186,36 @@ A largura percentual acompanha a geometria disponível; a negociação de largur
 
 O documento temporário `Documento5` foi descartado no Word, preservando `Documento1 - Recuperado`. A aba de teste isolada do editor foi encerrada.
 
+## Rodada 73 — paginação de tabelas aninhadas longas (03/12/2026)
+
+### UX-179 — tabela interna ultrapassava a folha sem continuar na próxima
+
+**Reprodução manual:** uma tabela externa de uma linha e duas células, contendo uma tabela interna de 65 linhas, com parágrafos antes e depois e texto na célula vizinha. O Word para macOS distribuiu o documento em duas páginas; a linha interna 37 iniciou a segunda página. Antes da correção, o editor mostrava uma única página, contendo a tabela inteira para além da folha.
+
+A fragmentação deixou de rejeitar toda linha que contenha tabelas internas. O compositor agora procura uma fronteira válida em todos os níveis: não corta linhas de texto, respeita controle de viúvas/órfãs, `cantSplit` e grupos com mesclagem vertical. Uma linha interna longa também pode continuar na página seguinte. Os fragmentos mantêm identidades e posições do documento, suas coordenadas relativas e a continuidade das células externas. Parágrafos antes/depois e conteúdo das células vizinhas são distribuídos sem repetição.
+
+**Verificação manual após a correção:** duas páginas no editor, também com a linha interna 37 iniciando a segunda folha. A linha 55 foi editada para `Editado Linha interna 55`, houve quebra visual de linha dentro da célula e Cmd+Z restaurou o texto. Uma nova edição e cópia do documento confirmaram 336 palavras e uma única ocorrência das linhas verificadas (335 palavras antes da edição). A igualdade da fronteira neste exemplo não comprova igualdade de métricas para todos os documentos; o Word usou sua tipografia de colagem e o editor usou Arial.
+
+![Continuação no Word](screenshots/ux-2026-12-02/word-tabela-interna-paginada.png)
+![Continuação no editor](screenshots/ux-2026-12-02/tabela-interna-paginada.png)
+![Edição na segunda página](screenshots/ux-2026-12-02/tabela-interna-paginada-editavel.png)
+
+### UX-180 — posições e controles podiam apontar para a página errada
+
+As posições eram acumuladas na ordem de visita às páginas, que difere da ordem do documento quando uma célula continua e sua vizinha termina na primeira página. A busca binária podia associar o texto da vizinha à última página. O mapa agora mantém as entradas ordenadas por posição do documento, com prioridade para a continuação em posições coincidentes.
+
+A consulta de geometria contextual também passa a escolher primeiro a página do cursor e depois a tabela mais interna. Todos os fragmentos mantêm o intervalo completo da tabela no modelo; usar apenas esse intervalo fazia a consulta retornar sempre o primeiro fragmento. As regressões verificam a página de cada bloco projetado e a presença do bloco no fragmento contextual escolhido.
+
+### Validação e limites
+
+**1.123 testes distintos passaram: 948 VM e 175 Chrome.** A execução ampla VM teve 947 aprovações e um erro na nova fixture, que tentava criar um nó de texto vazio. Corrigida a construção do parágrafo vazio, os 10 testes de tabelas aninhadas passaram. A suíte Chrome completa passou. Análise estática sem problemas. Logs: `/tmp/dq73_units.log`, `/tmp/dq73_nested.log`, `/tmp/dq73_browser.log` e `/tmp/dq73_analyze.log`.
+
+Os testes verificam tabelas com um e três níveis de aninhamento; ausência de perda/duplicação de texto; limites verticais de todas as projeções; linha interna longa; linha indivisível; grupo com mesclagem vertical; edição, desfazer e reabertura DOCX no navegador. O PDF foi validado por extração de texto e igualdade das saídas síncrona/assíncrona, sem inspeção visual específica de PDF nesta rodada.
+
+Ficam pendentes a comparação de cabeçalhos repetidos em tabelas internas, quebras manuais dentro desses conteúdos, grupos indivisíveis maiores que uma página e combinações com objetos flutuantes. A restrição anterior de manter **toda** tabela aninhada atômica foi removida; as restrições explícitas de indivisibilidade continuam respeitadas.
+
+O documento temporário `Documento6` foi descartado no Word. A aba isolada de teste foi encerrada.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

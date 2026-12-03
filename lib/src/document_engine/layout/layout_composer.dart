@@ -4499,35 +4499,63 @@ extension _TableComposition on LayoutComposer {
         row.repeatHeader ||
         availableTwips <= 0 ||
         availableTwips >= row.heightTwips ||
-        row.cells.any((cell) =>
-            cell.rowSpan != 1 ||
-            cell.isMergeContinuation ||
-            cell.tables.isNotEmpty)) {
+        row.cells
+            .any((cell) => cell.rowSpan != 1 || cell.isMergeContinuation)) {
       return null;
     }
 
     final intervals = <({int start, int end})>[];
-    for (final cell in row.cells) {
-      final offset = cell.contentOffsetTwips;
-      for (final block in cell.blocks) {
-        final blockTop = offset + block.yTwips;
-        if (block.lines.isEmpty) {
-          final blank = block.heightTwips -
-              block.spaceBeforeTwips -
-              block.spaceAfterTwips;
-          if (blank > 0) {
-            final start = blockTop + block.spaceBeforeTwips;
-            intervals.add((start: start, end: start + blank));
+    final blocks = <({BlockFragment block, int top})>[];
+    final nestedGroups =
+        <({List<TableRowBox> rows, int start, int end, int top, int bottom})>[];
+    void collect(TableRowBox current, int rowTop) {
+      for (final cell in current.cells) {
+        final offset = rowTop + cell.contentOffsetTwips;
+        for (final block in cell.blocks) {
+          final blockTop = offset + block.yTwips;
+          blocks.add((block: block, top: blockTop));
+          if (block.lines.isEmpty) {
+            final blank = block.heightTwips -
+                block.spaceBeforeTwips -
+                block.spaceAfterTwips;
+            if (blank > 0) {
+              final start = blockTop + block.spaceBeforeTwips;
+              intervals.add((start: start, end: start + blank));
+            }
+          } else {
+            var lineTop = blockTop + block.spaceBeforeTwips;
+            for (final line in block.lines) {
+              intervals.add((start: lineTop, end: lineTop + line.heightTwips));
+              lineTop += line.heightTwips;
+            }
           }
-          continue;
         }
-        var lineTop = blockTop + block.spaceBeforeTwips;
-        for (final line in block.lines) {
-          intervals.add((start: lineTop, end: lineTop + line.heightTwips));
-          lineTop += line.heightTwips;
+        for (final table in cell.tables) {
+          var top = offset + table.yTwips;
+          final headers = table.rows.takeWhile((r) => r.repeatHeader).length;
+          for (var i = 0; i < table.rows.length;) {
+            final end = _tableRowGroupEnd(table.rows, i, headerCount: headers);
+            final height = table.rows
+                .sublist(i, end)
+                .fold<int>(0, (sum, r) => sum + r.heightTwips);
+            nestedGroups.add((
+              rows: table.rows,
+              start: i,
+              end: end,
+              top: top,
+              bottom: top + height
+            ));
+            for (var r = i; r < end; r++) {
+              collect(table.rows[r], top);
+              top += table.rows[r].heightTwips;
+            }
+            i = end;
+          }
         }
       }
     }
+
+    collect(row, 0);
     if (intervals.isEmpty) return null;
 
     // Desce o corte enquanto ele atravessar uma linha em qualquer célula ou
@@ -4542,33 +4570,42 @@ extension _TableComposition on LayoutComposer {
         }
       }
 
-      // O Word já aplicou widow/orphan quando gravou o marker. Reaplicar a
-      // regra sobre uma fronteira renderizada deslocaria o corte confirmado.
+      // Nested rows obey the same break rules as outer rows. A merged
+      // group or an indivisible row moves as a unit; ordinary long rows can
+      // themselves split, recursively, without losing their document anchors.
+      for (final group in nestedGroups) {
+        if (group.top < cut && cut < group.bottom) {
+          final split = group.end == group.start + 1
+              ? _splitTableRow(group.rows[group.start], cut - group.top,
+                  renderedBreak: renderedBreak)
+              : null;
+          final candidate = group.top + (split?.head.heightTwips ?? 0);
+          if (candidate < adjusted) adjusted = candidate;
+        }
+      }
+      // The rendered marker already includes Word's widow/orphan decision.
       if (!renderedBreak) {
-        for (final cell in row.cells) {
-          final offset = cell.contentOffsetTwips;
-          for (final block in cell.blocks) {
-            if (!block.widowControl || block.lines.length < 2) continue;
-            final blockTop = offset + block.yTwips;
-            var lineTop = blockTop + block.spaceBeforeTwips;
-            final starts = <int>[];
-            var headCount = 0;
-            for (final line in block.lines) {
-              starts.add(lineTop);
-              final lineBottom = lineTop + line.heightTwips;
-              if (lineBottom <= cut) headCount++;
-              lineTop = lineBottom;
-            }
-            final tailCount = block.lines.length - headCount;
-            if (headCount == 0 || tailCount == 0) continue;
-            final isolatesFirst =
-                !block.continuesFromPreviousPage && headCount == 1;
-            final isolatesLast = !block.continuesOnNextPage && tailCount == 1;
-            if (isolatesFirst || isolatesLast) {
-              final candidate =
-                  isolatesFirst ? starts.first : starts[headCount - 1];
-              if (candidate < adjusted) adjusted = candidate;
-            }
+        for (final entry in blocks) {
+          final block = entry.block;
+          if (!block.widowControl || block.lines.length < 2) continue;
+          var lineTop = entry.top + block.spaceBeforeTwips;
+          final starts = <int>[];
+          var headCount = 0;
+          for (final line in block.lines) {
+            starts.add(lineTop);
+            final lineBottom = lineTop + line.heightTwips;
+            if (lineBottom <= cut) headCount++;
+            lineTop = lineBottom;
+          }
+          final tailCount = block.lines.length - headCount;
+          if (headCount == 0 || tailCount == 0) continue;
+          final isolatesFirst =
+              !block.continuesFromPreviousPage && headCount == 1;
+          final isolatesLast = !block.continuesOnNextPage && tailCount == 1;
+          if (isolatesFirst || isolatesLast) {
+            final candidate =
+                isolatesFirst ? starts.first : starts[headCount - 1];
+            if (candidate < adjusted) adjusted = candidate;
           }
         }
       }
@@ -4584,9 +4621,11 @@ extension _TableComposition on LayoutComposer {
     final tailCells = <TableCellBox>[];
     for (final cell in row.cells) {
       final parts = _splitTableCellBlocks(cell, cut);
+      final tables = _splitTableCellTables(cell, cut);
       headCells.add(_tableCellPart(
         cell,
         blocks: parts.head,
+        tables: tables.head,
         heightTwips: cut,
         marginTopTwips: cell.marginTopTwips,
         marginBottomTwips: 0,
@@ -4594,6 +4633,7 @@ extension _TableComposition on LayoutComposer {
       tailCells.add(_tableCellPart(
         cell,
         blocks: parts.tail,
+        tables: tables.tail,
         heightTwips: row.heightTwips - cut,
         marginTopTwips: 0,
         marginBottomTwips: cell.marginBottomTwips,
@@ -4809,9 +4849,61 @@ extension _TableComposition on LayoutComposer {
     return (head: head, tail: tail);
   }
 
+  ({List<TableFragment> head, List<TableFragment> tail}) _splitTableCellTables(
+      TableCellBox cell, int cut) {
+    final head = <TableFragment>[];
+    final tail = <TableFragment>[];
+    for (final table in cell.tables) {
+      final top = cell.contentOffsetTwips + table.yTwips;
+      var rowTop = top;
+      final headRows = <TableRowBox>[];
+      final tailRows = <TableRowBox>[];
+      for (final row in table.rows) {
+        final bottom = rowTop + row.heightTwips;
+        if (bottom <= cut) {
+          headRows.add(row);
+        } else if (rowTop >= cut) {
+          tailRows.add(row);
+        } else {
+          // The cut was validated against every nested row above.
+          final split = _splitTableRow(row, cut - rowTop, renderedBreak: true)!;
+          headRows.add(split.head);
+          tailRows.add(split.tail);
+        }
+        rowTop = bottom;
+      }
+      TableFragment part(List<TableRowBox> rows, int y, bool from, bool on) =>
+          TableFragment(
+            nodeId: table.nodeId,
+            sourceTableId: table.sourceTableId,
+            docPos: table.docPos,
+            docPosEnd: table.docPosEnd,
+            rows: rows,
+            yTwips: y,
+            heightTwips: rows.fold<int>(0, (sum, row) => sum + row.heightTwips),
+            continuesFromPreviousPage: from,
+            continuesOnNextPage: on,
+            columnIndex: table.columnIndex,
+          );
+      if (headRows.isNotEmpty) {
+        head.add(part(headRows, top, table.continuesFromPreviousPage,
+            tailRows.isNotEmpty || table.continuesOnNextPage));
+      }
+      if (tailRows.isNotEmpty) {
+        tail.add(part(
+            tailRows,
+            math.max(0, top - cut),
+            headRows.isNotEmpty || table.continuesFromPreviousPage,
+            table.continuesOnNextPage));
+      }
+    }
+    return (head: head, tail: tail);
+  }
+
   TableCellBox _tableCellPart(
     TableCellBox cell, {
     required List<BlockFragment> blocks,
+    required List<TableFragment> tables,
     required int heightTwips,
     required int marginTopTwips,
     required int marginBottomTwips,
@@ -4828,6 +4920,7 @@ extension _TableComposition on LayoutComposer {
         xTwips: cell.xTwips,
         widthTwips: cell.widthTwips,
         blocks: blocks,
+        tables: tables,
         contentHeightTwips: heightTwips,
         heightTwips: heightTwips,
         columnIndex: cell.columnIndex,

@@ -954,6 +954,54 @@ void main() {
     expect(nativeHost.textContent, contains('Vizinha'));
   });
 
+  for (final singleRow in [false, true]) {
+    test('long nested ${singleRow ? 'row' : 'table'} paginates and remains editable after DOCX', () {
+      mount(paragraphs: 1);
+      final inner = singleRow
+          ? '<tr><td>${[for (var i = 1; i <= 65; i++) '<p>Linha interna $i</p>'].join()}</td></tr>'
+          : [for (var i = 1; i <= 65; i++) '<tr><td>Linha interna $i</td><td>Valor $i</td></tr>'].join();
+      final html = '<table width="500"><tr><td width="350"><p>Antes</p><table width="330">$inner</table><p>Depois</p></td><td width="150">Vizinha</td></tr></table>';
+      editor.view.dispatch(editor.state.tr..setSelection(AllSelection(editor.state.doc)));
+      editor.view.focus();
+      final data = web.DataTransfer()..setData('text/html', html);
+      web.document.activeElement!.dispatchEvent(web.ClipboardEvent('paste', web.ClipboardEventInit(bubbles: true, cancelable: true, clipboardData: data)));
+      void checkProjection() {
+        expect(editor.view.pageGraph.pages.length, greaterThan(1));
+        final blocks = nativeHost.querySelectorAll('.dq-office-block');
+        final texts = [for (var i = 0; i < blocks.length; i++) blocks.item(i)!.textContent];
+        for (var i = 1; i <= 65; i++) {
+          expect(texts.where((t) => t == 'Linha interna $i'), hasLength(1));
+        }
+        for (final value in ['Antes', 'Depois', 'Vizinha']) {
+          expect(texts.where((t) => t == value), hasLength(1));
+        }
+        final tables = nativeHost.querySelectorAll('[role="table"]');
+        for (var i = 0; i < tables.length; i++) {
+          final table = tables.item(i)! as web.Element;
+          final page = table.closest('.dq-office-page')!;
+          expect(table.getBoundingClientRect().bottom, lessThanOrEqualTo(page.getBoundingClientRect().bottom + 1));
+        }
+      }
+      checkProjection();
+      var position = 0;
+      editor.state.doc.descendants((node, pos, parent, index) {
+        if (node.isText && node.text == 'Linha interna 55') position = pos;
+        return true;
+      });
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, position)));
+      editor.view.focus();
+      expect(editor.view.pageGraph.positionMap.pageOf(position), greaterThan(0));
+      web.document.activeElement!.dispatchEvent(web.InputEvent('beforeinput', web.InputEventInit(
+          bubbles: true, cancelable: true, inputType: 'insertText', data: 'Editado ')));
+      expect(nativeHost.textContent, contains('Editado Linha interna 55'));
+      key('z', ctrl: true);
+      checkProjection();
+      final reopened = PMNode.fromJSON(schema, OfficeDocxCodec(schema: schema).import(editor.exportDocx()).snapshot.body);
+      editor.openDocument(reopened);
+      checkProjection();
+    });
+  }
+
   test('table paste clips excess rows and repeats non-divisible sources', () {
     mount(paragraphs: 1);
     editor.openDocument(schema.node('doc', null, Fragment.from([
