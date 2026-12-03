@@ -591,12 +591,19 @@ class OfficeRibbon {
     final viewport = _viewport;
     final body = _body;
     if (viewport == null || body == null) return;
+    final focus = _captureLayoutFocus();
     _refreshAutomaticDisplay();
     final width = (_root?.clientWidth ?? viewport.clientWidth) - 28;
     if (width <= 0) return;
     _refreshTabs(width);
-    if (_tabsOnly && !_temporary) return;
-    if (_layoutWidth == width) return;
+    if (_tabsOnly && !_temporary) {
+      _restoreLayoutFocus(focus);
+      return;
+    }
+    if (_layoutWidth == width) {
+      _restoreLayoutFocus(focus);
+      return;
+    }
     _layoutWidth = width;
     controller.overlay.closeTransient();
     body.classes.remove('dq-office-ribbon-clipboard-compact');
@@ -631,6 +638,65 @@ class OfficeRibbon {
     }
     body.scrollLeft = 0;
     _updatePaddles();
+    _restoreLayoutFocus(focus);
+  }
+
+  /// Capture before moving panel contents or hiding groups: both operations
+  /// can reset the browser's activeElement to BODY.
+  ({DomElement control, DomElement? group})? _captureLayoutFocus() {
+    var control = _root?.querySelector(':focus');
+    DomElement? group;
+    final panel = controller.hostElement.querySelector('.dq-office-ribbon-group-panel');
+    if (control == null && panel != null) {
+      control = panel.querySelector(':focus');
+      if (control != null) {
+        for (final candidate in _groups) {
+          if (candidate.getAttribute('data-group-label') == panel.getAttribute('aria-label')) {
+            group = candidate;
+            break;
+          }
+        }
+      }
+    }
+    if (control == null) return null;
+    for (final candidate in _groups) {
+      if (candidate.contains(control)) group = candidate;
+    }
+    return (control: control, group: group);
+  }
+
+  void _restoreLayoutFocus(({DomElement control, DomElement? group})? saved) {
+    if (saved == null) return; // Resizing must never steal document focus.
+    var target = saved.control;
+    if (_tabsOnly && !_temporary &&
+        (saved.group != null || _viewport?.contains(target) == true)) {
+      target = _tabs[_activeTabKey]!;
+    } else if (target.offsetWidth == 0 || target.offsetHeight == 0) {
+      final group = saved.group;
+      if (group != null) {
+        target = group.classes.contains('dq-office-ribbon-group-collapsed')
+            ? group.querySelector('.dq-office-ribbon-group-trigger')!
+            : group.querySelector('.dq-office-ribbon-rows input, .dq-office-ribbon-rows button')!;
+      } else {
+        target = (_tabOverflow?.offsetWidth ?? 0) > 0
+            ? _tabOverflow! : _tabs[_activeTabKey]!;
+      }
+    }
+    controller.adapter.focus(target);
+    // Focusing the same element does not emit focusin. Re-reveal it after
+    // changing gallery widths and resetting the ribbon's scroll position.
+    for (final selector in ['.dq-office-stylegallery-track', '.dq-office-table-gallery-track']) {
+      final track = _body?.querySelector(selector);
+      if (track != null && track.contains(target)) _revealHorizontal(track, target);
+    }
+    if (_body?.contains(target) == true) {
+      final body = _body!;
+      final total = _groups.fold(14, (sum, group) => sum + group.offsetWidth);
+      _revealHorizontal(body, target,
+          leading: body.scrollLeft > 0 ? 24 : 0,
+          trailing: body.scrollLeft + body.clientWidth < total - 1 ? 24 : 0);
+      _updatePaddles();
+    }
   }
 
   void _scrollRibbon(int direction) {

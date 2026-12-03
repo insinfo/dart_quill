@@ -414,6 +414,85 @@ void main() {
     });
   }
 
+  test('Ribbon resize preserves focus across collapsed groups and panels', () async {
+    mount(paragraphs: 1);
+    nativeHost.style.width = '1500px';
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, 1, 5)));
+    final original = editor.state.doc;
+    final selected = editor.state.selection;
+    final depth = history.undoDepth(editor.state);
+    final italic = nativeHost.querySelector('[title="Itálico (Ctrl+I)"]')! as web.HTMLElement;
+    italic.focus(web.FocusOptions(preventScroll: true));
+    nativeHost.style.width = '420px';
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    final trigger = nativeHost.querySelector('[title="Expandir Fonte"]')! as web.HTMLElement;
+    expect(web.document.activeElement, trigger);
+    expect(trigger.getBoundingClientRect().width, greaterThan(0));
+    nativeHost.style.width = '1500px';
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(web.document.activeElement, nativeHost.querySelector('.dq-office-ribbon-rows input'));
+    nativeHost.style.width = '420px';
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    trigger.click();
+    italic.focus(web.FocusOptions(preventScroll: true));
+    nativeHost.style.width = '450px';
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(nativeHost.querySelector('.dq-office-ribbon-group-panel'), isNull);
+    expect(web.document.activeElement, trigger);
+    trigger.click();
+    italic.focus(web.FocusOptions(preventScroll: true));
+    nativeHost.style.width = '1500px';
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(web.document.activeElement, italic);
+    expect(italic.getBoundingClientRect().width, greaterThan(0));
+    expect(editor.state.doc.eq(original), isTrue);
+    expect(editor.state.selection.eq(selected), isTrue);
+    expect(history.undoDepth(editor.state), depth);
+  });
+
+  test('Ribbon resize reveals focused gallery card without stealing document focus', () async {
+    mount(paragraphs: 1);
+    nativeHost.style.width = '1500px';
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    final track = nativeHost.querySelector('.dq-office-stylegallery-track')!;
+    final cards = track.querySelectorAll('button');
+    final card = cards.item(cards.length - 2)! as web.HTMLElement;
+    card.focus(web.FocusOptions(preventScroll: true));
+    for (final width in [420, 600, 1500]) {
+      nativeHost.style.width = '${width}px';
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(web.document.activeElement, card);
+      final rect = card.getBoundingClientRect();
+      final bounds = track.getBoundingClientRect();
+      expect(rect.left, greaterThanOrEqualTo(bounds.left - 1));
+      expect(rect.right, lessThanOrEqualTo(bounds.right + 1));
+      expect(rect.left, greaterThanOrEqualTo(nativeHost.getBoundingClientRect().left));
+      expect(rect.right, lessThanOrEqualTo(nativeHost.getBoundingClientRect().left + width - 28));
+    }
+    editor.view.focus();
+    final page = web.document.activeElement;
+    nativeHost.style.width = '420px';
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(web.document.activeElement, page);
+  });
+
+  test('Ribbon resize returns focus to visible tabs when automatic mode hides commands', () async {
+    web.window.localStorage.removeItem(OfficeRibbon.preferenceKey);
+    mount(paragraphs: 1);
+    nativeHost.style.width = '1500px';
+    nativeHost.style.height = '900px';
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    final italic = nativeHost.querySelector('[title="Itálico (Ctrl+I)"]')! as web.HTMLElement;
+    italic.focus(web.FocusOptions(preventScroll: true));
+    nativeHost.style.height = '450px';
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    final ribbon = nativeHost.querySelector('.dq-office-ribbon')!;
+    expect(ribbon.classList.contains('dq-office-ribbon-tabs-only'), isTrue);
+    expect(web.document.activeElement, nativeHost.querySelector('.dq-office-ribbon-tab-active'));
+    expect(history.undoDepth(editor.state), 0);
+  });
+
   test('Insert collapses header group and retains nested commands after resize', () async {
     mount(paragraphs: 1);
     nativeHost.style.width = '600px';

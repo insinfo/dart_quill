@@ -3860,6 +3860,26 @@ Quatro regressões Chrome verificam a galeria de parágrafo em 420 e 1.500 px e 
 
 Esta rodada trata o defeito de foco invisível encontrado durante a auditoria responsiva. Não afirma equivalência de toda a sequência de Tab, atalhos ou navegação por setas com o Word Online. As diferenças e funcionalidades pendentes das rodadas anteriores continuam abertas.
 
+## Rodada 130 — manter o foco quando a faixa muda de tamanho
+
+### UX-260 — recolher um grupo descartava o foco do teclado — corrigido
+
+No editor a 1.500 × 850 px, usei Tab de Negrito para Itálico e reduzi a largura para 420 px. Após a reorganização, `document.activeElement` passou a `BODY`: o controle desapareceu e a navegação deixou de estar no grupo Fonte. A mesma operação também podia mover os controles de um painel aberto de volta à faixa, perdendo seu foco. A redefinição da rolagem durante o layout podia esconder novamente um cartão de estilo focado.
+
+A faixa agora registra o controle focado antes de reorganizar seus grupos. Se o grupo se recolhe, entrega o foco ao botão que o expande. Se um painel se fecha porque a faixa voltou a ter espaço, preserva o controle original visível. Se o próprio botão de expansão desaparece, entrega o foco ao primeiro controle do grupo. Cartões que continuam focados são revelados novamente na galeria e na faixa. Quando o modo automático oculta toda a área de comandos, a guia ativa recebe o foco. Redimensionar enquanto se escreve no documento não transfere o foco para a faixa.
+
+### Verificação real e evidência
+
+Repeti a redução de 1.500 para 420 px: Expandir Fonte recebeu foco visível em x=191…248. Enter real abriu o painel e focou o campo Fonte. Focando Itálico no painel e voltando a 1.500 px, o painel fechou e o mesmo Itálico ficou focado na faixa. Não apliquei formatação ao documento. A aba temporária foi fechada e a dimensão do navegador restaurada.
+
+![Foco preservado em Expandir Fonte após reduzir a janela](screenshots/ux-2026-12-02/editor-faixa-foco-apos-recolher.png)
+
+Três regressões Chrome cobrem recolhimento, expansão, fechamento do painel por redimensionamento, cartão focado em larguras diferentes, ocultação automática por altura, ausência de roubo de foco do documento e preservação da seleção e histórico.
+
+**1.471 testes distintos passaram: 1.186 VM e 285 Chrome**, com as suítes Chrome em série. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs: `/tmp/dq130_units.log`, `/tmp/dq130_browser.log`, `/tmp/dq130_analyze.log`.
+
+A referência Word Online continua sendo a base da estrutura responsiva, conforme as rodadas anteriores. Esta rodada reproduziu e corrigiu a perda de foco no editor; não certifica o destino exato do foco em cada transição do Word. O redimensionamento com foco dentro de submenus aninhados, todos os grupos e controles de abas contextuais ainda exige comparação específica.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
