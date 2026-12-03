@@ -24,6 +24,8 @@ library;
 
 import 'dart:async' show unawaited;
 
+import 'package:characters/characters.dart';
+
 import '../../platform/dom.dart';
 import '../diagnostics/open_document_timing.dart';
 import '../layout/dom_position_map.dart';
@@ -244,6 +246,7 @@ class OfficeEditorView {
   /// do laço progressivo (edição, dispose) o cancela incrementando isto.
   int _paginationGeneration = 0;
   int? _pinnedDocumentPosition;
+  ({int position, int page, int? lineStart})? _caretPageAffinity;
 
   /// Uma região externa (cabeçalho/rodapé) também precisa manter sua página
   /// montada, sem deslocar a seleção estacionada do corpo.
@@ -350,7 +353,7 @@ class OfficeEditorView {
     if (_disposed || !nativeSelectionEnabled) return;
     // A primeira folha montada pode estar várias linhas acima da seleção.
     // Focá-la faz o navegador rolar antes de restaurarmos o Range correto.
-    final position = _positions.domPositionFor(host, _state.selection.from);
+    final position = _selectionDomPosition(_state.selection.head);
     DomNode? node = position?.node;
     DomElement? content;
     while (node != null && node != host) {
@@ -378,6 +381,7 @@ class OfficeEditorView {
     _state = _state.apply(transaction);
     onTransaction?.call(transaction, before, _state);
     if (transaction.docChanged) {
+      _caretPageAffinity = null;
       // `lastRenderedPageBreak` descreve o layout da última gravação feita
       // pelo Word. Qualquer mutação do documento torna o conjunto inteiro
       // obsoleto, inclusive mudanças de marca que não produzem StepMap.
@@ -846,11 +850,11 @@ class OfficeEditorView {
     }
     if (!nativeSelectionEnabled) return;
     final all = selection is AllSelection ? _allSelectionDomRange() : null;
-    final from = all?.from ?? _positions.domPositionFor(host, selection.from);
+    final from = all?.from ?? _selectionDomPosition(selection.from);
     final to = all?.to ??
         (selection.from == selection.to
             ? from
-            : _positions.domPositionFor(host, selection.to));
+            : _selectionDomPosition(selection.to));
     if (from == null || to == null) return;
     // A seleção nativa no contenteditable pode tomar o foco de um campo
     // da UI (Localizar/Substituir, por exemplo). Isto também acontece nas
@@ -961,7 +965,8 @@ class OfficeEditorView {
       return;
     }
     syncSelectionFromDom();
-    if (_handleDocumentBoundaryKey(event) || _handleParagraphKey(event)) {
+    if (_handleDocumentBoundaryKey(event) || _handleParagraphKey(event) ||
+        _handlePageArrow(event)) {
       event.preventDefault();
       return;
     }
@@ -1095,10 +1100,180 @@ class OfficeEditorView {
         ? TextSelection.between(_state.doc.resolve(selection.anchor),
             _state.doc.resolve(destination))
         : TextSelection.create(_state.doc, destination);
-    // Compose only far enough to reach the destination. The scheduled
-    // background slices can continue from the updated graph afterwards.
+    _composeThroughPosition(destination);
+    dispatch(_state.tr..setSelection(next));
+    focus();
+    _revealSelectionHead();
+    return true;
+  }
+
+  DomTextPosition? _selectionDomPosition(int position) {
+    final affinity = _caretPageAffinity;
+    if (affinity != null && affinity.position == position) {
+      final page = host.querySelector(
+          '.$officeCssPrefix-page[data-page="${affinity.page}"] .$officeCssPrefix-page-content');
+      if (page != null) {
+        if (affinity.lineStart != null) {
+          for (final line in page.querySelectorAll('.$officeCssPrefix-line')) {
+            if (_positions.modelPositionAt(line, 0) != affinity.lineStart)
+              continue;
+            final found = _positions.domPositionFor(line, position);
+            if (found != null) return found;
+          }
+        }
+        final found = _positions.domPositionFor(page, position);
+        if (found != null) return found;
+      }
+    }
+    return _positions.domPositionFor(host, position);
+  }
+
+  /// Native arrows stop at the edge of each page's contenteditable. Only
+  /// bridge that boundary; movement inside a page remains browser-native.
+  bool _handlePageArrow(DomKeyboardEvent event) {
+    if (event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        !const {'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'}
+            .contains(event.key)) return false;
+    final selection = _state.selection;
+    if (selection is! TextSelection || (!selection.empty && !event.shiftKey))
+      return false;
+    final native = _adapter.getNativeSelectionRange();
+    final endpoint = native == null
+        ? null
+        : selection.head == selection.from
+            ? native.startContainer
+            : native.endContainer;
+    final currentPage =
+        endpoint == null ? null : _positions.pageIndexOf(endpoint);
+    if (currentPage == null) return false;
+    final backward = event.key == 'ArrowLeft' || event.key == 'ArrowUp';
+    final vertical = event.key == 'ArrowUp' || event.key == 'ArrowDown';
+    int? destination;
+    int? targetLineStart;
+    int targetPage;
+    if (!vertical) {
+      final head = selection.headRes;
+      if (!head.parent.isTextblock) return false;
+      // Native visual left/right ordering is retained for RTL paragraphs.
+      if (head.parent.attrs['direction'] == 'rtl') return false;
+      final text = head.parent
+          .textBetween(0, head.parent.content.size, leafText: (_) => '\uFFFC');
+      var offset = 0;
+      for (final character in text.characters) {
+        final next = offset + character.length;
+        if ((backward && next >= head.parentOffset) ||
+            (!backward && next > head.parentOffset)) {
+          destination = head.start() + (backward ? offset : next);
+          break;
+        }
+        offset = next;
+      }
+      if (backward && head.parentOffset == 0 ||
+          !backward && destination == null) {
+        destination = Selection.findFrom(
+                _state.doc.resolve(backward ? head.before() : head.after()),
+                backward ? -1 : 1,
+                true)
+            ?.head;
+      }
+      if (destination == null || destination == selection.head) return false;
+      _composeThroughPosition(destination);
+      targetPage = _pageGraph.positionMap.pageOf(destination);
+      if (targetPage == currentPage) return false;
+    } else {
+      // At a soft wrap one model position belongs to two visual lines.
+      // The native endpoint tells us which line the user actually occupies.
+      final offset = selection.head == selection.from
+          ? native!.startOffset
+          : native!.endOffset;
+      final caret =
+          _adapter.getRangeBounds(endpoint!, offset, endpoint, offset);
+      final page = host.querySelector(
+          '.$officeCssPrefix-page[data-page="$currentPage"] .$officeCssPrefix-page-content');
+      if (caret == null || page == null) return false;
+      final y = (caret['top'] as num).toDouble();
+      final x = (caret['left'] as num).toDouble();
+      // Another visual row in this editable still belongs to native arrows.
+      for (final line in page.querySelectorAll('.$officeCssPrefix-line')) {
+        final bounds = _adapter.getElementBounds(line);
+        if (bounds == null) continue;
+        final top = (bounds['top'] as num).toDouble();
+        if (backward
+            ? top < y - 2
+            : top > y + (caret['height'] as num).toDouble() - 2) return false;
+      }
+      targetPage = currentPage + (backward ? -1 : 1);
+      if (targetPage < 0) return false;
+      while (_pageGraph.isPartial && targetPage >= _pageGraph.pages.length) {
+        _pageGraph = _composer.composeContinue(_state.doc, _pageGraph,
+            maxPages: _pageGraph.pages.length + 1);
+        onPaginationProgress?.call(
+            _pageGraph.pages.length, !_pageGraph.isPartial);
+      }
+      if (targetPage >= _pageGraph.pages.length) return false;
+      _project(targetPage);
+      final target = host.querySelector(
+          '.$officeCssPrefix-page[data-page="$targetPage"] .$officeCssPrefix-page-content');
+      if (target == null) return false;
+      final lines = target.querySelectorAll('.$officeCssPrefix-line');
+      double? edge;
+      final rows = <({DomElement line, double top})>[];
+      for (final line in lines) {
+        final bounds = _adapter.getElementBounds(line);
+        if (bounds == null) continue;
+        final top = (bounds['top'] as num).toDouble();
+        rows.add((line: line, top: top));
+        if (edge == null || (backward ? top > edge : top < edge)) edge = top;
+      }
+      var distance = double.infinity;
+      for (final row in rows) {
+        if ((row.top - edge!).abs() > 2) continue;
+        final start = _positions.modelPositionAt(row.line, 0);
+        final end =
+            _positions.modelPositionAt(row.line, row.line.childNodes.length);
+        if (start == null || end == null) continue;
+        final resolved = _state.doc.resolve(start);
+        final text = resolved.parent.textBetween(
+            0, resolved.parent.content.size,
+            leafText: (_) => '\uFFFC');
+        var offset = 0;
+        final positions = <int>[resolved.start()];
+        for (final character in text.characters) {
+          offset += character.length;
+          positions.add(resolved.start() + offset);
+        }
+        for (final pos in positions) {
+          if (pos < start || pos > end) continue;
+          final location = _positions.domPositionFor(row.line, pos);
+          if (location == null) continue;
+          final bounds = _adapter.getRangeBounds(
+              location.node, location.offset, location.node, location.offset);
+          if (bounds == null) continue;
+          final delta = ((bounds['left'] as num).toDouble() - x).abs();
+          if (delta < distance) {
+            distance = delta;
+            destination = pos;
+            targetLineStart = start;
+          }
+        }
+      }
+      if (destination == null) return false;
+    }
+    _caretPageAffinity =
+        (position: destination, page: targetPage, lineStart: targetLineStart);
+    final next = TextSelection.create(_state.doc,
+        event.shiftKey ? selection.anchor : destination, destination);
+    dispatch(_state.tr..setSelection(next));
+    focus();
+    _revealSelectionHead();
+    return true;
+  }
+
+  void _composeThroughPosition(int position) {
     var composed = false;
-    while (_pageGraph.isPartial && destination >= _pageGraph.resume!.offset) {
+    while (_pageGraph.isPartial && position >= _pageGraph.resume!.offset) {
       _pageGraph = _composer.composeContinue(_state.doc, _pageGraph,
           maxPages: _pageGraph.pages.length + 1);
       composed = true;
@@ -1108,14 +1283,10 @@ class OfficeEditorView {
       onPaginationProgress?.call(
           _pageGraph.pages.length, !_pageGraph.isPartial);
     }
-    dispatch(_state.tr..setSelection(next));
-    focus();
-    _revealSelectionHead();
-    return true;
   }
 
   void _revealSelectionHead() {
-    final position = _positions.domPositionFor(host, _state.selection.head);
+    final position = _selectionDomPosition(_state.selection.head);
     if (position == null) return;
     final container = _scrollContainer ?? host;
     if (container.clientHeight <= 0) return;

@@ -62,6 +62,19 @@ void main() {
       expect(position!.offset, 6);
     });
 
+    test('a raiz de linha escolhe o lado visual de uma quebra suave', () {
+      project(docOf([paragraph(List.filled(50, 'palavra ').join())]));
+      final lines = host.querySelectorAll('.dq-office-line');
+      expect(lines.length, greaterThan(1));
+      final second = lines[1];
+      final start = map.modelPositionAt(second, 0)!;
+      final atStart = map.domPositionFor(second, start)!;
+      expect(atStart.offset, 0);
+      expect(map.modelPositionAt(atStart.node, atStart.offset), start);
+      expect(atStart.node, second.querySelector('.dq-office-run')!.firstChild);
+      expect(map.domPositionFor(second, start - 1), isNull);
+    });
+
     test('posição fora do documento devolve null', () {
       project(docOf([paragraph('curto')]));
       expect(map.domPositionFor(host, 9999), isNull);

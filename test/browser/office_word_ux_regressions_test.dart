@@ -3,6 +3,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'package:characters/characters.dart';
 import 'package:dart_quill/src/document_engine/history/history.dart' as history;
 import 'dart:js_interop';
 
@@ -692,6 +693,87 @@ void main() {
     expect(nativeHost.querySelector('.dq-office-palette'), isNull);
     expect(web.document.activeElement, dropdown);
     expect(editor.state.doc.toJSON(), before);
+  });
+
+  test('arrows cross page editables and Shift keeps the anchor', () {
+    mount(paragraphs: 350, progressive: const OfficeProgressivePagination(initialPages: 1, pagesPerSlice: 1));
+    expect(editor.pageGraph.isPartial, isTrue);
+    nativeHost.style.height = '600px';
+    final original = editor.state.doc;
+    final page = editor.view.host.querySelector('.dq-office-page[data-page="0"] .dq-office-page-content')!;
+    final last = page.querySelectorAll('.dq-office-line').last;
+    final edge = const OfficeDomPositionMap().modelPositionAt(last, last.childNodes.length)!;
+    final next = Selection.findFrom(original.resolve(original.resolve(edge).after()), 1, true)!.head;
+    void place(int pos) {
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, pos)));
+      editor.view.focus();
+    }
+    place(edge);
+    expect(key('ArrowRight').defaultPrevented, isTrue);
+    expect(editor.state.selection.head, next);
+    expect(key('ArrowLeft').defaultPrevented, isTrue);
+    expect(editor.state.selection.head, edge);
+    expect(key('ArrowRight', shift: true).defaultPrevented, isTrue);
+    expect(editor.state.selection.anchor, edge);
+    expect(editor.state.selection.head, next);
+    key('ArrowLeft', shift: true);
+    expect(editor.state.selection.empty, isTrue);
+    // Vertical movement lands on the adjacent page's visual row.
+    place(edge - 4);
+    expect(key('ArrowDown').defaultPrevented, isTrue);
+    expect(editor.pageGraph.positionMap.pageOf(editor.state.selection.head), 1);
+    final down = editor.state.selection.head;
+    expect(key('ArrowUp', shift: true).defaultPrevented, isTrue);
+    expect(editor.state.selection.anchor, down);
+    expect(editor.pageGraph.positionMap.pageOf(editor.state.selection.head), 0);
+    expect(editor.state.doc.eq(original), isTrue);
+  });
+
+  test('page crossing advances whole Unicode graphemes inside a split paragraph', () {
+    mount(paragraphs: 1);
+    final text = List.filled(550, 'a\u0301 👩🏽‍💻 🇧🇷 palavra ').join();
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('paragraph', null, Fragment.from([schema.text(text)])),
+    ])));
+    final first = editor.view.host.querySelector('.dq-office-page[data-page="0"] .dq-office-page-content')!;
+    final line = first.querySelectorAll('.dq-office-line').last;
+    final edge = const OfficeDomPositionMap().modelPositionAt(line, line.childNodes.length)!;
+    final boundaries = <int>[1];
+    for (final cluster in text.characters) { boundaries.add(boundaries.last + cluster.length); }
+    final expected = boundaries.firstWhere((pos) => pos > edge);
+    editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, edge)));
+    editor.view.focus();
+    expect(key('ArrowRight', shift: true).defaultPrevented, isTrue);
+    expect(editor.state.selection.head, expected);
+    expect(editor.state.selection.anchor, edge);
+    expect(editor.state.doc.textContent, text);
+  });
+
+  test('vertical page crossing handles a split paragraph boundary and preserves zoom', () {
+    mount(paragraphs: 1);
+    editor.openDocument(schema.node('doc', null, Fragment.from([
+      schema.node('paragraph', null, Fragment.from([schema.text(List.filled(1800, 'palavra ').join())])),
+    ])));
+    nativeHost.style.height = '600px';
+    for (final zoom in [0.75, 1.25]) {
+      editor.setZoom(zoom);
+      final first = editor.view.host.querySelector('.dq-office-page[data-page="0"] .dq-office-page-content')!;
+      final line = first.querySelectorAll('.dq-office-line').last;
+      final start = const OfficeDomPositionMap().modelPositionAt(line, 0)!;
+      editor.view.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc, start)));
+      editor.view.focus();
+      final lineText = line.querySelector('.dq-office-run')!.childNodes.first;
+      adapter.setSelectionByNodes(lineText, 0, lineText, 0);
+      expect(key('ArrowDown').defaultPrevented, isTrue, reason: 'down at zoom $zoom');
+      final range = adapter.getNativeSelectionRange()!;
+      expect(const OfficeDomPositionMap().pageIndexOf(range.startContainer), 1);
+      final position = adapter.getRangeBounds(range.startContainer, range.startOffset, range.startContainer, range.startOffset)!;
+      final viewport = nativeHost.querySelector('.dq-office-canvas')!.getBoundingClientRect();
+      expect((position['top'] as num).toDouble(), greaterThanOrEqualTo(viewport.top));
+      expect((position['bottom'] as num).toDouble(), lessThanOrEqualTo(viewport.bottom));
+      expect(key('ArrowUp').defaultPrevented, isTrue, reason: 'up at zoom $zoom');
+      expect(editor.state.selection.head, start);
+    }
   });
 
   test('paragraph shortcuts cross cells and hard breaks without changing content', () {

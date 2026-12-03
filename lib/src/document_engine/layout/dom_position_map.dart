@@ -160,6 +160,10 @@ class OfficeDomPositionMap {
   // -- travessia ------------------------------------------------------------
 
   Iterable<DomElement> _linesIn(DomElement root) sync* {
+    if (root.classes.contains(_lineClass)) {
+      yield root;
+      return;
+    }
     for (final child in root.childNodes) {
       if (child is! DomElement) continue;
       if (child.classes.contains(_lineClass)) {

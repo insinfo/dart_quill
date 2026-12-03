@@ -1679,6 +1679,32 @@ Depois da correção, Cmd+↓ saiu do título para o início do parágrafo intro
 
 Permanecem sem certificação a navegação por palavras, a movimentação vertical simples entre páginas, PageUp/PageDown, seleções retangulares, campos complexos e todas as combinações de tabelas mescladas. A referência nativa desta rodada foi o Word para Mac; a variante Ctrl foi exercitada pelos testes Chrome, sem nova sessão nativa Windows.
 
+## Rodada 56 — setas atravessam as áreas editáveis das páginas (03/12/2026)
+
+### UX-136 — cursor preso na fronteira entre páginas: corrigido
+
+Na demonstração de 34 páginas, cliquei na última linha da primeira página, levei o cursor ao fim com End e pressionei →. A seleção nativa permaneceu em “geração do PDF.”, offset 15. Pressionar ↓ também manteve o cursor nessa posição. Cada página usa seu próprio `contenteditable`, e o navegador não atravessava essa fronteira sozinho.
+
+A view agora faz a passagem apenas quando a seta precisa sair da página. Dentro da página, a navegação continua pertencendo ao navegador. As setas horizontais calculam a próxima posição do modelo ou o parágrafo vizinho. A travessia usa limites de grafemas, com a dependência oficial [characters](https://pub.dev/packages/characters), para não avançar ao meio de um emoji composto ou de uma letra com acento combinante. As setas verticais escolhem uma posição na primeira/última linha visual da página vizinha, buscando a coordenada horizontal mais próxima do caret. Shift conserva a âncora. A página de destino é montada, recebe foco e o caret é revelado no canvas; a composição parcial continua até alcançar o destino quando necessário.
+
+### UX-137 — afinidade do caret numa quebra visual: corrigida
+
+Um offset do modelo pode corresponder tanto ao fim de uma linha quanto ao início da seguinte. Nos testes com um parágrafo dividido entre páginas, subir retornava um caractere adiante porque a medição escolhia o fim da linha anterior. O mapeamento agora aceita uma linha específica como raiz, e a view conserva a página/linha visual escolhida para o caret. A leitura da posição vertical de origem usa o endpoint nativo, que distingue os dois lados da quebra. A afinidade é descartada quando o documento muda e é usada somente para o offset correspondente.
+
+### Experiência no navegador
+
+Depois da correção, → saiu do fim de “geração do PDF.” na página 1 e chegou ao início de “Parágrafo 16 da seção 1” na página 2. ← retornou ao ponto inicial. ↓ chegou ao offset 16 da primeira linha da página 2, mantendo aproximadamente a coluna visual, e ↑ retornou ao offset 15 na linha final da página 1. Shift+↓ selecionou o intervalo entre esses pontos. A aba isolada foi fechada e o viewport restaurado.
+
+![Seleção por seta vertical atravessando a página](screenshots/ux-2026-12-02/setas-entre-paginas.png)
+
+### Validação e limites
+
+**836 testes passaram: 689 VM e 147 Chrome.** A bateria VM incluiu adicionalmente os 19 testes de mapeamento modelo/DOM. Foram acrescentadas três regressões Chrome: passagem horizontal/vertical com Shift durante composição parcial; avanço de grafemas em um parágrafo longo com acentos combinantes, emoji com tom de pele/ZWJ e bandeira; preservação da linha visual e caret visível ao descer/subir entre páginas a 75% e 125%. O novo teste VM confirma a escolha explícita de uma linha no offset compartilhado de uma quebra suave. Análise estática sem problemas. Logs: `/tmp/dq56_focus.log`, `/tmp/dq56_browser.log`, `/tmp/dq56_units.log`, `/tmp/dq56_analyze.log`.
+
+A inclusão de `characters` alterou o grafo de pacotes; o servidor encerrou as compilações com mensagem explícita pedindo reinício. Após confirmar o encerramento e a ausência de listener na porta 8080, atualizei as dependências do exemplo e reiniciei o servidor, recompilado com sucesso. Log atual: `/tmp/dart_quill_office_server_round56.log`.
+
+Esta rodada valida a passagem em texto da esquerda para a direita. A travessia horizontal de parágrafos RTL continua delegada ao navegador e requer correção/comparação específica. Também permanecem pendentes PageUp/PageDown, atalhos de página, manutenção da coluna desejada em sequências longas de linhas curtas, páginas vazias de paridade e combinações de múltiplas colunas, células mescladas, cabeçalhos de tabela repetidos e objetos junto à fronteira. Os testes desta rodada não certificam toda a navegação do Word.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
