@@ -644,6 +644,46 @@ void main() {
   void clickButton(String title) =>
       (nativeHost.querySelector('button[title="$title"]')! as web.HTMLElement).click();
 
+  test('Sem cor suprime o estilo da tabela, preserva seleção e desfaz', () async {
+    mount();
+    final codec = OfficeDocxCodec(schema: schema);
+    final bytes = conditionalTableFixture();
+    final snapshot = (await codec.importAsync(bytes)).snapshot;
+    final doc = PMNode.fromJSON(schema, snapshot.body);
+    editor.openDocument(doc, sourceDocxBytes: bytes, sourceMap: snapshot.sourceMap);
+    final map = OfficeTableMap.of(doc, 0);
+    final targets = map.cellsIn(fromRow: 0, toRow: 0, fromColumn: 1, toColumn: 2);
+    final selected = CellSelection.create(doc, targets.first.pos, targets.last.pos,
+        [for (final c in targets) c.pos]);
+    editor.view.dispatch(editor.state.tr..setSelection(selected));
+    editor.view.focus();
+    String colour(int i) => web.window.getComputedStyle(
+        nativeHost.querySelectorAll('.dq-office-table-cell').item(i)! as web.Element).backgroundColor;
+    expect(colour(1), 'rgb(91, 155, 213)');
+    clickButton('Sombreamento');
+    clickButton('Sem cor');
+    expect(editor.state.selection.eq(selected), isTrue);
+    expect(colour(0), 'rgb(244, 177, 131)');
+    expect(colour(1), 'rgba(0, 0, 0, 0)');
+    expect(colour(2), 'rgba(0, 0, 0, 0)');
+    expect(colour(4), 'rgb(217, 226, 243)');
+    expect(nativeHost.querySelector('.dq-office-palette'), isNull);
+    final cleared = editor.state.doc;
+    editor.runCommand('undo');
+    expect(editor.state.doc.eq(doc), isTrue);
+    expect(colour(1), 'rgb(91, 155, 213)');
+    editor.runCommand('redo');
+    expect(editor.state.doc.eq(cleared), isTrue);
+    expect(editor.state.selection.eq(selected), isTrue);
+    final saved = await editor.exportDocxAsync();
+    final reopened = (await codec.importAsync(saved)).snapshot;
+    editor.openDocument(PMNode.fromJSON(schema, reopened.body),
+        sourceDocxBytes: saved, sourceMap: reopened.sourceMap);
+    expect(colour(0), 'rgb(244, 177, 131)');
+    expect(colour(1), 'rgba(0, 0, 0, 0)');
+    expect(colour(2), 'rgba(0, 0, 0, 0)');
+  });
+
   test('menu Aa oferece cinco opções e preserva marcas, parágrafos e desfazer', () {
     mount(paragraphs: 1);
     final original = schema.node('doc', null, Fragment.from([
@@ -1851,7 +1891,7 @@ void main() {
       expect(editor.state.doc.eq(blue), isTrue);
       choose('Sem cor');
       for (final pos in cells) {
-        expect(editor.state.doc.nodeAt(pos)!.attrs['cell']['background'], isNull);
+        expect(editor.state.doc.nodeAt(pos)!.attrs['cell']['background'], 'transparent');
       }
       key('z', ctrl: true);
       expect(editor.state.doc.eq(blue), isTrue);

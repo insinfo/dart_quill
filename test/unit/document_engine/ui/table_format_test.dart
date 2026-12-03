@@ -11,6 +11,7 @@
 library;
 
 import 'package:test/test.dart';
+import '../../../support/conditional_table_fixture.dart';
 
 import 'package:dart_quill/dart_quill_office.dart';
 import 'package:dart_quill/src/document_engine/ui/table_ops.dart' as ops;
@@ -253,7 +254,7 @@ void main() {
       expect(state.selection.eq(originalSelection), isTrue);
       expect((state.selection as CellSelection).cellPositions, cells);
       for (final cell in OfficeTableMap.of(state.doc, map.tablePos).cells) {
-        final expected = cells.contains(cell.pos) ? color : null;
+        final expected = cells.contains(cell.pos) ? color ?? 'transparent' : null;
         expect((cell.node.attrs['cell'] as Map?)?['background'], expected);
       }
     }
@@ -289,17 +290,67 @@ void main() {
           reason: 'só a linha selecionada foi pintada');
     });
 
-    test('sem cor limpa os dois lugares', () {
+    test('sem cor registra transparência explícita nos dois formatos', () {
       final doc = grid3x3();
       var after = run(caretIn(doc, 1, 1),
           (s, dispatch) => ops.setCellShading(s, dispatch, '#ffff00'));
       after = run(caretIn(after.doc, 1, 1),
           (s, dispatch) => ops.setCellShading(s, dispatch, null));
 
-      expect(cellMapOf(after.doc, 1, 1)?['background'], isNull);
-      expect(wordMapOf(after.doc, 1, 1)?['shading'], isNull,
-          reason: 'deixar o w:shd para trás repintaria a célula no Word');
+      expect(cellMapOf(after.doc, 1, 1)?['background'], 'transparent');
+      expect(wordMapOf(after.doc, 1, 1)?['shading'],
+          {'val': 'clear', 'color': 'auto', 'fill': 'auto'},
+          reason: 'Sem cores no Word suprime também a cor do estilo');
     });
+  });
+
+  test('sem cor cancela estilo herdado somente no retângulo e sobrevive ao DOCX', () {
+    final codec = OfficeDocxCodec(schema: schema);
+    final snapshot = codec.import(conditionalTableFixture()).snapshot;
+    final doc = PMNode.fromJSON(schema, snapshot.body);
+    final map = OfficeTableMap.of(doc, 0);
+    final selected = map.cellsIn(fromRow: 0, toRow: 0, fromColumn: 1, toColumn: 2);
+    var state = stateOf(doc);
+    state = state.apply(state.tr..setSelection(CellSelection.create(doc,
+        selected.first.pos, selected.last.pos, [for (final c in selected) c.pos])));
+    final after = run(state, (s, dispatch) => ops.setCellShading(s, dispatch, null));
+    expect(after.selection.eq(state.selection), isTrue);
+    expect(after.doc.textContent, doc.textContent);
+    List<List<String?>> colours(PMNode value) => [
+      for (final row in LayoutComposer().compose(value).pages.single.fragments
+          .whereType<TableFragment>().single.rows)
+        [for (final cell in row.cells) cell.backgroundColor],
+    ];
+    final expected = colours(doc);
+    expected[0][1] = null;
+    expected[0][2] = null;
+    expect(colours(after.doc), expected);
+    final saved = codec.exportEdited(snapshot, after.doc);
+    final reopened = PMNode.fromJSON(schema, codec.import(saved).snapshot.body);
+    expect(colours(reopened), expected);
+    for (final c in OfficeTableMap.of(reopened, 0).cellsIn(
+        fromRow: 0, toRow: 0, fromColumn: 1, toColumn: 2)) {
+      expect(c.node.attrs['word']['shading']['fill'], 'auto');
+    }
+  });
+
+  test('sem cor também sobrepõe fundos CSS legados sem apagar outros atributos', () {
+    for (final presentation in <Map<String, dynamic>>[
+      {'background-color': '#ff0000', 'rowspan': 1},
+      {'style': 'background-color:#ff0000;vertical-align:bottom', 'rowspan': 1},
+      {'style': {'background-color': '#ff0000', 'vertical-align': 'bottom'}, 'rowspan': 1},
+    ]) {
+      final doc = tableDoc([row([schema.node('tableCell', {'cell': presentation},
+          Fragment.from(schema.node('paragraph', null, Fragment.from(schema.text('CSS')))))])]);
+      final before = caretIn(doc, 0, 0);
+      final after = run(before, (s, dispatch) => ops.setCellShading(s, dispatch, null));
+      final cell = LayoutComposer().compose(after.doc).pages.single.fragments
+          .whereType<TableFragment>().single.rows.single.cells.single;
+      expect(cell.backgroundColor, isNull);
+      expect(cellMapOf(after.doc, 0, 0), {...presentation, 'background': 'transparent'});
+      expect(after.selection.eq(before.selection), isTrue);
+      expect(after.doc.textContent, doc.textContent);
+    }
   });
 
   for (final vertical in ['top', 'center', 'bottom']) {

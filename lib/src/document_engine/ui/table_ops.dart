@@ -760,7 +760,8 @@ void _preserveCellSelection(EditorState state, Transaction tr) {
   }
 }
 
-/// Sombreia as células do escopo. [color] em `#rrggbb`; null limpa.
+/// Sombreia as células do escopo. [color] em `#rrggbb`; null aplica
+/// transparência explícita, inclusive sobre um estilo de tabela herdado.
 ///
 /// Grava nos DOIS lugares que precisam concordar, como a largura de coluna:
 /// `attrs['cell']['background']` (o caminho direto do compositor) e
@@ -781,13 +782,13 @@ bool setCellShading(
   for (final cell in scope.cells.reversed) {
     final presentation = _mapOf(cell.node.attrs['cell']);
     final word = _mapOf(cell.node.attrs['word']);
-    if (color == null) {
-      presentation.remove('background');
-      word.remove('shading');
-    } else {
-      presentation['background'] = color;
-      word['shading'] = {'val': 'clear', 'color': 'auto', 'fill': fill};
-    }
+    // Word's "Sem cores" writes clear/auto/auto. Removing shd would
+    // restore the table style's fill. An explicit transparent presentation
+    // also overrides legacy CSS backgrounds on pasted/Delta cells.
+    presentation['background'] = color ?? 'transparent';
+    word['shading'] = {
+      'val': 'clear', 'color': 'auto', 'fill': fill ?? 'auto',
+    };
     tr.setNodeMarkup(cell.pos, null, {
       ...cell.node.attrs,
       'cell': presentation,

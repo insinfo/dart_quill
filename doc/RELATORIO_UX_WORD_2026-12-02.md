@@ -2908,6 +2908,30 @@ Esta rodada não adiciona a galeria nem as seis opções visuais da faixa. Ainda
 
 Também precisa ser revisto o comando “Sem cor” sobre estilos herdados: o código atual remove a formatação direta e, portanto, revela a cor herdada. É necessário comparar esse comando com o Word e definir a substituição explícita apropriada. A galeria não deve ser declarada concluída enquanto os efeitos de texto e esses controles continuarem pendentes.
 
+## Rodada 98 — “Sem cor” sobre estilos de tabela
+
+### UX-210 — remover sombreamento fazia reaparecer a cor herdada
+
+No Word para macOS, apliquei **Design da Tabela → Sombreamento → Sem Cores** à segunda célula do cabeçalho azul da amostra da rodada 97. A célula ficou sem fundo; as demais mantiveram suas cores. Salvei apenas a amostra temporária e inspecionei seu DOCX: o Word grava `<w:shd w:val="clear" w:color="auto" w:fill="auto"/>`. Portanto, remover `shading` do modelo não representa esse comando: a ausência permite que o estilo volte a pintar a célula.
+
+O comando do editor agora grava essa substituição explícita no formato Word e `background: transparent` na apresentação. Isso também impede que fundos legados de células coladas em HTML/CSS reapareçam. O restante dos atributos, texto e seleção é preservado. A pendência “Sem cor” registrada na rodada 97 está corrigida.
+
+### Validação visual e salvamento
+
+- [Sem Cores aplicado no Word](screenshots/ux-2026-12-02/word-tabela-sem-cor.png).
+- [Sem cor aplicado no editor](screenshots/ux-2026-12-02/editor-tabela-sem-cor.png).
+- [Arquivo exportado pelo editor reaberto no Word](screenshots/ux-2026-12-02/word-tabela-sem-cor-exportado.png).
+
+No navegador, a paleta removeu o azul herdado da célula escolhida. **Cmd+Z** restaurou o azul e **Cmd+Shift+Z** restaurou a transparência, confirmada também pelo estilo computado do DOM. A exportação abriu no Word com a célula transparente e as outras cores preservadas. As amostras foram fechadas; o documento original aberto no Word não foi alterado.
+
+### Testes
+
+A regressão falhou antes da correção: as células selecionadas continuavam azuis (`/tmp/dq98_before.log`). Os testes agora cobrem um retângulo de células com estilo herdado, preservação da seleção, células externas, exportação/reabertura e fundos CSS legados. O teste Chrome usa os botões da paleta, verifica as cores efetivas, desfazer/refazer e salvamento.
+
+**1.268 testes distintos passaram: 1.049 VM e 219 Chrome.** A execução VM ampla passou 1.048 casos e apontou uma expectativa antiga de `null` no teste de seleção invertida. Essa expectativa foi atualizada para a transparência explícita do Word, e os 39 testes do arquivo passaram novamente. Logs: `/tmp/dq98_units.log`, `/tmp/dq98_focused.log` e `/tmp/dq98_browser.log`. Análise estática sem problemas (`/tmp/dq98_analyze.log`).
+
+A galeria de estilos de tabela, a cascata de texto dos estilos e as demais pendências registradas continuam abertas; esta rodada corrige especificamente a remoção de sombreamento.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:
