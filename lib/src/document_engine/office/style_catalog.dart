@@ -33,6 +33,7 @@ library;
 import '../../office/document/docx/model.dart';
 import '../../office/document/docx/styles.dart';
 import 'snapshot.dart';
+import 'builtin_table_styles.dart';
 import 'docx_codec.dart' show OfficeDocxCodec;
 import '../layout/layout_composer.dart' show LayoutComposer;
 
@@ -266,6 +267,7 @@ class OfficeStyleCatalog {
           '<w:rPr><w:b/><w:sz w:val="$halfPoints"/>'
           '<w:szCs w:val="$halfPoints"/></w:rPr></w:style>');
     }
+    out.write(officeBuiltinTableStylesXml);
     out.write('</w:styles>');
     return out.toString();
   }

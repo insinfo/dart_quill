@@ -13,6 +13,8 @@ import 'package:dart_quill/src/document_engine/ui/dialogs/style_dialog.dart';
 import 'package:dart_quill/src/document_engine/ui/dialogs/word_count_dialog.dart';
 import 'package:dart_quill/src/document_engine/ui/dialogs/page_setup_dialog.dart';
 import 'package:dart_quill/src/document_engine/ui/table_ops.dart';
+import 'package:dart_quill/src/document_engine/ui/ribbon_actions.dart' as ribbon_actions;
+import 'package:dart_quill/src/document_engine/ui/table_geometry.dart';
 import 'package:dart_quill/src/document_engine/ui/table_of_contents.dart';
 import 'package:dart_quill/src/document_engine/ui/view_preferences.dart';
 import 'package:dart_quill/src/platform/dom.dart';
@@ -627,6 +629,68 @@ void main() {
     expect(firstStyle().fontWeight, '400');
     expect(firstStyle().fontFamily, contains('Courier New'));
     expect(firstStyle().fontSize, '24px');
+  });
+
+  for(final context in ['colunas','caixa','célula']) {
+    test('largura da tabela nova respeita o contexto de $context', () {
+      mount(paragraphs:1);
+      if(context=='colunas') editor.setPageSetup(editor.pageSetup.copyWith(columnCount:2,columnSpacingTwips:720));
+      if(context=='caixa') insertTextBox(editor);
+      int expected;
+      if(context=='célula') {
+        ribbon_actions.insertTable(editor,2,2);
+        final outer=OfficeTableMap.at(editor.state.doc,editor.state.selection.from)!;
+        final cell=officeTableCellBox(editor.activeView.pageGraph,outer.cells.first.pos)!;
+        expected=cell.widthTwips-cell.marginLeftTwips-cell.marginRightTwips;
+      } else {
+        expected=editor.activeView.pageGraph.pages.first.setup.columnWidthTwips;
+      }
+      ribbon_actions.insertTable(editor,2,3);
+      final table=OfficeTableMap.at(editor.activeView.state.doc,editor.activeView.state.selection.from)!;
+      expect(table.columns,3,reason:'o cursor deve entrar na tabela recém-inserida');
+      expect((table.table.attrs['colWidths'] as List).cast<int>().reduce((a,b)=>a+b),expected);
+      expect(officeTableColumnWidths(editor.activeView.pageGraph,table.tablePos,columns:3).reduce((a,b)=>a+b),expected);
+    });
+  }
+
+  test('tabela nova usa grade Word e oferece seis estilos básicos persistentes', () async {
+    mount(paragraphs:1); nativeHost.style.width='1400px';
+    final tabs=nativeHost.querySelectorAll('.dq-office-ribbon-tab');
+    for(var i=0;i<tabs.length;i++) { final tab=tabs.item(i)! as web.HTMLElement; if(tab.textContent=='Inserir') tab.click(); }
+    (nativeHost.querySelector('[title="Tabela"]')! as web.HTMLElement).click();
+    (nativeHost.querySelector('.dq-office-gridcell[data-rows="3"][data-columns="3"]')! as web.HTMLElement).click();
+    final map=OfficeTableMap.at(editor.state.doc,editor.state.selection.from)!;
+    expect(map.rows,3); expect(map.columns,3);
+    final widths=(map.table.attrs['colWidths'] as List).cast<int>();
+    expect(widths.length,3);
+    expect(widths.reduce((a,b)=>a+b),editor.pageSetup.contentWidthTwips);
+    expect(map.table.firstChild!.firstChild!.attrs['word']['width']['value'],widths.first);
+    expect(map.table.attrs['word']['styleId'],'TableGrid');
+    expect(nativeHost.querySelector('[data-table-style-id="TableGrid"]')!.getAttribute('aria-pressed'),'true');
+    for(final option in ['headerRow','firstColumn','bandedRows']) expect((nativeHost.querySelector('[data-table-style-option="$option"]')! as web.HTMLInputElement).checked,true);
+    expect((nativeHost.querySelector('[data-table-style-option="bandedColumns"]')! as web.HTMLInputElement).checked,false);
+    editor.dispatch(editor.state.tr..insertText('Cabeçalho',map.cells.first.pos+2));
+    (nativeHost.querySelector('[title="Mais estilos de tabela"]')! as web.HTMLElement).click();
+    final panel=nativeHost.querySelector('.dq-office-table-gallery-panel')!;
+    expect(panel.querySelectorAll('[data-table-style-id]').length,6);
+    final plain=panel.querySelector('[data-table-style-id="PlainTable4"]')! as web.HTMLElement;
+    expect(plain.getAttribute('aria-label'),'Tabela Simples 4'); plain.click();
+    final first=nativeHost.querySelector('.dq-office-table-cell')!;
+    expect(web.window.getComputedStyle(first).borderTopStyle,'none');
+    expect(web.window.getComputedStyle(first.querySelector('.dq-office-run')!).fontWeight,'700');
+    final middle=nativeHost.querySelectorAll('.dq-office-table-cell').item(4)! as web.Element;
+    expect(web.window.getComputedStyle(middle).backgroundColor,'rgb(242, 242, 242)');
+    editor.runCommand('undo');
+    expect(nativeHost.querySelector('[data-table-style-id="TableGrid"]')!.getAttribute('aria-pressed'),'true');
+    editor.runCommand('redo');
+    final bytes=await editor.exportDocxAsync(); final imported=OfficeDocxCodec(schema:schema).import(bytes);
+    editor.openDocument(PMNode.fromJSON(schema,imported.snapshot.body),sourceDocxBytes:bytes,sourceMap:imported.snapshot.sourceMap,styleCatalog:imported.styleCatalog);
+    int? tablePos; editor.state.doc.descendants((node,pos,_,__) {if(node.type.name=='table') tablePos ??= pos; return true;});
+    editor.dispatch(editor.state.tr..setSelection(TextSelection.create(editor.state.doc,tablePos!+4)));
+    expect(nativeHost.querySelector('[data-table-style-id="PlainTable4"]')!.getAttribute('aria-pressed'),'true');
+    expect(OfficeTableMap.at(editor.state.doc,editor.state.selection.from)!.table.attrs['colWidths'],widths);
+    expect(nativeHost.querySelectorAll('[data-table-style-id]').length,6);
+    expect(web.window.getComputedStyle(nativeHost.querySelector('.dq-office-table-cell .dq-office-run')!).fontWeight,'700');
   });
 
   test('galeria de tabela aplica definição completa e acompanha desfazer e DOCX', () async {

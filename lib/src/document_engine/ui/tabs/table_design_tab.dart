@@ -12,6 +12,7 @@ library;
 import '../../../platform/dom.dart';
 import '../../office/table_style.dart';
 import '../../office/style_catalog.dart';
+import '../../office/builtin_table_styles.dart';
 import '../table_map.dart';
 import '../ribbon.dart';
 import '../menu.dart';
@@ -94,7 +95,8 @@ DomElement buildTableStyleGallery(RibbonContext ctx) {
           ? '#${value.replaceAll('#', '')}'
           : fallback;
   DomElement card(OfficeStyleDefinition entry, {required bool register}) {
-    final button = kit.button('', entry.name, () {
+    final name = officeTableStyleDisplayName(entry.name);
+    final button = kit.button('', name, () {
       c.overlay.closeGroup(popup);
       c.overlay.closeGroup('ribbon:group');
       c.syncSelection();
@@ -103,7 +105,7 @@ DomElement buildTableStyleGallery(RibbonContext ctx) {
         ops.setTableStyle(c.activeView.state, c.dispatch, catalog, entry.id);
     }, extraClass: 'dq-office-table-stylecard');
     button.setAttribute('data-table-style-id', entry.id);
-    button.setAttribute('aria-label', entry.name);
+    button.setAttribute('aria-label', name);
     final preview = kit.el('span', 'dq-office-table-style-preview');
     preview.setAttribute('aria-hidden', 'true');
     button.append(preview);

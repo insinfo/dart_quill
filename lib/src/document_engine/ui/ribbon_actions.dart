@@ -18,6 +18,7 @@ import '../office/run_formatting.dart';
 import '../state/index.dart';
 import 'controller.dart';
 import 'table_ops.dart' show cutSelectionTransaction;
+import 'table_geometry.dart';
 
 /// Aplica uma marca com atributos sobre a seleção nativa (fonte/tamanho).
 ///
@@ -1562,13 +1563,42 @@ void insertPageField(OfficeWordController c, {String command = 'PAGE'}) {
 /// Insere uma tabela vazia no cursor, com o caret na PRIMEIRA célula —
 /// como no Word (e é o que faz a aba contextual aparecer imediatamente).
 void insertTable(OfficeWordController c, int rows, int cols) {
+  if (rows <= 0 || cols <= 0) return;
   c.syncSelection();
-  PMNode cell() => c.schema
-      .node('tableCell', null, Fragment.from([c.schema.node('paragraph')]));
+  final state = c.activeView.state;
+  final graph = c.activeView.pageGraph;
+  final pageIndex = graph.positionMap.pageOf(state.selection.from);
+  final page = graph.pages.where((page) => page.index == pageIndex).firstOrNull;
+  var available = (page?.setup ?? c.pageSetup).columnWidthTwips;
+  // Nested tables use the enclosing cell; a text-box view already has its own
+  // page setup. Do not derive widths from browser pixels or the outer page.
+  final resolved = state.selection.fromRes;
+  for (var depth = resolved.depth; depth > 0; depth--) {
+    if (resolved.node(depth).type.name != 'tableCell') continue;
+    final cell = officeTableCellBox(graph, resolved.before(depth));
+    if (cell != null) available = cell.widthTwips - cell.marginLeftTwips - cell.marginRightTwips;
+    break;
+  }
+  final widths = [for (var col = 0; col < cols; col++)
+    available ~/ cols + (col == cols - 1 ? available % cols : 0)];
+  PMNode cell(int column) => c.schema.node('tableCell', {
+    'word': {'width': {'type': 'dxa', 'value': widths[column]}},
+  }, Fragment.from([c.schema.node('paragraph')]));
   PMNode row() => c.schema.node(
-      'tableRow', null, Fragment.from([for (var i = 0; i < cols; i++) cell()]));
-  final table = c.schema.node(
-      'table', null, Fragment.from([for (var r = 0; r < rows; r++) row()]));
+      'tableRow', null, Fragment.from([for (var i = 0; i < cols; i++) cell(i)]));
+  final catalog = c.styleCatalog;
+  final grid = catalog?.tablePresentation('TableGrid');
+  final table = c.schema.node('table', {
+    'colWidths': widths,
+    'word': {
+      'width': {'type': 'auto', 'value': 0},
+      // Word's new-table defaults. Appearance options are not print headers.
+      'tableLookXml': '<w:tblLook w:val="04A0"/>',
+      if (grid != null) 'styleId': 'TableGrid',
+      if (grid != null) 'stylePresentation': grid,
+      if (catalog != null) 'textStyleContext': catalog.tableTextContext,
+    },
+  }, Fragment.from([for (var r = 0; r < rows; r++) row()]));
 
   final from = c.activeView.state.selection.from;
   final tr = c.activeView.state.tr..replaceSelectionWith(table);

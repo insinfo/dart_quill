@@ -3083,6 +3083,42 @@ A amostra do Word foi fechada sem salvar. A faixa do navegador voltou ao modo cl
 
 A galeria desta rodada oferece **os estilos já definidos no documento**. O catálogo completo de estilos predefinidos do Word, inclusive para documentos novos sem estilos de tabela, continua pendente; nesses documentos o grupo informa a ausência de estilos. Também continuam pendentes a resolução completa de cores de tema, edição/criação de definições de estilos de tabela, equivalência de todos os detalhes das miniaturas, migração de Deltas antigos sem metadados de herança e cópia entre contextos de estilos diferentes. A correção de faixas foi verificada para as linhas; a equivalência das combinações de faixas verticais ainda exige comparação própria. Não há declaração de paridade completa.
 
+## Rodada 105 — estilos básicos em documentos novos e largura preservada no Word
+
+### UX-219 — documentos novos não tinham estilos de tabela
+
+Documentos novos agora incluem seis definições: **Tabela com grade, Tabela de Grade Clara, Simples Tabela 1, Simples Tabela 2, Simples Tabela 3 e Tabela Simples 4**. São estilos de tabela reais em `styles.xml`, com propriedades de parágrafo, bordas, regiões condicionais e faixas; a galeria não aplica somente cores diretamente nas células. Os nomes internos padronizados recebem os rótulos em português, preservando nomes personalizados diferentes.
+
+Criei uma tabela temporária 3 × 3 no Word para macOS, selecionei as variações básicas e salvei `/tmp/dq105-estilos-basicos.docx` para conferir as definições produzidas pelo Word. As seis definições entregues são independentes de IDs localizados da tabela normal; incorporam as margens de célula 108/0 twips e mantêm os valores RGB de fallback dos atributos de tema. O documento original do usuário não foi alterado.
+
+A amostra condicional dos testes foi ajustada para continuar isolando seus dois estilos personalizados, removendo os estilos básicos do pacote gerado antes de inserir suas definições. Documentos DOCX importados continuam usando seu próprio catálogo: esta rodada não injeta automaticamente a biblioteca em arquivos de origem.
+
+### UX-220 — opções e estilo iniciais divergiam do Word
+
+No Word, a tabela nova iniciou com **Tabela com grade**, Linha de Cabeçalho, Primeira Coluna e Linhas em Tiras ativados. O editor inseria uma tabela sem estilo e sem `tblLook`. A inserção agora grava `04A0` e associa Tabela com grade quando essa definição está disponível no catálogo, incluindo a apresentação herdada e o contexto de texto. As bordas desse estilo são de ½ pt. As opções continuam independentes da repetição de cabeçalho na impressão.
+
+### UX-221 — tabela nova encolhia ao abrir o DOCX no Word
+
+O teste manual de exportação encontrou uma divergência que os testes de reabertura apenas no editor não detectavam: a tabela ocupava a largura útil no navegador, mas encolhia ao conteúdo no Word. A inspeção do arquivo confirmou `<w:tblGrid/>` vazio e ausência de larguras preferenciais nas células.
+
+A inserção agora divide a área disponível entre as colunas e grava tanto `colWidths`/`tblGrid` quanto `tcW` em cada célula. A área vem da projeção da seção ativa; dentro de uma caixa usa sua área interna e, em tabela aninhada, a área interna da célula externa. Mantém a largura automática de tabela usada pelo Word, com preferências explícitas de coluna. A segunda exportação abriu no Word com três colunas de larguras preservadas, cabeçalho em negrito e faixas cinza. Também reabri o arquivo no navegador e conferi o estilo ativo e a galeria com seis cartões.
+
+### Evidências e validação
+
+- [Tabela de Grade Clara em documento novo do Word](screenshots/ux-2026-12-02/word-tabela-nova-grade-clara.png).
+- [Tabela nova estilizada no navegador](screenshots/ux-2026-12-02/editor-tabela-nova-simples.png).
+- [Falha de largura na primeira exportação](screenshots/ux-2026-12-02/word-tabela-nova-largura-antes.png).
+- [Largura preservada na segunda exportação aberta no Word](screenshots/ux-2026-12-02/word-tabela-nova-exportada.png).
+- [Seis estilos preservados na reabertura no editor](screenshots/ux-2026-12-02/editor-seis-estilos-basicos.png).
+
+**1.334 testes distintos passaram: 1.098 VM (`layout`, `office`, `ui` e `view/editor_view_test.dart`) e 236 Chrome nas três suítes do editor, executadas serialmente.** Foram acrescentados dois testes VM e quatro Chrome. Cobrem catálogo inicial, rótulos, bordas, faixas, tipografia, exportação/reabertura dos seis estilos, inserção pela faixa, opções iniciais, desfazer/refazer e largura em colunas, caixas e células. Análise de `lib`, `test` e `example/office_editor` sem problemas. Logs finais: `/tmp/dq105_units.log`, `/tmp/dq105_browser.log` e `/tmp/dq105_analyze.log`; verificações focadas: `/tmp/dq105_focused.log`, `/tmp/dq105_chrome_focused.log` e `/tmp/dq105_width_before.log` (este último já verifica a correção de largura).
+
+Os arquivos de exportação de teste estão em Downloads com o prefixo `dq105-documento-novo`. Fechei as amostras do Word e a aba temporária do editor.
+
+### Pendências observadas
+
+A **Tabela Simples 5** depende de fonte de tema e ainda não foi incluída, assim como as famílias coloridas e o catálogo completo do Word. A resolução de temas e a disponibilização segura dos estilos básicos em DOCX importados continuam pendentes. As capturas também mostram uma diferença entre o alinhamento da borda esquerda da tabela e o início do texto externo no Word; esta rodada corrige a largura, não demonstra equivalência desse posicionamento. Ao abrir o Delta de teste, o cabeçalho da demonstração permaneceu, fluxo que requer correção própria. Nenhum desses itens está considerado concluído.
+
 ## Validação automatizada
 
 Resultados da quinta rodada, incluindo navegação, estatísticas, saída da caixa e regressões anteriores:

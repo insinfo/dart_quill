@@ -47,7 +47,9 @@ Uint8List conditionalTableFixture({String look = '04A0', int bandSize = 1}) {
             ])),
       ]));
   final archive = ZipArchive.decodeBytes(codec.exportDocument(doc));
-  final styles = archive.readString('word/styles.xml')!;
+  // This fixture intentionally isolates its two custom table definitions.
+  final styles = archive.readString('word/styles.xml')!.replaceAll(
+      RegExp(r'<w:style\b[^>]*w:type="table"[^>]*>[\s\S]*?</w:style>'), '');
   archive.setFile(
       'word/styles.xml', utf8.encode(styles.replaceFirst('</w:styles>', '''
 <w:style w:type="table" w:styleId="ConditionalBase"><w:name w:val="Base condicional"/>
